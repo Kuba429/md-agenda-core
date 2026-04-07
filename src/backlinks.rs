@@ -26,6 +26,70 @@ impl Link {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct LinkIndex {
+    links_to_sources: std::collections::HashMap<String, Vec<String>>,
+    source_to_links: std::collections::HashMap<String, Vec<String>>,
+}
+
+impl LinkIndex {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn build(files: &[(String, std::path::PathBuf)]) -> Self {
+        let mut index = Self::new();
+
+        for (filename, file_path) in files {
+            if !file_path.exists() {
+                continue;
+            }
+
+            let content = match std::fs::read_to_string(file_path) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+
+            let clean_content = skip_backlink_section(&content);
+            let blocks = extract_blocks(&clean_content, filename);
+
+            let mut links_in_file = Vec::new();
+
+            for block in blocks {
+                for link in block.extract_links() {
+                    index
+                        .links_to_sources
+                        .entry(link.target.clone())
+                        .or_insert_with(Vec::new)
+                        .push(filename.clone());
+
+                    links_in_file.push(link.target);
+                }
+            }
+
+            index
+                .source_to_links
+                .insert(filename.clone(), links_in_file);
+        }
+
+        index
+    }
+
+    pub fn get_sources_for_link(&self, target: &str) -> Vec<&str> {
+        self.links_to_sources
+            .get(target)
+            .map(|v| v.iter().map(|s| s.as_str()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn get_links_in_file(&self, filename: &str) -> Vec<&str> {
+        self.source_to_links
+            .get(filename)
+            .map(|v| v.iter().map(|s| s.as_str()).collect())
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Block {
     pub source_file: String,
@@ -291,6 +355,46 @@ fn collect_backlinks_parallel(
     backlinks
 }
 
+pub fn collect_backlinks_using_index(target_filename: &str, index: &LinkIndex) -> Vec<Backlink> {
+    let source_files = index.get_sources_for_link(target_filename);
+
+    let mut backlinks: Vec<Backlink> = source_files
+        .into_iter()
+        .map(|source| {
+            let blocks = extract_blocks_for_source(source, index);
+            let mut backlink = Backlink::new(source);
+            for block in blocks {
+                backlink.add_block(block);
+            }
+            backlink
+        })
+        .filter(|b| !b.blocks.is_empty())
+        .collect();
+
+    backlinks.sort_by(|a, b| a.source_file.cmp(&b.source_file));
+    backlinks
+}
+
+fn extract_blocks_for_source<'a>(source_file: &str, index: &'a LinkIndex) -> Vec<Block> {
+    let vault_dir = vault_dir();
+    let vault = Path::new(&vault_dir);
+    let files = scan_vault_files(vault);
+
+    let file_path = files
+        .iter()
+        .find(|(name, _)| name == source_file)
+        .map(|(_, p)| p);
+
+    if let Some(path) = file_path {
+        if let Ok(content) = read_file_content(path) {
+            let clean_content = skip_backlink_section(&content);
+            return extract_blocks(&clean_content, source_file);
+        }
+    }
+
+    Vec::new()
+}
+
 pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(), String> {
     let vault = Path::new(vault_path);
     if !vault.exists() {
@@ -332,9 +436,19 @@ pub fn run(target_filename: Option<&str>) {
     } else {
         let files = scan_vault_files(vault);
         println!("Processing {} files in vault", files.len());
-        for (filename, file_path) in files {
-            match generate_backlinks_for_file(&vault_path, &file_path, &filename) {
-                Ok(()) => {}
+
+        let index = LinkIndex::build(&files);
+
+        for (filename, file_path) in &files {
+            let backlinks = collect_backlinks_using_index(filename, &index);
+            let count = backlinks.len();
+
+            match rewrite_file_with_backlinks(file_path, backlinks) {
+                Ok(()) => {
+                    if count > 0 {
+                        println!("Generated backlinks for {} ({} sources)", filename, count);
+                    }
+                }
                 Err(e) => {
                     eprintln!("Error generating backlinks for {}: {}", filename, e);
                 }
