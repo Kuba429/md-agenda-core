@@ -121,6 +121,11 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
     }
 
     for (i, backlink) in backlinks.iter().enumerate() {
+        let has_content = backlink.blocks.iter().any(|b| b.lines.len() > 1);
+        if !has_content {
+            continue;
+        }
+
         if i > 0 {
             section.push('\n');
         }
@@ -488,5 +493,108 @@ mod tests {
         assert!(!files.contains(&"file3".to_string()));
 
         std::fs::remove_dir_all(&vault_path).ok();
+    }
+
+    #[test]
+    fn test_integration_with_context() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let backlinks = collect_backlinks(vault_path, "target", &files);
+        let with_context = backlinks.iter().find(|b| b.source_file == "with-context");
+        assert!(with_context.is_some());
+        let blocks = &with_context.unwrap().blocks;
+        assert!(!blocks.is_empty());
+        let has_context = blocks.iter().any(|b| b.lines.len() > 1);
+        assert!(has_context, "should contain context lines");
+    }
+
+    #[test]
+    fn test_integration_nested_bullets() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let backlinks = collect_backlinks(vault_path, "target", &files);
+        let nested = backlinks.iter().find(|b| b.source_file == "nested");
+        assert!(nested.is_some());
+        let blocks = &nested.unwrap().blocks;
+        assert!(!blocks.is_empty());
+    }
+
+    #[test]
+    fn test_integration_multiple_sources() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let backlinks = collect_backlinks(vault_path, "target", &files);
+        let sources: Vec<&str> = backlinks.iter().map(|b| b.source_file.as_str()).collect();
+        assert!(sources.len() >= 2);
+    }
+
+    #[test]
+    fn test_integration_self_link() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let backlinks = collect_backlinks(vault_path, "self-link", &files);
+        let self_link = backlinks.iter().find(|b| b.source_file == "self-link");
+        assert!(self_link.is_some(), "self-links should be included");
+    }
+
+    #[test]
+    fn test_integration_link_only_excluded() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let backlinks = collect_backlinks(vault_path, "target", &files);
+
+        let section = build_backlink_section(&backlinks);
+
+        assert!(
+            !section.contains("[[link-only]]"),
+            "link-only should be excluded from rendered output"
+        );
+    }
+
+    #[test]
+    fn test_integration_idempotency() {
+        let vault_path = Path::new("test-vault");
+        let target_path = vault_path.join("target.md");
+        let initial_content = std::fs::read_to_string(&target_path).unwrap();
+
+        let files = scan_vault_files(vault_path);
+        let backlinks = collect_backlinks(vault_path, "target", &files);
+        rewrite_file_with_backlinks(&target_path, backlinks.clone()).unwrap();
+
+        let second_content = std::fs::read_to_string(&target_path).unwrap();
+        rewrite_file_with_backlinks(&target_path, backlinks).unwrap();
+
+        let third_content = std::fs::read_to_string(&target_path).unwrap();
+
+        assert_eq!(second_content, third_content, "should be idempotent");
+
+        std::fs::write(&target_path, initial_content).unwrap();
+    }
+
+    #[test]
+    fn test_integration_multi_link_block() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let backlinks_target = collect_backlinks(vault_path, "target", &files);
+        let backlinks_target2 = collect_backlinks(vault_path, "target2", &files);
+
+        assert!(!backlinks_target.is_empty());
+        assert!(!backlinks_target2.is_empty());
+
+        let multi_link = backlinks_target
+            .iter()
+            .find(|b| b.source_file == "multi-link");
+        assert!(
+            multi_link.is_some(),
+            "multi-link file should link to target"
+        );
+
+        let multi_link_2 = backlinks_target2
+            .iter()
+            .find(|b| b.source_file == "multi-link");
+        assert!(
+            multi_link_2.is_some(),
+            "multi-link file should link to target2"
+        );
     }
 }
