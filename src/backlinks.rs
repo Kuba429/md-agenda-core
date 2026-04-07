@@ -1,5 +1,73 @@
+use regex::Regex;
 use std::env;
 use std::path::Path;
+use std::sync::LazyLock;
+
+pub static LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]").unwrap());
+
+pub static BLOCK_START_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*)[-*] ").unwrap());
+
+#[derive(Debug, Clone)]
+pub struct Link {
+    pub target: String,
+}
+
+impl Link {
+    pub fn from_capture(capture: &str) -> Self {
+        Link {
+            target: capture.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub source_file: String,
+    pub indent_level: usize,
+    pub lines: Vec<String>,
+}
+
+impl Block {
+    pub fn new(source_file: &str, indent_level: usize, lines: Vec<String>) -> Self {
+        Block {
+            source_file: source_file.to_string(),
+            indent_level,
+            lines,
+        }
+    }
+
+    pub fn content(&self) -> String {
+        self.lines.join("\n")
+    }
+
+    pub fn extract_links(&self) -> Vec<Link> {
+        let content = self.content();
+        LINK_RE
+            .captures_iter(&content)
+            .filter_map(|cap| cap.get(1))
+            .map(|m| Link::from_capture(m.as_str()))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Backlink {
+    pub source_file: String,
+    pub blocks: Vec<Block>,
+}
+
+impl Backlink {
+    pub fn new(source_file: &str) -> Self {
+        Backlink {
+            source_file: source_file.to_string(),
+            blocks: Vec::new(),
+        }
+    }
+
+    pub fn add_block(&mut self, block: Block) {
+        self.blocks.push(block);
+    }
+}
 
 pub fn vault_dir() -> String {
     env::var("AGENDA_VAULT_DIR").expect("AGENDA_VAULT_DIR environment variable not set")

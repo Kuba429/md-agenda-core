@@ -7,10 +7,10 @@
 - [x] Validate target file exists
 
 ## Phase 2: Core Data Structures
-- [ ] Create `src/backlinks.rs` module
-- [ ] Define `Link` struct (target name)
-- [ ] Define `Block` struct (source file, content, indentation)
-- [ ] Define `Backlink` struct (source file + blocks)
+- [x] Create `src/backlinks.rs` module
+- [x] Define `Link` struct (target name)
+- [x] Define `Block` struct (source file, content, indentation)
+- [x] Define `Backlink` struct (source file + blocks)
 
 ## Phase 3: File Scanning
 - [ ] Implement `scan_vault(vault_path)` to collect all `.md` files
