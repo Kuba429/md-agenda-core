@@ -27,9 +27,9 @@
 - [x] Support multiple links per block
 
 ## Phase 6: Backlink Collection
-- [ ] Implement `collect_backlinks(files, target_name)` 
-- [ ] Group blocks by source file
-- [ ] Filter only blocks linking to target
+- [x] Implement `collect_backlinks(files, target_name)` 
+- [x] Group blocks by source file
+- [x] Filter only blocks linking to target
 
 ## Phase 7: File Rewriting
 - [ ] Implement `read_file(path)` and `write_file(path, content)`

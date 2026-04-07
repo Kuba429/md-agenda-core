@@ -137,6 +137,53 @@ pub fn extract_blocks(content: &str, source_file: &str) -> Vec<Block> {
     blocks
 }
 
+pub fn collect_backlinks(
+    vault_path: &Path,
+    target_filename: &str,
+    files: &[String],
+) -> Vec<Backlink> {
+    let mut backlinks_map: std::collections::HashMap<String, Backlink> =
+        std::collections::HashMap::new();
+
+    for filename in files {
+        if filename == target_filename {
+            continue;
+        }
+
+        let file_path = vault_path.join(format!("{}.md", filename));
+        if !file_path.exists() {
+            continue;
+        }
+
+        let content = match read_file_content(&file_path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+
+        let clean_content = skip_backlink_section(&content);
+        let blocks = extract_blocks(&clean_content, filename);
+
+        for block in blocks {
+            let links = block.extract_links();
+            let links_to_target: Vec<&Link> = links
+                .iter()
+                .filter(|l| l.target == *target_filename)
+                .collect();
+
+            if !links_to_target.is_empty() {
+                backlinks_map
+                    .entry(filename.clone())
+                    .or_insert_with(|| Backlink::new(filename))
+                    .add_block(block);
+            }
+        }
+    }
+
+    let mut backlinks: Vec<Backlink> = backlinks_map.into_values().collect();
+    backlinks.sort_by(|a, b| a.source_file.cmp(&b.source_file));
+    backlinks
+}
+
 pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(), String> {
     let vault = Path::new(vault_path);
     if !vault.exists() {
