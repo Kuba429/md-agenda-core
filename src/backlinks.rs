@@ -1,11 +1,15 @@
 use regex::Regex;
 use std::env;
+use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
 pub static LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]").unwrap());
 
 pub static BLOCK_START_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*)[-*] ").unwrap());
+
+pub static BACKLINKS_SECTION_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)<!-- BACKLINKS:START -->.*?<!-- BACKLINKS:END -->").unwrap());
 
 #[derive(Debug, Clone)]
 pub struct Link {
@@ -87,6 +91,14 @@ pub fn scan_vault_files(vault_path: &Path) -> Vec<String> {
                 .map(|s| s.to_string())
         })
         .collect()
+}
+
+pub fn read_file_content(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|e| format!("Failed to read file {:?}: {}", path, e))
+}
+
+pub fn skip_backlink_section(content: &str) -> String {
+    BACKLINKS_SECTION_RE.replace_all(content, "").to_string()
 }
 
 pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(), String> {

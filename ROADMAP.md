@@ -13,8 +13,8 @@
 - [x] Define `Backlink` struct (source file + blocks)
 
 ## Phase 3: File Scanning
-- [ ] Implement `scan_vault(vault_path)` to collect all `.md` files
-- [ ] Implement `skip_backlink_section(content)` to strip `<!-- BACKLINKS:START/END -->` blocks
+- [x] Implement `scan_vault(vault_path)` to collect all `.md` files
+- [x] Implement `skip_backlink_section(content)` to strip `<!-- BACKLINKS:START/END -->` blocks
 
 ## Phase 4: Block Extraction
 - [ ] Implement `extract_blocks(content)` using regex `^(\s*)[-*] `
