@@ -1,5 +1,5 @@
 use crate::fs_utils::{file_line_insert, file_lines_get};
-use crate::grep::{TASK_STATES, tasks_grep};
+use crate::grep::{default_agenda_file, tasks_grep, TASK_STATES};
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -116,7 +116,8 @@ pub fn task_get_by_id(task_id: &str) -> Task {
 
     let filename = task_filename_get(&task_id);
     let lines = file_lines_get(&filename);
-    task_get_from_lines(task_id, &lines, &task_ids).expect("HANDLE THIS - RETURN OPTION") // TODO:
+    task_get_from_lines(task_id, &lines, &task_ids).expect("HANDLE THIS - RETURN OPTION")
+    // TODO:
 }
 
 pub fn task_parent_get(child_id: String) -> Option<Task> {
@@ -530,8 +531,8 @@ pub fn task_add(content: &str, parent: Option<&str>) {
             .expect("failed to add subtask");
     } else {
         let line_to_insert = format!("* #TODO {}", content);
-        let agenda_file = "/home/kuba/Documents/brain-vault/agenda/agenda.md";
-        file_line_insert(agenda_file, None, &line_to_insert).expect("failed to add task");
+        let agenda_file = default_agenda_file();
+        file_line_insert(&agenda_file, None, &line_to_insert).expect("failed to add task");
     }
 }
 
