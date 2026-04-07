@@ -1,3 +1,4 @@
+use crate::backlinks::run as run_backlinks;
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
 use crate::task::task_add;
@@ -8,7 +9,7 @@ use crate::task::tasks_sort;
 use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_date, tasks_group_tag};
 use clap::Parser;
 use clap::Subcommand;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[derive(Parser, Debug)]
 #[command(name = "agenda-core")]
@@ -50,6 +51,10 @@ pub enum Commands {
         state: Option<String>,
         #[arg(long, num_args = 1..=2)]
         property: Option<Vec<String>>,
+    },
+    Backlinks {
+        #[arg(index = 1)]
+        target: Option<String>,
     },
 }
 
@@ -113,6 +118,10 @@ pub fn get_output() -> Value {
             }
 
             json!({"code":200, "message":"task changed"})
+        }
+        Commands::Backlinks { target } => {
+            run_backlinks(target.as_deref());
+            json!({"code":200, "message":"backlinks generated"})
         }
     }
 }

@@ -1,5 +1,6 @@
+use crate::config::default_agenda_file;
 use crate::fs_utils::{file_line_insert, file_lines_get};
-use crate::grep::{TASK_STATES, tasks_grep};
+use crate::grep::{tasks_grep, TASK_STATES};
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -116,7 +117,8 @@ pub fn task_get_by_id(task_id: &str) -> Task {
 
     let filename = task_filename_get(&task_id);
     let lines = file_lines_get(&filename);
-    task_get_from_lines(task_id, &lines, &task_ids).expect("HANDLE THIS - RETURN OPTION") // TODO:
+    task_get_from_lines(task_id, &lines, &task_ids).expect("HANDLE THIS - RETURN OPTION")
+    // TODO:
 }
 
 pub fn task_parent_get(child_id: String) -> Option<Task> {
@@ -530,8 +532,8 @@ pub fn task_add(content: &str, parent: Option<&str>) {
             .expect("failed to add subtask");
     } else {
         let line_to_insert = format!("* #TODO {}", content);
-        let agenda_file = "/home/kuba/Documents/brain-vault/agenda/agenda.md";
-        file_line_insert(agenda_file, None, &line_to_insert).expect("failed to add task");
+        let agenda_file = default_agenda_file();
+        file_line_insert(&agenda_file, None, &line_to_insert).expect("failed to add task");
     }
 }
 
@@ -624,4 +626,115 @@ pub fn task_change_property(task_id: &str, key: &str, value: Option<&str>) -> Re
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_state_tag() {
+        assert!(is_state_tag("TODO"));
+        assert!(is_state_tag("DONE"));
+        assert!(is_state_tag("IN_PROGRESS"));
+        assert!(is_state_tag("ABC"));
+        assert!(is_state_tag("__"));
+        assert!(!is_state_tag("todo"));
+        assert!(!is_state_tag("InProgress"));
+        assert!(!is_state_tag("task"));
+    }
+
+    #[test]
+    fn test_task_from_string_basic() {
+        let task = Task::from_string("* Buy milk #TODO @priority(1)", "test.md:1");
+        assert_eq!(task.content, "Buy milk");
+        assert_eq!(task.state, "TODO");
+        assert_eq!(task.id, "test.md:1");
+        assert!(task.tags.is_empty());
+        assert_eq!(task.properties.get("priority"), Some(&"1".to_string()));
+    }
+
+    #[test]
+    fn test_task_from_string_with_tags() {
+        let task = Task::from_string("* Fix bug #bug #high-priority", "test.md:2");
+        assert_eq!(task.content, "Fix bug");
+        assert!(task.state.is_empty());
+        assert!(task.tags.contains(&"bug".to_string()));
+        assert!(task.tags.contains(&"high-priority".to_string()));
+    }
+
+    #[test]
+    fn test_task_from_string_strips_bullet() {
+        let task = Task::from_string("- Task with dash", "test.md:1");
+        assert_eq!(task.content, "Task with dash");
+
+        let task2 = Task::from_string("+ Task with plus", "test.md:2");
+        assert_eq!(task2.content, "Task with plus");
+    }
+
+    #[test]
+    fn test_task_from_string_strips_heading() {
+        let task = Task::from_string("# Heading line #TODO", "test.md:1");
+        assert_eq!(task.content, "Heading line");
+    }
+
+    #[test]
+    fn test_task_from_string_multiple_properties() {
+        let task = Task::from_string(
+            "* Complex task #TODO @priority(2) @scheduled(2024-01-15)",
+            "test.md:1",
+        );
+        assert_eq!(task.state, "TODO");
+        assert_eq!(task.properties.get("priority"), Some(&"2".to_string()));
+        assert_eq!(
+            task.properties.get("scheduled"),
+            Some(&"2024-01-15".to_string())
+        );
+    }
+
+    #[test]
+    fn test_line_strip() {
+        assert_eq!(line_strip("# Title"), "Title");
+        assert_eq!(line_strip("## Subtitle"), "Subtitle");
+        assert_eq!(line_strip("No heading"), "No heading");
+    }
+
+    #[test]
+    fn test_has_state() {
+        assert!(has_state("#TODO"));
+        assert!(has_state("#DONE #something"));
+        assert!(!has_state("#todo"));
+        assert!(!has_state("#tag"));
+    }
+
+    #[test]
+    fn test_is_only_meta() {
+        assert!(!is_only_meta("#TODO @priority(1)")); // has state, so false
+        assert!(is_only_meta("#tag1 #tag2"));
+        assert!(is_only_meta("@scheduled(2024-01-01)"));
+        assert!(!is_only_meta("* Actual task #TODO"));
+        assert!(!is_only_meta("Just text"));
+    }
+
+    #[test]
+    fn test_task_filename_get() {
+        assert_eq!(task_filename_get("path/to/file.md:42"), "path/to/file.md");
+        assert_eq!(task_filename_get("simple.md:1"), "simple.md");
+    }
+
+    #[test]
+    fn test_task_line_get() {
+        assert_eq!(task_line_get("file.md:42"), 42);
+        assert_eq!(task_line_get("file.md:1"), 1);
+    }
+
+    #[test]
+    fn test_task_id_equality() {
+        let task1 = Task::from_string("* test", "file.md:1");
+        let task2 = Task::from_string("* test", "file.md:1");
+        let task3 = Task::from_string("* test", "file.md:2");
+
+        assert_eq!(task1, task2);
+        assert_ne!(task1, task3);
+    }
 }
