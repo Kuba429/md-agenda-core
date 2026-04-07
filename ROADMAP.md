@@ -37,12 +37,17 @@
 - [x] Implement `build_backlink_section(backlinks)` with proper formatting
 - [x] Ensure proper newline handling (leading newline, trailing newline)
 
-## Phase 8: Integration
+
+## Phase 8: Bug fixing
+- [ ] Each page has only 1 backlink
+- [ ] If the bullet with the link is just the link, dont include it - start with the first line that isn't the header
+
+## Phase 9: Integration
 - [ ] Wire CLI command to core logic
 - [ ] Handle error cases (invalid vault, missing target)
 - [ ] Exit with appropriate error codes
 
-## Phase 9: Testing
+## Phase 10: Testing
 - [ ] Unit tests for block extraction
 - [ ] Unit tests for link extraction
 - [ ] Unit tests for idempotency

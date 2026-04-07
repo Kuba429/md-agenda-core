@@ -102,29 +102,41 @@ pub fn write_file_content(path: &Path, content: &str) -> Result<(), String> {
 }
 
 pub fn remove_existing_section(content: &str) -> String {
-    BACKLINKS_SECTION_RE.replace_all(content, "").to_string()
+    let removed = BACKLINKS_SECTION_RE.replace_all(content, "").to_string();
+    let trimmed = removed.trim();
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
     let mut section = String::new();
-    section.push_str("<!-- BACKLINKS:START -->\n\n## Backlinks\n\n");
+    section.push_str("\n<!-- BACKLINKS:START -->\n\n## Backlinks\n\n");
 
     if backlinks.is_empty() {
         section.push_str("<!-- BACKLINKS:END -->\n");
         return section;
     }
 
-    for backlink in backlinks {
-        section.push_str(&format!("- [[{}]]\n", backlink.source_file));
+    for (i, backlink) in backlinks.iter().enumerate() {
+        if i > 0 {
+            section.push('\n');
+        }
+        section.push_str("- [[");
+        section.push_str(&backlink.source_file);
+        section.push_str("]]\n");
         for block in &backlink.blocks {
             for line in &block.lines {
-                section.push_str(&format!("  {}\n", line));
+                section.push_str("  ");
+                section.push_str(line.trim_end());
+                section.push('\n');
             }
         }
-        section.push('\n');
     }
 
-    section.push_str("<!-- BACKLINKS:END -->\n");
+    section.push_str("\n<!-- BACKLINKS:END -->\n");
     section
 }
 
@@ -133,12 +145,14 @@ pub fn rewrite_file_with_backlinks(path: &Path, backlinks: Vec<Backlink>) -> Res
     let clean_content = remove_existing_section(&content);
 
     let section = build_backlink_section(&backlinks);
-    let new_content = if clean_content.ends_with('\n') {
-        format!("{}{}", clean_content, section)
-    } else if clean_content.is_empty() {
-        format!("\n{}", section)
+    let section_body = section.trim_start();
+
+    let new_content = if clean_content.is_empty() {
+        section_body.to_string()
+    } else if clean_content.ends_with('\n') {
+        format!("{}{}", clean_content, section_body)
     } else {
-        format!("{}\n{}", clean_content, section)
+        format!("{}\n{}", clean_content, section_body)
     };
 
     write_file_content(path, &new_content)
@@ -193,10 +207,6 @@ pub fn collect_backlinks(
         std::collections::HashMap::new();
 
     for filename in files {
-        if filename == target_filename {
-            continue;
-        }
-
         let file_path = vault_path.join(format!("{}.md", filename));
         if !file_path.exists() {
             continue;
