@@ -458,7 +458,6 @@ mod tests {
         ));
         let backlinks = vec![backlink];
         let section = build_backlink_section(&backlinks);
-        eprintln!("Section: {:?}", section);
         assert!(section.contains("  - child item"));
     }
 
@@ -713,7 +712,6 @@ mod tests {
         let files = scan_vault_files(vault_path);
         let backlinks = collect_backlinks("deep-target", &files);
         let source_names: Vec<&str> = backlinks.iter().map(|b| b.source_file.as_str()).collect();
-        eprintln!("Sources: {:?}", source_names);
         assert_eq!(
             backlinks.len(),
             5,
