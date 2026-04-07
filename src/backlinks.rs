@@ -226,9 +226,25 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
         let mut empty_line_count = 0;
 
         for block in &backlink.blocks {
+            let link_line_indent = block
+                .lines
+                .first()
+                .map(|l| l.len() - l.trim_start().len())
+                .unwrap_or(0);
+
             for (j, line) in block.lines.iter().skip(1).enumerate() {
                 let _is_last_line = j == block.lines.len() - 2;
                 let trimmed = line.trim();
+                let current_indent = line.len() - line.trim_start().len();
+                let line_indent = current_indent;
+
+                if line_indent <= link_line_indent {
+                    if j == 0 {
+                        continue;
+                    }
+                    break;
+                }
+
                 let is_whitespace_only = trimmed.is_empty() && line.len() > line.trim_start().len();
                 let is_link_only = LINK_ONLY_RE.is_match(line);
 
@@ -255,7 +271,6 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                     }
 
                     empty_line_count = 0;
-                    let current_indent = line.len() - line.trim_start().len();
                     let adjusted_indent = current_indent.saturating_sub(first_line_indent);
                     section.push_str(&" ".repeat(adjusted_indent));
                     section.push_str(trimmed);
@@ -569,6 +584,32 @@ mod tests {
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].target, "target1");
         assert_eq!(links[1].target, "target2");
+    }
+
+    #[test]
+    fn test_extract_links_separate_bullets() {
+        let block = Block::new(
+            "test.md",
+            0,
+            vec!["- [[target1]]".to_string(), "- [[target2]]".to_string()],
+        );
+        let links = block.extract_links();
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].target, "target1");
+        assert_eq!(links[1].target, "target2");
+    }
+
+    #[test]
+    fn test_extract_links_mixed_bullets() {
+        let block = Block::new(
+            "test.md",
+            0,
+            vec!["- [[target]]".to_string(), "- [[other]]".to_string()],
+        );
+        let links = block.extract_links();
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].target, "target");
+        assert_eq!(links[1].target, "other");
     }
 
     #[test]
