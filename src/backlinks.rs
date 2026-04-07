@@ -133,7 +133,7 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                 for line in block.lines.iter().skip(1) {
                     let current_indent = line.len() - line.trim_start().len();
                     let adjusted_indent = current_indent.saturating_sub(first_line_indent);
-                    section.push_str(&" ".repeat(adjusted_indent + 2));
+                    section.push_str(&" ".repeat(adjusted_indent));
                     section.push_str(line.trim_start());
                     section.push('\n');
                 }
@@ -409,7 +409,8 @@ mod tests {
         ));
         let backlinks = vec![backlink];
         let section = build_backlink_section(&backlinks);
-        assert!(section.contains("    - child item"));
+        eprintln!("Section: {:?}", section);
+        assert!(section.contains("  - child item"));
     }
 
     #[test]
