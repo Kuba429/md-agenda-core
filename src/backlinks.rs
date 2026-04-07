@@ -198,16 +198,46 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
         }
         section.push_str("- [[");
         section.push_str(&backlink.source_file);
-        section.push_str("]]\n");
+        section.push_str("]]");
+
+        let has_context = backlink.blocks.iter().any(|b| b.lines.len() > 1);
+
+        if !has_context {
+            continue;
+        }
+
+        section.push('\n');
+
+        let first_line_indent = backlink
+            .blocks
+            .first()
+            .map(|b| {
+                b.lines
+                    .first()
+                    .map(|l| l.len() - l.trim_start().len())
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0);
+
+        let mut last_was_empty = false;
         for block in &backlink.blocks {
-            if block.lines.len() > 1 {
-                let first_line_indent = block.lines[0].len() - block.lines[0].trim_start().len();
-                for line in block.lines.iter().skip(1) {
+            for (j, line) in block.lines.iter().skip(1).enumerate() {
+                let is_last_line = j == block.lines.len() - 2;
+                let trimmed = line.trim_start();
+
+                if trimmed.is_empty() {
+                    if !last_was_empty && !is_last_line {
+                        section.push_str(&" ".repeat(first_line_indent));
+                        section.push_str("...\n");
+                        last_was_empty = true;
+                    }
+                } else {
                     let current_indent = line.len() - line.trim_start().len();
                     let adjusted_indent = current_indent.saturating_sub(first_line_indent);
                     section.push_str(&" ".repeat(adjusted_indent));
-                    section.push_str(line.trim_start());
+                    section.push_str(trimmed);
                     section.push('\n');
+                    last_was_empty = false;
                 }
             }
         }
@@ -740,6 +770,46 @@ mod tests {
         assert!(
             section.contains("[[no-children]]"),
             "link-only should now be included in backlinks"
+        );
+    }
+
+    #[test]
+    fn test_build_backlink_section_no_extra_lines_for_link_only() {
+        let mut backlink = Backlink::new("link-only");
+        backlink.add_block(Block::new("link-only", 0, vec!["- [[target]]".to_string()]));
+
+        let section = build_backlink_section(&[backlink]);
+
+        let after_link = section.find("[[link-only]]").map(|i| &section[i..]);
+        if let Some(s) = after_link {
+            assert!(
+                !s.contains("\n\n"),
+                "link-only backlink should not have extra blank lines after link"
+            );
+        }
+    }
+
+    #[test]
+    fn test_build_backlink_section_ellipsis_for_gaps() {
+        let mut backlink = Backlink::new("with-gaps");
+        backlink.add_block(Block::new(
+            "with-gaps",
+            0,
+            vec![
+                "- [[target]]".to_string(),
+                "  context line".to_string(),
+                "".to_string(),
+                "".to_string(),
+                "  more context".to_string(),
+            ],
+        ));
+
+        let section = build_backlink_section(&[backlink]);
+
+        assert!(section.contains("..."), "should use ellipsis for gaps");
+        assert!(
+            !section.contains("\n\n\n"),
+            "should not preserve multiple empty lines"
         );
     }
 

@@ -106,6 +106,16 @@
 - [ ] Run `cargo clippy` and fix warnings
 - [ ] Run `cargo fmt`
 
+## Backlink Formatting Fixes
+
+### 1. Remove extra blank lines for link-only backlinks
+- Problem: Link-only backlinks (no children) have unnecessary blank lines
+- Fix: Don't add blank lines after link-only entries
+
+### 2. Use ellipsis for large gaps
+- Problem: When original has 2+ empty lines after a link, we copy everything including gaps
+- Fix: Replace gaps with ellipsis (...) to be more concise
+
 ## Performance
 
 ### 1. Cache File Content Reads - DONE
