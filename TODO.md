@@ -108,11 +108,11 @@
 
 ## Backlink Formatting Fixes
 
-### 1. Remove extra blank lines for link-only backlinks
+### 1. Remove extra blank lines for link-only backlinks - DONE
 - Problem: Link-only backlinks (no children) have unnecessary blank lines
 - Fix: Don't add blank lines after link-only entries
 
-### 2. Use ellipsis for large gaps
+### 2. Use ellipsis for large gaps - DONE
 - Problem: When original has 2+ empty lines after a link, we copy everything including gaps
 - Fix: Replace gaps with ellipsis (...) to be more concise
 
