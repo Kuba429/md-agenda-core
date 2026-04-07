@@ -1,10 +1,10 @@
 # Backlink Generator — Roadmap
 
 ## Phase 1: CLI Integration
-- [ ] Add `backlinks` subcommand to `cli.rs`
-- [ ] Parse vault path and target filename arguments
-- [ ] Validate vault directory exists
-- [ ] Validate target file exists
+- [x] Add `backlinks` subcommand to `cli.rs`
+- [x] Parse vault path and target filename arguments
+- [x] Validate vault directory exists
+- [x] Validate target file exists
 
 ## Phase 2: Core Data Structures
 - [ ] Create `src/backlinks.rs` module
