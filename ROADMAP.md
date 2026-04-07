@@ -17,9 +17,9 @@
 - [x] Implement `skip_backlink_section(content)` to strip `<!-- BACKLINKS:START/END -->` blocks
 
 ## Phase 4: Block Extraction
-- [ ] Implement `extract_blocks(content)` using regex `^(\s*)[-*] `
-- [ ] Handle block boundaries by indentation level
-- [ ] Preserve original formatting and line structure
+- [x] Implement `extract_blocks(content)` using regex `^(\s*)[-*] `
+- [x] Handle block boundaries by indentation level
+- [x] Preserve original formatting and line structure
 
 ## Phase 5: Link Extraction
 - [ ] Implement `extract_links(block)` using regex `\[\[([^\]]+)\]\]`

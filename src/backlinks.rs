@@ -101,6 +101,42 @@ pub fn skip_backlink_section(content: &str) -> String {
     BACKLINKS_SECTION_RE.replace_all(content, "").to_string()
 }
 
+pub fn extract_blocks(content: &str, source_file: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let lines: Vec<&str> = content.lines().collect();
+    let mut i = 0;
+
+    while i < lines.len() {
+        let line = lines[i];
+
+        if let Some(captures) = BLOCK_START_RE.captures(line) {
+            let indent_level = captures.get(1).map(|m| m.as_str().len()).unwrap_or(0);
+            let mut block_lines = vec![line.to_string()];
+            i += 1;
+
+            while i < lines.len() {
+                let next_line = lines[i];
+
+                if let Some(next_captures) = BLOCK_START_RE.captures(next_line) {
+                    let next_indent = next_captures.get(1).map(|m| m.as_str().len()).unwrap_or(0);
+                    if next_indent <= indent_level {
+                        break;
+                    }
+                }
+
+                block_lines.push(next_line.to_string());
+                i += 1;
+            }
+
+            blocks.push(Block::new(source_file, indent_level, block_lines));
+        } else {
+            i += 1;
+        }
+    }
+
+    blocks
+}
+
 pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(), String> {
     let vault = Path::new(vault_path);
     if !vault.exists() {
