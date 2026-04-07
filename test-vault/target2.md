@@ -6,5 +6,4 @@ Second target note.
 
 - [[multi-link]]
 
-
 <!-- BACKLINKS:END -->

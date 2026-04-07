@@ -16,7 +16,15 @@ When implementing new features, follow this process:
    - Run tests first to see them fail
    - Implement incrementally until tests pass
 
+4. **Commit changes**
+   - Add a commit with descriptive, short message
+
+
 This ensures:
 - The feature works with realistic test data
 - Edge cases are considered upfront
 - Tests serve as living documentation
+- Reversability
+
+
+

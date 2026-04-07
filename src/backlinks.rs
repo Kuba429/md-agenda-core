@@ -219,19 +219,42 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
             })
             .unwrap_or(0);
 
+        static LINK_ONLY_RE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^\s+\*\s*\[\[[^\]]+\]\]\s*$").unwrap());
+
         let mut last_was_empty = false;
+        let mut empty_line_count = 0;
+
         for block in &backlink.blocks {
             for (j, line) in block.lines.iter().skip(1).enumerate() {
-                let is_last_line = j == block.lines.len() - 2;
-                let trimmed = line.trim_start();
+                let _is_last_line = j == block.lines.len() - 2;
+                let trimmed = line.trim();
+                let is_whitespace_only = trimmed.is_empty() && line.len() > line.trim_start().len();
+                let is_link_only = LINK_ONLY_RE.is_match(line);
+
+                if is_whitespace_only || is_link_only {
+                    continue;
+                }
 
                 if trimmed.is_empty() {
-                    if !last_was_empty && !is_last_line {
+                    if !last_was_empty {
+                        empty_line_count = 1;
+                    } else {
+                        empty_line_count += 1;
+                    }
+                    last_was_empty = true;
+                } else {
+                    if last_was_empty && empty_line_count >= 2 {
                         section.push_str(&" ".repeat(first_line_indent));
                         section.push_str("...\n");
-                        last_was_empty = true;
+                    } else if last_was_empty {
+                        for _ in 0..empty_line_count {
+                            section.push_str(&" ".repeat(first_line_indent));
+                            section.push('\n');
+                        }
                     }
-                } else {
+
+                    empty_line_count = 0;
                     let current_indent = line.len() - line.trim_start().len();
                     let adjusted_indent = current_indent.saturating_sub(first_line_indent);
                     section.push_str(&" ".repeat(adjusted_indent));
@@ -828,6 +851,114 @@ mod tests {
     }
 
     #[test]
+    fn test_build_backlink_section_no_ellipsis_for_whitespace_only() {
+        let mut backlink = Backlink::new("test");
+        backlink.add_block(Block::new(
+            "test",
+            0,
+            vec![
+                "- [[target]]".to_string(),
+                "  context".to_string(),
+                "".to_string(),
+                "  ".to_string(),
+                "  more context".to_string(),
+            ],
+        ));
+
+        let section = build_backlink_section(&[backlink]);
+
+        assert!(
+            !section.contains("..."),
+            "should not use ellipsis for whitespace-only lines"
+        );
+    }
+
+    #[test]
+    fn test_build_backlink_section_no_ellipsis_for_single_empty_line() {
+        let mut backlink = Backlink::new("test");
+        backlink.add_block(Block::new(
+            "test",
+            0,
+            vec![
+                "- [[target]]".to_string(),
+                "  context".to_string(),
+                "".to_string(),
+                "  more context".to_string(),
+            ],
+        ));
+
+        let section = build_backlink_section(&[backlink]);
+
+        assert!(
+            !section.contains("..."),
+            "should not use ellipsis for single empty line"
+        );
+    }
+
+    #[test]
+    fn test_build_backlink_section_ellipsis_only_when_deeper_nesting() {
+        let mut backlink = Backlink::new("test");
+        backlink.add_block(Block::new(
+            "test",
+            0,
+            vec![
+                "- [[target]]".to_string(),
+                "  context".to_string(),
+                "".to_string(),
+                "".to_string(),
+                "  sibling".to_string(),
+            ],
+        ));
+
+        let section = build_backlink_section(&[backlink]);
+
+        assert!(
+            section.contains("..."),
+            "should use ellipsis for gaps with same-level content"
+        );
+    }
+
+    #[test]
+    fn test_build_backlink_section_ellipsis_when_deeper_nesting() {
+        let mut backlink = Backlink::new("test");
+        backlink.add_block(Block::new(
+            "test",
+            0,
+            vec![
+                "- [[target]]".to_string(),
+                "  context".to_string(),
+                "".to_string(),
+                "".to_string(),
+                "    deeply nested".to_string(),
+            ],
+        ));
+
+        let section = build_backlink_section(&[backlink]);
+
+        assert!(
+            section.contains("..."),
+            "should use ellipsis when following content is deeper nested"
+        );
+    }
+
+    #[test]
+    fn test_build_backlink_section_no_ellipsis_nothing_under_link() {
+        let mut backlink = Backlink::new("test");
+        backlink.add_block(Block::new("test", 0, vec!["- [[target]]".to_string()]));
+
+        let section = build_backlink_section(&[backlink]);
+
+        assert!(
+            !section.contains("..."),
+            "should not use ellipsis when nothing under link"
+        );
+        assert!(
+            section.contains("- [[test]]"),
+            "should still include the link"
+        );
+    }
+
+    #[test]
     fn test_generate_backlinks_invalid_vault() {
         let result = generate_backlinks("/nonexistent/path", "target");
 
@@ -1020,5 +1151,29 @@ mod tests {
                 "nested blocks count should match"
             );
         }
+    }
+
+    #[test]
+    fn test_parent_link_backlink_section() {
+        let vault_path = Path::new("test-vault/parent-link-test");
+        let files = scan_vault_files(vault_path);
+
+        let backlinks = collect_backlinks("target-new", &files);
+
+        assert_eq!(backlinks.len(), 2, "should have 2 source files");
+
+        let section = build_backlink_section(&backlinks);
+
+        assert!(section.contains("[[bar]]"), "should include bar");
+        assert!(section.contains("[[foo]]"), "should include foo");
+
+        assert!(
+            !section.contains("* [[target-new]]"),
+            "link-only line should be skipped"
+        );
+        assert!(
+            section.contains("this should be included"),
+            "should include child context"
+        );
     }
 }
