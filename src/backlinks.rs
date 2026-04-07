@@ -1,7 +1,7 @@
 use regex::Regex;
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 pub static LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]").unwrap());
@@ -77,20 +77,30 @@ pub fn vault_dir() -> String {
     env::var("AGENDA_VAULT_DIR").expect("AGENDA_VAULT_DIR environment variable not set")
 }
 
-pub fn scan_vault_files(vault_path: &Path) -> Vec<String> {
-    let entries = vault_path
-        .read_dir()
-        .expect("Failed to read vault directory");
-    entries
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().map_or(false, |ext| ext == "md"))
-        .filter_map(|e| {
-            e.path()
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .map(|s| s.to_string())
-        })
-        .collect()
+pub fn scan_vault_files(vault_path: &Path) -> Vec<(String, std::path::PathBuf)> {
+    let mut files = Vec::new();
+    scan_dir_recursive(vault_path, vault_path, &mut files);
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files
+}
+
+fn scan_dir_recursive(
+    dir: &Path,
+    vault_path: &Path,
+    files: &mut Vec<(String, std::path::PathBuf)>,
+) {
+    if let Ok(entries) = dir.read_dir() {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if path.is_dir() {
+                scan_dir_recursive(&path, vault_path, files);
+            } else if path.extension().map_or(false, |ext| ext == "md") {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    files.push((stem.to_string(), path));
+                }
+            }
+        }
+    }
 }
 
 pub fn read_file_content(path: &Path) -> Result<String, String> {
@@ -209,20 +219,18 @@ pub fn extract_blocks(content: &str, source_file: &str) -> Vec<Block> {
 }
 
 pub fn collect_backlinks(
-    vault_path: &Path,
     target_filename: &str,
-    files: &[String],
+    files: &[(String, std::path::PathBuf)],
 ) -> Vec<Backlink> {
     let mut backlinks_map: std::collections::HashMap<String, Backlink> =
         std::collections::HashMap::new();
 
-    for filename in files {
-        let file_path = vault_path.join(format!("{}.md", filename));
+    for (filename, file_path) in files {
         if !file_path.exists() {
             continue;
         }
 
-        let content = match read_file_content(&file_path) {
+        let content = match read_file_content(file_path) {
             Ok(c) => c,
             Err(_) => continue,
         };
@@ -257,13 +265,14 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
         return Err(format!("Invalid vault path: {}", vault_path));
     }
 
-    let target_path = vault.join(format!("{}.md", target_filename));
-    if !target_path.exists() {
+    let target_path = find_file_in_vault(vault, target_filename);
+    if target_path.is_none() {
         return Err(format!("Missing target file: {}.md", target_filename));
     }
+    let target_path = target_path.unwrap();
 
     let files = scan_vault_files(vault);
-    let backlinks = collect_backlinks(vault, target_filename, &files);
+    let backlinks = collect_backlinks(target_filename, &files);
     let count = backlinks.len();
 
     rewrite_file_with_backlinks(&target_path, backlinks)?;
@@ -273,6 +282,14 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
         target_filename, count
     );
     Ok(())
+}
+
+fn find_file_in_vault(vault_path: &Path, filename: &str) -> Option<PathBuf> {
+    let files = scan_vault_files(vault_path);
+    files
+        .into_iter()
+        .find(|(name, _)| name == filename)
+        .map(|(_, path)| path)
 }
 
 pub fn run(target_filename: Option<&str>) {
@@ -290,8 +307,8 @@ pub fn run(target_filename: Option<&str>) {
     } else {
         let files = scan_vault_files(vault);
         println!("Processing {} files in vault", files.len());
-        for filename in files {
-            match generate_backlinks(&vault_path, &filename) {
+        for (filename, file_path) in files {
+            match generate_backlinks_for_file(&vault_path, &file_path, &filename) {
                 Ok(()) => {}
                 Err(e) => {
                     eprintln!("Error generating backlinks for {}: {}", filename, e);
@@ -299,6 +316,33 @@ pub fn run(target_filename: Option<&str>) {
             }
         }
     }
+}
+
+pub fn generate_backlinks_for_file(
+    vault_path: &str,
+    target_file_path: &Path,
+    target_filename: &str,
+) -> Result<(), String> {
+    let vault = Path::new(vault_path);
+    if !vault.exists() {
+        return Err(format!("Invalid vault path: {}", vault_path));
+    }
+
+    if !target_file_path.exists() {
+        return Err(format!("Missing target file: {:?}", target_file_path));
+    }
+
+    let files = scan_vault_files(vault);
+    let backlinks = collect_backlinks(target_filename, &files);
+    let count = backlinks.len();
+
+    rewrite_file_with_backlinks(target_file_path, backlinks)?;
+
+    println!(
+        "Generated backlinks for {} ({} sources)",
+        target_filename, count
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -441,11 +485,16 @@ mod tests {
         }
         std::fs::create_dir_all(&vault_path).unwrap();
 
-        std::fs::write(vault_path.join("source.md"), "- [[target]]").unwrap();
-        std::fs::write(vault_path.join("target.md"), "# Target").unwrap();
+        let source_path = vault_path.join("source.md");
+        let target_path = vault_path.join("target.md");
+        std::fs::write(&source_path, "- [[target]]").unwrap();
+        std::fs::write(&target_path, "# Target").unwrap();
 
-        let files: Vec<String> = vec!["source".to_string(), "target".to_string()];
-        let backlinks = collect_backlinks(&vault_path, "target", &files);
+        let files: Vec<(String, std::path::PathBuf)> = vec![
+            ("source".to_string(), source_path),
+            ("target".to_string(), target_path),
+        ];
+        let backlinks = collect_backlinks("target", &files);
 
         assert_eq!(backlinks.len(), 1);
         assert_eq!(backlinks[0].source_file, "source");
@@ -462,11 +511,16 @@ mod tests {
         }
         std::fs::create_dir_all(&vault_path).unwrap();
 
-        std::fs::write(vault_path.join("source.md"), "- [[other-target]]").unwrap();
-        std::fs::write(vault_path.join("target.md"), "# Target").unwrap();
+        let source_path = vault_path.join("source.md");
+        let target_path = vault_path.join("target.md");
+        std::fs::write(&source_path, "- [[other-target]]").unwrap();
+        std::fs::write(&target_path, "# Target").unwrap();
 
-        let files: Vec<String> = vec!["source".to_string(), "target".to_string()];
-        let backlinks = collect_backlinks(&vault_path, "target", &files);
+        let files: Vec<(String, std::path::PathBuf)> = vec![
+            ("source".to_string(), source_path),
+            ("target".to_string(), target_path),
+        ];
+        let backlinks = collect_backlinks("target", &files);
 
         assert!(backlinks.is_empty());
 
@@ -488,9 +542,9 @@ mod tests {
 
         let files = scan_vault_files(&vault_path);
         assert_eq!(files.len(), 2);
-        assert!(files.contains(&"file1".to_string()));
-        assert!(files.contains(&"file2".to_string()));
-        assert!(!files.contains(&"file3".to_string()));
+        assert!(files.iter().any(|(name, _)| name == "file1"));
+        assert!(files.iter().any(|(name, _)| name == "file2"));
+        assert!(!files.iter().any(|(name, _)| name == "file3"));
 
         std::fs::remove_dir_all(&vault_path).ok();
     }
@@ -499,7 +553,7 @@ mod tests {
     fn test_integration_with_context() {
         let vault_path = Path::new("test-vault");
         let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks(vault_path, "target", &files);
+        let backlinks = collect_backlinks("target", &files);
         let with_context = backlinks.iter().find(|b| b.source_file == "with-context");
         assert!(with_context.is_some());
         let blocks = &with_context.unwrap().blocks;
@@ -512,7 +566,7 @@ mod tests {
     fn test_integration_nested_bullets() {
         let vault_path = Path::new("test-vault");
         let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks(vault_path, "target", &files);
+        let backlinks = collect_backlinks("target", &files);
         let nested = backlinks.iter().find(|b| b.source_file == "nested");
         assert!(nested.is_some());
         let blocks = &nested.unwrap().blocks;
@@ -523,7 +577,7 @@ mod tests {
     fn test_integration_multiple_sources() {
         let vault_path = Path::new("test-vault");
         let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks(vault_path, "target", &files);
+        let backlinks = collect_backlinks("target", &files);
         let sources: Vec<&str> = backlinks.iter().map(|b| b.source_file.as_str()).collect();
         assert!(sources.len() >= 2);
     }
@@ -532,7 +586,7 @@ mod tests {
     fn test_integration_no_backlinks() {
         let vault_path = Path::new("test-vault");
         let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks(vault_path, "no-backlinks", &files);
+        let backlinks = collect_backlinks("no-backlinks", &files);
         assert!(backlinks.is_empty(), "should have no backlinks");
 
         let section = build_backlink_section(&backlinks);
@@ -554,7 +608,7 @@ mod tests {
     fn test_integration_link_only_excluded() {
         let vault_path = Path::new("test-vault");
         let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks(vault_path, "target", &files);
+        let backlinks = collect_backlinks("target", &files);
 
         let section = build_backlink_section(&backlinks);
 
@@ -571,7 +625,7 @@ mod tests {
         let initial_content = std::fs::read_to_string(&target_path).unwrap();
 
         let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks(vault_path, "target", &files);
+        let backlinks = collect_backlinks("target", &files);
         rewrite_file_with_backlinks(&target_path, backlinks.clone()).unwrap();
 
         let second_content = std::fs::read_to_string(&target_path).unwrap();
@@ -588,8 +642,8 @@ mod tests {
     fn test_integration_multi_link_block() {
         let vault_path = Path::new("test-vault");
         let files = scan_vault_files(vault_path);
-        let backlinks_target = collect_backlinks(vault_path, "target", &files);
-        let backlinks_target2 = collect_backlinks(vault_path, "target2", &files);
+        let backlinks_target = collect_backlinks("target", &files);
+        let backlinks_target2 = collect_backlinks("target2", &files);
 
         assert!(!backlinks_target.is_empty());
         assert!(!backlinks_target2.is_empty());
@@ -608,6 +662,62 @@ mod tests {
         assert!(
             multi_link_2.is_some(),
             "multi-link file should link to target2"
+        );
+    }
+
+    #[test]
+    fn test_scan_vault_files_includes_nested() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        assert!(
+            files.iter().any(|(name, _)| name == "deep-target"),
+            "should include files in nested directories"
+        );
+    }
+
+    #[test]
+    fn test_collect_backlinks_from_nested_directories() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let backlinks = collect_backlinks("deep-target", &files);
+        assert!(
+            !backlinks.is_empty(),
+            "should find backlinks from nested directories"
+        );
+        let sources: Vec<&str> = backlinks.iter().map(|b| b.source_file.as_str()).collect();
+        assert!(
+            sources.contains(&"link-from-level1"),
+            "should find link from level 1"
+        );
+        assert!(
+            sources.contains(&"link-from-level2"),
+            "should find link from level 2"
+        );
+        assert!(
+            sources.contains(&"link-from-level3"),
+            "should find link from level 3"
+        );
+        assert!(
+            sources.contains(&"link-from-level4"),
+            "should find link from level 4"
+        );
+        assert!(
+            sources.contains(&"root-link-to-deep"),
+            "should find link from root"
+        );
+    }
+
+    #[test]
+    fn test_integration_nested_directory_links() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let backlinks = collect_backlinks("deep-target", &files);
+        let source_names: Vec<&str> = backlinks.iter().map(|b| b.source_file.as_str()).collect();
+        eprintln!("Sources: {:?}", source_names);
+        assert_eq!(
+            backlinks.len(),
+            5,
+            "should find all 5 sources linking to deep-target"
         );
     }
 }
