@@ -38,22 +38,27 @@
 - [x] Ensure proper newline handling (leading newline, trailing newline)
 
 
-## Phase 8: Bug fixing
+## Phase 8: Tests
+- [x] establish next step in the roadmap in order to make the code more reusable and stable
+- [x] establish parts of the logic that should be tested - make failing tests for every function imagining their desired interfaces
+- [x] create tests for all those established steps
+
+## Phase LATER: Bug fixing
 - [ ] Each page has only 1 backlink
 - [ ] If the bullet with the link is just the link, dont include it - start with the first line that isn't the header
 
-## Phase 9: Integration
+## Phase LATER: Integration
 - [ ] Wire CLI command to core logic
 - [ ] Handle error cases (invalid vault, missing target)
 - [ ] Exit with appropriate error codes
 
-## Phase 10: Testing
+## Phase LATER: Testing
 - [ ] Unit tests for block extraction
 - [ ] Unit tests for link extraction
 - [ ] Unit tests for idempotency
 - [ ] Integration tests with sample vault
 
-## Phase 10: Polish
+## Phase LATER: Polish
 - [ ] Add module to `lib.rs`
 - [ ] Update `Cargo.toml` if new dependencies needed
 - [ ] Verify no conflicts with existing codebase

@@ -290,3 +290,174 @@ pub fn run(target_filename: Option<&str>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_links_single() {
+        let block = Block::new("test.md", 0, vec!["- [[target]]".to_string()]);
+        let links = block.extract_links();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].target, "target");
+    }
+
+    #[test]
+    fn test_extract_links_multiple() {
+        let block = Block::new(
+            "test.md",
+            0,
+            vec!["- [[target1]] and [[target2]]".to_string()],
+        );
+        let links = block.extract_links();
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].target, "target1");
+        assert_eq!(links[1].target, "target2");
+    }
+
+    #[test]
+    fn test_extract_links_none() {
+        let block = Block::new("test.md", 0, vec!["- regular bullet".to_string()]);
+        let links = block.extract_links();
+        assert!(links.is_empty());
+    }
+
+    #[test]
+    fn test_extract_blocks_single() {
+        let content = "- First block\n- Second block";
+        let blocks = extract_blocks(content, "test.md");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].lines[0], "- First block");
+        assert_eq!(blocks[1].lines[0], "- Second block");
+    }
+
+    #[test]
+    fn test_extract_blocks_with_indentation() {
+        let content = "- Parent\n  - Child\n  - Another child";
+        let blocks = extract_blocks(content, "test.md");
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].lines.len(), 3);
+    }
+
+    #[test]
+    fn test_extract_blocks_empty() {
+        let content = "No bullets here";
+        let blocks = extract_blocks(content, "test.md");
+        assert!(blocks.is_empty());
+    }
+
+    #[test]
+    fn test_skip_backlink_section() {
+        let content = "Some content\n<!-- BACKLINKS:START -->\n## Backlinks\n<!-- BACKLINKS:END -->\nMore content";
+        let result = skip_backlink_section(content);
+        assert!(!result.contains("BACKLINKS"));
+        assert!(result.contains("Some content"));
+        assert!(result.contains("More content"));
+    }
+
+    #[test]
+    fn test_skip_backlink_section_none() {
+        let content = "No backlink section here";
+        let result = skip_backlink_section(content);
+        assert_eq!(result, content);
+    }
+
+    #[test]
+    fn test_remove_existing_section() {
+        let content = "Content\n<!-- BACKLINKS:START -->\n## Backlinks\n- [[link]]\n<!-- BACKLINKS:END -->\nEnd";
+        let result = remove_existing_section(content);
+        assert!(!result.contains("BACKLINKS"));
+        assert!(result.contains("Content"));
+        assert!(result.contains("End"));
+    }
+
+    #[test]
+    fn test_remove_existing_section_none() {
+        let content = "Just normal content";
+        let result = remove_existing_section(content);
+        assert_eq!(result, "Just normal content");
+    }
+
+    #[test]
+    fn test_build_backlink_section_empty() {
+        let backlinks: Vec<Backlink> = vec![];
+        let section = build_backlink_section(&backlinks);
+        assert!(section.contains("<!-- BACKLINKS:START -->"));
+        assert!(section.contains("<!-- BACKLINKS:END -->"));
+        assert!(section.contains("## Backlinks"));
+    }
+
+    #[test]
+    fn test_build_backlink_section_with_backlinks() {
+        let mut backlink = Backlink::new("source.md");
+        backlink.add_block(Block::new("source.md", 0, vec!["-引用".to_string()]));
+        let backlinks = vec![backlink];
+        let section = build_backlink_section(&backlinks);
+        assert!(section.contains("- [[source.md]]"));
+        assert!(section.contains("-引用"));
+    }
+
+    #[test]
+    fn test_collect_backlinks_finds_link() {
+        let temp_dir = std::env::temp_dir();
+        let vault_path = temp_dir.join("test_vault_collect");
+        if vault_path.exists() {
+            std::fs::remove_dir_all(&vault_path).ok();
+        }
+        std::fs::create_dir_all(&vault_path).unwrap();
+
+        std::fs::write(vault_path.join("source.md"), "- [[target]]").unwrap();
+        std::fs::write(vault_path.join("target.md"), "# Target").unwrap();
+
+        let files: Vec<String> = vec!["source".to_string(), "target".to_string()];
+        let backlinks = collect_backlinks(&vault_path, "target", &files);
+
+        assert_eq!(backlinks.len(), 1);
+        assert_eq!(backlinks[0].source_file, "source");
+
+        std::fs::remove_dir_all(&vault_path).ok();
+    }
+
+    #[test]
+    fn test_collect_backlinks_filters_by_target() {
+        let temp_dir = std::env::temp_dir();
+        let vault_path = temp_dir.join("test_vault_filter");
+        if vault_path.exists() {
+            std::fs::remove_dir_all(&vault_path).ok();
+        }
+        std::fs::create_dir_all(&vault_path).unwrap();
+
+        std::fs::write(vault_path.join("source.md"), "- [[other-target]]").unwrap();
+        std::fs::write(vault_path.join("target.md"), "# Target").unwrap();
+
+        let files: Vec<String> = vec!["source".to_string(), "target".to_string()];
+        let backlinks = collect_backlinks(&vault_path, "target", &files);
+
+        assert!(backlinks.is_empty());
+
+        std::fs::remove_dir_all(&vault_path).ok();
+    }
+
+    #[test]
+    fn test_scan_vault_files() {
+        let temp_dir = std::env::temp_dir();
+        let vault_path = temp_dir.join("test_vault_scan");
+        if vault_path.exists() {
+            std::fs::remove_dir_all(&vault_path).ok();
+        }
+        std::fs::create_dir_all(&vault_path).unwrap();
+
+        std::fs::write(vault_path.join("file1.md"), "# File 1").unwrap();
+        std::fs::write(vault_path.join("file2.md"), "# File 2").unwrap();
+        std::fs::write(vault_path.join("file3.txt"), "Not markdown").unwrap();
+
+        let files = scan_vault_files(&vault_path);
+        assert_eq!(files.len(), 2);
+        assert!(files.contains(&"file1".to_string()));
+        assert!(files.contains(&"file2".to_string()));
+        assert!(!files.contains(&"file3".to_string()));
+
+        std::fs::remove_dir_all(&vault_path).ok();
+    }
+}
