@@ -529,12 +529,25 @@ mod tests {
     }
 
     #[test]
-    fn test_integration_self_link() {
+    fn test_integration_no_backlinks() {
         let vault_path = Path::new("test-vault");
         let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks(vault_path, "self-link", &files);
-        let self_link = backlinks.iter().find(|b| b.source_file == "self-link");
-        assert!(self_link.is_some(), "self-links should be included");
+        let backlinks = collect_backlinks(vault_path, "no-backlinks", &files);
+        assert!(backlinks.is_empty(), "should have no backlinks");
+
+        let section = build_backlink_section(&backlinks);
+        assert!(
+            section.contains("## Backlinks"),
+            "should keep header even with no backlinks"
+        );
+        assert!(
+            section.contains("<!-- BACKLINKS:START -->"),
+            "should keep start marker"
+        );
+        assert!(
+            section.contains("<!-- BACKLINKS:END -->"),
+            "should keep end marker"
+        );
     }
 
     #[test]
