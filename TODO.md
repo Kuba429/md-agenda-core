@@ -1,17 +1,17 @@
 # Improvements TODO
 
 ## NEXT UP
-### 1. Remove Hardcoded Paths
+### 1. Remove Hardcoded Paths (DONE)
 - `task.rs:533` - hardcoded `"home/kuba/Documents/brain-vault/agenda/agenda.md"`
 - Make configurable via env var or CLI arg
-### 2. establish proper project structure 
+### 2. establish proper project structure (DONE)
 * assume that until now it was MVP
 - now its time to notice emergent patterns and improve project structure
-### 3. test
-- [ ] add tests for important logic. add appropriate scenarios in test vault
+### 3. test (DONE)
+- [x] add tests for important logic. add appropriate scenarios in test vault
 ### 4. establish optimization opportunities
-- [ ] make a list of possible improvements to improve performance in creating backlinks
-- [ ] create a roadmap for performance improvements. add Performance header in TODO file 
+- [x] make a list of possible improvements to improve performance in creating backlinks
+- [x] create a roadmap for performance improvements. add Performance header in TODO file 
 - [ ] implement all tasks in TODO#Performance
 [ ] 
 
@@ -105,3 +105,29 @@
 - [ ] Add doc comments to public functions
 - [ ] Run `cargo clippy` and fix warnings
 - [ ] Run `cargo fmt`
+
+## Performance
+
+### 1. Cache File Content Reads
+- Problem: `scan_vault_files` + `collect_backlinks` read each file twice - once to get all files, once to process
+- Fix: Read file contents once and pass them through the pipeline
+
+### 2. Parallelize Backlink Collection
+- Problem: Files are processed sequentially in `collect_backlinks`
+- Fix: Use `rayon` or `std::thread` to process files in parallel
+
+### 3. Avoid Redundant Regex Operations
+- Problem: `extract_blocks` iterates lines twice - once to match, once to collect
+- Fix: Combine into single pass, or use iterators more efficiently
+
+### 4. Skip Unchanged Files (Idempotency Check)
+- Problem: All files are rewritten even if backlinks haven't changed
+- Fix: Compare existing backlink section with new one before writing
+
+### 5. Index Wiki Links Ahead of Time
+- Problem: Full scan required for every backlink generation
+- Fix: Build an index of `[[links]] -> [files]]` that can be updated incrementally
+
+### 6. Use More Efficient Data Structures
+- Problem: `HashMap<String, Backlink>` clones filename strings repeatedly
+- Fix: Use `Arc<str>` or store references where possible
