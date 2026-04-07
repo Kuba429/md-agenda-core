@@ -32,10 +32,10 @@
 - [x] Filter only blocks linking to target
 
 ## Phase 7: File Rewriting
-- [ ] Implement `read_file(path)` and `write_file(path, content)`
-- [ ] Implement `remove_existing_section(content)` for idempotent replacement
-- [ ] Implement `build_backlink_section(backlinks)` with proper formatting
-- [ ] Ensure proper newline handling (leading newline, trailing newline)
+- [x] Implement `read_file(path)` and `write_file(path, content)`
+- [x] Implement `remove_existing_section(content)` for idempotent replacement
+- [x] Implement `build_backlink_section(backlinks)` with proper formatting
+- [x] Ensure proper newline handling (leading newline, trailing newline)
 
 ## Phase 8: Integration
 - [ ] Wire CLI command to core logic

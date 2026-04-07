@@ -97,6 +97,53 @@ pub fn read_file_content(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("Failed to read file {:?}: {}", path, e))
 }
 
+pub fn write_file_content(path: &Path, content: &str) -> Result<(), String> {
+    fs::write(path, content).map_err(|e| format!("Failed to write file {:?}: {}", path, e))
+}
+
+pub fn remove_existing_section(content: &str) -> String {
+    BACKLINKS_SECTION_RE.replace_all(content, "").to_string()
+}
+
+pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
+    let mut section = String::new();
+    section.push_str("<!-- BACKLINKS:START -->\n\n## Backlinks\n\n");
+
+    if backlinks.is_empty() {
+        section.push_str("<!-- BACKLINKS:END -->\n");
+        return section;
+    }
+
+    for backlink in backlinks {
+        section.push_str(&format!("- [[{}]]\n", backlink.source_file));
+        for block in &backlink.blocks {
+            for line in &block.lines {
+                section.push_str(&format!("  {}\n", line));
+            }
+        }
+        section.push('\n');
+    }
+
+    section.push_str("<!-- BACKLINKS:END -->\n");
+    section
+}
+
+pub fn rewrite_file_with_backlinks(path: &Path, backlinks: Vec<Backlink>) -> Result<(), String> {
+    let content = read_file_content(path)?;
+    let clean_content = remove_existing_section(&content);
+
+    let section = build_backlink_section(&backlinks);
+    let new_content = if clean_content.ends_with('\n') {
+        format!("{}{}", clean_content, section)
+    } else if clean_content.is_empty() {
+        format!("\n{}", section)
+    } else {
+        format!("{}\n{}", clean_content, section)
+    };
+
+    write_file_content(path, &new_content)
+}
+
 pub fn skip_backlink_section(content: &str) -> String {
     BACKLINKS_SECTION_RE.replace_all(content, "").to_string()
 }
@@ -195,12 +242,16 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
         return Err(format!("Missing target file: {}.md", target_filename));
     }
 
-    println!(
-        "Generating backlinks for {} in {}",
-        target_filename, vault_path
-    );
-    println!("Target path: {:?}", target_path);
+    let files = scan_vault_files(vault);
+    let backlinks = collect_backlinks(vault, target_filename, &files);
+    let count = backlinks.len();
 
+    rewrite_file_with_backlinks(&target_path, backlinks)?;
+
+    println!(
+        "Generated backlinks for {} ({} sources)",
+        target_filename, count
+    );
     Ok(())
 }
 
