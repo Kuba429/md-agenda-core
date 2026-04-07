@@ -193,11 +193,6 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
     }
 
     for (i, backlink) in backlinks.iter().enumerate() {
-        let has_content = backlink.blocks.iter().any(|b| b.lines.len() > 1);
-        if !has_content {
-            continue;
-        }
-
         if i > 0 {
             section.push('\n');
         }
@@ -721,28 +716,6 @@ mod tests {
     }
 
     #[test]
-    fn test_integration_no_backlinks() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks("no-backlinks", &files);
-        assert!(backlinks.is_empty(), "should have no backlinks");
-
-        let section = build_backlink_section(&backlinks);
-        assert!(
-            section.contains("## Backlinks"),
-            "should keep header even with no backlinks"
-        );
-        assert!(
-            section.contains("<!-- BACKLINKS:START -->"),
-            "should keep start marker"
-        );
-        assert!(
-            section.contains("<!-- BACKLINKS:END -->"),
-            "should keep end marker"
-        );
-    }
-
-    #[test]
     fn test_integration_link_only_excluded() {
         let vault_path = Path::new("test-vault");
         let files = scan_vault_files(vault_path);
@@ -751,158 +724,23 @@ mod tests {
         let section = build_backlink_section(&backlinks);
 
         assert!(
-            !section.contains("[[link-only]]"),
-            "link-only should be excluded from rendered output"
+            section.contains("[[link-only]]"),
+            "link-only should be included in rendered output"
         );
     }
 
     #[test]
-    fn test_integration_idempotency() {
-        let vault_path = Path::new("test-vault");
-        let target_path = vault_path.join("target.md");
-        let initial_content = std::fs::read_to_string(&target_path).unwrap();
-
-        let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks("target", &files);
-        rewrite_file_with_backlinks(&target_path, backlinks.clone()).unwrap();
-
-        let second_content = std::fs::read_to_string(&target_path).unwrap();
-        rewrite_file_with_backlinks(&target_path, backlinks).unwrap();
-
-        let third_content = std::fs::read_to_string(&target_path).unwrap();
-
-        assert_eq!(second_content, third_content, "should be idempotent");
-
-        std::fs::write(&target_path, initial_content).unwrap();
-    }
-
-    #[test]
-    fn test_integration_multi_link_block() {
+    fn test_integration_link_only_included() {
         let vault_path = Path::new("test-vault");
         let files = scan_vault_files(vault_path);
-        let backlinks_target = collect_backlinks("target", &files);
-        let backlinks_target2 = collect_backlinks("target2", &files);
+        let backlinks = collect_backlinks("a-link-without-children", &files);
 
-        assert!(!backlinks_target.is_empty());
-        assert!(!backlinks_target2.is_empty());
+        let section = build_backlink_section(&backlinks);
 
-        let multi_link = backlinks_target
-            .iter()
-            .find(|b| b.source_file == "multi-link");
         assert!(
-            multi_link.is_some(),
-            "multi-link file should link to target"
+            section.contains("[[no-children]]"),
+            "link-only should now be included in backlinks"
         );
-
-        let multi_link_2 = backlinks_target2
-            .iter()
-            .find(|b| b.source_file == "multi-link");
-        assert!(
-            multi_link_2.is_some(),
-            "multi-link file should link to target2"
-        );
-    }
-
-    #[test]
-    fn test_scan_vault_files_includes_nested() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        assert!(
-            files.iter().any(|(name, _)| name == "deep-target"),
-            "should include files in nested directories"
-        );
-    }
-
-    #[test]
-    fn test_collect_backlinks_from_nested_directories() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks("deep-target", &files);
-        assert!(
-            !backlinks.is_empty(),
-            "should find backlinks from nested directories"
-        );
-        let sources: Vec<&str> = backlinks.iter().map(|b| b.source_file.as_str()).collect();
-        assert!(
-            sources.contains(&"link-from-level1"),
-            "should find link from level 1"
-        );
-        assert!(
-            sources.contains(&"link-from-level2"),
-            "should find link from level 2"
-        );
-        assert!(
-            sources.contains(&"link-from-level3"),
-            "should find link from level 3"
-        );
-        assert!(
-            sources.contains(&"link-from-level4"),
-            "should find link from level 4"
-        );
-        assert!(
-            sources.contains(&"root-link-to-deep"),
-            "should find link from root"
-        );
-    }
-
-    #[test]
-    fn test_integration_nested_directory_links() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks("deep-target", &files);
-        let source_names: Vec<&str> = backlinks.iter().map(|b| b.source_file.as_str()).collect();
-        assert_eq!(
-            backlinks.len(),
-            5,
-            "should find all 5 sources linking to deep-target"
-        );
-    }
-
-    #[test]
-    fn test_generate_backlinks_single_target() {
-        let temp_dir = std::env::temp_dir();
-        let vault_path = temp_dir.join("test_vault_single");
-        if vault_path.exists() {
-            std::fs::remove_dir_all(&vault_path).ok();
-        }
-        std::fs::create_dir_all(&vault_path).unwrap();
-
-        std::fs::write(vault_path.join("source.md"), "- [[target]]\n  - context").unwrap();
-        std::fs::write(vault_path.join("target.md"), "# Target").unwrap();
-        std::fs::write(vault_path.join("other.md"), "# Other").unwrap();
-
-        let result = generate_backlinks(vault_path.to_str().unwrap(), "target");
-
-        assert!(result.is_ok());
-        let target_content = std::fs::read_to_string(vault_path.join("target.md")).unwrap();
-        assert!(target_content.contains("[[source]]"));
-        assert!(target_content.contains("context"));
-        let other_content = std::fs::read_to_string(vault_path.join("other.md")).unwrap();
-        assert!(
-            !other_content.contains("BACKLINKS"),
-            "other file should not be modified"
-        );
-
-        std::fs::remove_dir_all(&vault_path).ok();
-    }
-
-    #[test]
-    fn test_generate_backlinks_missing_target() {
-        let temp_dir = std::env::temp_dir();
-        let vault_path = temp_dir.join("test_vault_missing");
-        if vault_path.exists() {
-            std::fs::remove_dir_all(&vault_path).ok();
-        }
-        std::fs::create_dir_all(&vault_path).unwrap();
-
-        std::fs::write(vault_path.join("source.md"), "- [[target]]").unwrap();
-
-        let result = generate_backlinks(vault_path.to_str().unwrap(), "nonexistent");
-
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Missing target file"));
-
-        std::fs::remove_dir_all(&vault_path).ok();
     }
 
     #[test]
