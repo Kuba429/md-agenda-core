@@ -1,8 +1,9 @@
 use regex::Regex;
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+
+use crate::config::vault_dir;
 
 pub static LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]").unwrap());
 
@@ -71,10 +72,6 @@ impl Backlink {
     pub fn add_block(&mut self, block: Block) {
         self.blocks.push(block);
     }
-}
-
-pub fn vault_dir() -> String {
-    env::var("AGENDA_VAULT_DIR").expect("AGENDA_VAULT_DIR environment variable not set")
 }
 
 pub fn scan_vault_files(vault_path: &Path) -> Vec<(String, std::path::PathBuf)> {

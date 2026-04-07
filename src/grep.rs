@@ -1,7 +1,8 @@
 use std::collections::HashSet;
-use std::env;
 use std::error::Error;
 use std::process::Command;
+
+use crate::config::vault_dir;
 
 pub const TASK_STATES: &[&str] = &["TODO", "IN_PROGRESS", "DONE", "NEXT", "WAIT", "LATER"];
 
@@ -25,14 +26,6 @@ pub fn task_state_prev(current: &str) -> String {
     } else {
         TASK_STATES[0].to_string()
     }
-}
-
-pub fn vault_dir() -> String {
-    env::var("AGENDA_VAULT_DIR").expect("AGENDA_VAULT_DIR environment variable not set")
-}
-
-pub fn default_agenda_file() -> String {
-    env::var("AGENDA_DEFAULT_FILE").unwrap_or_else(|_| format!("{}/agenda.md", vault_dir()))
 }
 
 fn pattern_get(excluded: Option<&HashSet<String>>) -> String {

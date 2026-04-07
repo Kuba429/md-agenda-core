@@ -1,5 +1,6 @@
+use crate::config::default_agenda_file;
 use crate::fs_utils::{file_line_insert, file_lines_get};
-use crate::grep::{default_agenda_file, tasks_grep, TASK_STATES};
+use crate::grep::{tasks_grep, TASK_STATES};
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
