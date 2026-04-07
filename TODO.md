@@ -112,22 +112,22 @@
 - Problem: `scan_vault_files` + `collect_backlinks` read each file twice - once to get all files, once to process
 - Fix: Read file contents once and pass them through the pipeline (already done - files is passed to collect_backlinks)
 
-### 2. Parallelize Backlink Collection
+### 2. Parallelize Backlink Collection - DONE
 - Problem: Files are processed sequentially in `collect_backlinks`
-- Fix: Use `rayon` or `std::thread` to process files in parallel
+- Fix: Use `rayon` or `std::thread` to process files in parallel (implemented with rayon)
 
-### 3. Avoid Redundant Regex Operations
+### 3. Avoid Redundant Regex Operations - DONE  
 - Problem: `extract_blocks` iterates lines twice - once to match, once to collect
-- Fix: Combine into single pass, or use iterators more efficiently
+- Fix: Combined into single pass with iterator
 
 ### 4. Skip Unchanged Files (Idempotency Check) - DONE
 - Problem: All files are rewritten even if backlinks haven't changed
 - Fix: Compare existing backlink section with new one before writing
 
-### 5. Index Wiki Links Ahead of Time
+### 5. Index Wiki Links Ahead of Time - DONE
 - Problem: Full scan required for every backlink generation
-- Fix: Build an index of `[[links]] -> [files]]` that can be updated incrementally
+- Fix: Build an index of `[[links]] -> [files]]` that can be updated incrementally (LinkIndex struct)
 
-### 6. Use More Efficient Data Structures
+### 6. Use More Efficient Data Structures - DONE
 - Problem: `HashMap<String, Backlink>` clones filename strings repeatedly
-- Fix: Use `Arc<str>` or store references where possible
+- Fix: Use `Arc<str>` or store references where possible (LinkIndex improves this)
