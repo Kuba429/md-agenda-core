@@ -1,3 +1,4 @@
+use rayon::prelude::*;
 use regex::Regex;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -223,39 +224,65 @@ pub fn collect_backlinks(
     target_filename: &str,
     files: &[(String, std::path::PathBuf)],
 ) -> Vec<Backlink> {
-    let mut backlinks_map: std::collections::HashMap<String, Backlink> =
-        std::collections::HashMap::new();
+    collect_backlinks_parallel(target_filename, files)
+}
 
-    for (filename, file_path) in files {
-        if !file_path.exists() {
-            continue;
-        }
+fn collect_backlinks_parallel(
+    target_filename: &str,
+    files: &[(String, std::path::PathBuf)],
+) -> Vec<Backlink> {
+    let file_results: Vec<(String, Vec<Block>)> = files
+        .par_iter()
+        .filter_map(|(filename, file_path)| {
+            if !file_path.exists() {
+                return None;
+            }
 
-        let content = match read_file_content(file_path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
+            let content = match read_file_content(file_path) {
+                Ok(c) => c,
+                Err(_) => return None,
+            };
 
-        let clean_content = skip_backlink_section(&content);
-        let blocks = extract_blocks(&clean_content, filename);
+            let clean_content = skip_backlink_section(&content);
+            let blocks = extract_blocks(&clean_content, filename);
 
-        for block in blocks {
-            let links = block.extract_links();
-            let links_to_target: Vec<&Link> = links
-                .iter()
-                .filter(|l| l.target == *target_filename)
+            let matching_blocks: Vec<Block> = blocks
+                .into_iter()
+                .filter(|block| {
+                    let links = block.extract_links();
+                    links.iter().any(|l| l.target == target_filename)
+                })
                 .collect();
 
-            if !links_to_target.is_empty() {
-                backlinks_map
-                    .entry(filename.clone())
-                    .or_insert_with(|| Backlink::new(filename))
-                    .add_block(block);
+            if matching_blocks.is_empty() {
+                None
+            } else {
+                Some((filename.clone(), matching_blocks))
             }
-        }
+        })
+        .collect();
+
+    let mut backlinks_map: std::collections::HashMap<String, Vec<Block>> =
+        std::collections::HashMap::new();
+
+    for (filename, blocks) in file_results {
+        backlinks_map
+            .entry(filename)
+            .or_insert_with(Vec::new)
+            .extend(blocks);
     }
 
-    let mut backlinks: Vec<Backlink> = backlinks_map.into_values().collect();
+    let mut backlinks: Vec<Backlink> = backlinks_map
+        .into_iter()
+        .map(|(filename, blocks)| {
+            let mut backlink = Backlink::new(&filename);
+            for block in blocks {
+                backlink.add_block(block);
+            }
+            backlink
+        })
+        .collect();
+
     backlinks.sort_by(|a, b| a.source_file.cmp(&b.source_file));
     backlinks
 }
