@@ -380,13 +380,24 @@ fn collect_backlinks_parallel(
     backlinks
 }
 
-pub fn collect_backlinks_using_index(target_filename: &str, index: &LinkIndex) -> Vec<Backlink> {
-    let source_files = index.get_sources_for_link(target_filename);
+pub fn collect_backlinks_using_index(
+    target_filename: &str,
+    index: &LinkIndex,
+    files: &[(String, std::path::PathBuf)],
+) -> Vec<Backlink> {
+    let mut source_files = index.get_sources_for_link(target_filename);
+    source_files.sort();
+    source_files.dedup();
+
+    let files_map: std::collections::HashMap<String, PathBuf> = files
+        .iter()
+        .map(|(name, path)| (name.clone(), path.clone()))
+        .collect();
 
     let mut backlinks: Vec<Backlink> = source_files
         .into_iter()
         .map(|source| {
-            let blocks = extract_blocks_for_source(source, index);
+            let blocks = extract_blocks_for_source(source, target_filename, &files_map);
             let mut backlink = Backlink::new(source);
             for block in blocks {
                 backlink.add_block(block);
@@ -400,20 +411,23 @@ pub fn collect_backlinks_using_index(target_filename: &str, index: &LinkIndex) -
     backlinks
 }
 
-fn extract_blocks_for_source<'a>(source_file: &str, index: &'a LinkIndex) -> Vec<Block> {
-    let vault_dir = vault_dir();
-    let vault = Path::new(&vault_dir);
-    let files = scan_vault_files(vault);
-
-    let file_path = files
-        .iter()
-        .find(|(name, _)| name == source_file)
-        .map(|(_, p)| p);
-
-    if let Some(path) = file_path {
+fn extract_blocks_for_source(
+    source_file: &str,
+    target_filename: &str,
+    files_map: &std::collections::HashMap<String, PathBuf>,
+) -> Vec<Block> {
+    if let Some(path) = files_map.get(source_file) {
         if let Ok(content) = read_file_content(path) {
             let clean_content = skip_backlink_section(&content);
-            return extract_blocks(&clean_content, source_file);
+            return extract_blocks(&clean_content, source_file)
+                .into_iter()
+                .filter(|block| {
+                    block
+                        .extract_links()
+                        .iter()
+                        .any(|l| l.target == target_filename)
+                })
+                .collect();
         }
     }
 
@@ -465,7 +479,7 @@ pub fn run(target_filename: Option<&str>) {
         let index = LinkIndex::build(&files);
 
         for (filename, file_path) in &files {
-            let backlinks = collect_backlinks_using_index(filename, &index);
+            let backlinks = collect_backlinks_using_index(filename, &index, &files);
             let count = backlinks.len();
 
             match rewrite_file_with_backlinks(file_path, backlinks) {
@@ -819,5 +833,192 @@ mod tests {
 
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Invalid vault path"));
+    }
+
+    #[test]
+    fn test_collect_backlinks_index_vs_parallel_parity() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let index = LinkIndex::build(&files);
+
+        let parallel_backlinks = collect_backlinks("target", &files);
+        let index_backlinks = collect_backlinks_using_index("target", &index, &files);
+
+        assert_eq!(
+            parallel_backlinks.len(),
+            index_backlinks.len(),
+            "same number of source files"
+        );
+
+        let parallel_sources: Vec<_> = parallel_backlinks.iter().map(|b| &b.source_file).collect();
+        let index_sources: Vec<_> = index_backlinks.iter().map(|b| &b.source_file).collect();
+        assert_eq!(parallel_sources, index_sources, "same source files");
+
+        for (p, i) in parallel_backlinks.iter().zip(index_backlinks.iter()) {
+            assert_eq!(
+                p.blocks.len(),
+                i.blocks.len(),
+                "same number of blocks per source"
+            );
+        }
+    }
+
+    #[test]
+    fn test_collect_backlinks_index_excludes_unrelated_blocks() {
+        let temp_dir = std::env::temp_dir();
+        let vault_path = temp_dir.join("test_exclude_unrelated");
+        if vault_path.exists() {
+            std::fs::remove_dir_all(&vault_path).ok();
+        }
+        std::fs::create_dir_all(&vault_path).unwrap();
+
+        let source_path = vault_path.join("source.md");
+        let target_path = vault_path.join("target.md");
+        std::fs::write(
+            &source_path,
+            "- [[target]]\n- unrelated\n  - still unrelated",
+        )
+        .unwrap();
+        std::fs::write(&target_path, "# Target").unwrap();
+
+        let files: Vec<(String, std::path::PathBuf)> = vec![
+            ("source".to_string(), source_path),
+            ("target".to_string(), target_path),
+        ];
+        let index = LinkIndex::build(&files);
+        let backlinks = collect_backlinks_using_index("target", &index, &files);
+
+        assert_eq!(backlinks.len(), 1);
+        assert_eq!(backlinks[0].blocks.len(), 1);
+
+        std::fs::remove_dir_all(&vault_path).ok();
+    }
+
+    #[test]
+    fn test_collect_backlinks_index_partial_matches() {
+        let temp_dir = std::env::temp_dir();
+        let vault_path = temp_dir.join("test_partial_matches");
+        if vault_path.exists() {
+            std::fs::remove_dir_all(&vault_path).ok();
+        }
+        std::fs::create_dir_all(&vault_path).unwrap();
+
+        let source_path = vault_path.join("source.md");
+        let target_path = vault_path.join("target.md");
+        std::fs::write(&source_path, "- [[target]]\n- [[other]]\n- [[target]]").unwrap();
+        std::fs::write(&target_path, "# Target").unwrap();
+
+        let files: Vec<(String, std::path::PathBuf)> = vec![
+            ("source".to_string(), source_path),
+            ("target".to_string(), target_path),
+        ];
+        let index = LinkIndex::build(&files);
+        let backlinks = collect_backlinks_using_index("target", &index, &files);
+
+        assert_eq!(backlinks.len(), 1);
+        assert_eq!(backlinks[0].blocks.len(), 2);
+
+        std::fs::remove_dir_all(&vault_path).ok();
+    }
+
+    #[test]
+    fn test_collect_backlinks_index_no_unrelated_blocks_regression() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let index = LinkIndex::build(&files);
+        let backlinks = collect_backlinks_using_index("target", &index, &files);
+
+        for backlink in &backlinks {
+            for block in &backlink.blocks {
+                let links = block.extract_links();
+                assert!(
+                    links.iter().any(|l| l.target == "target"),
+                    "block from {} should contain [[target]], but got: {:?}",
+                    backlink.source_file,
+                    block.content()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_collect_backlinks_index_mixed_content() {
+        let temp_dir = std::env::temp_dir();
+        let vault_path = temp_dir.join("test_mixed_content");
+        if vault_path.exists() {
+            std::fs::remove_dir_all(&vault_path).ok();
+        }
+        std::fs::create_dir_all(&vault_path).unwrap();
+
+        let source_path = vault_path.join("source.md");
+        let target_path = vault_path.join("target.md");
+        std::fs::write(
+            &source_path,
+            "- first block [[target]]\n- second block [[other]]\n- third block [[target]] again",
+        )
+        .unwrap();
+        std::fs::write(&target_path, "# Target").unwrap();
+
+        let files: Vec<(String, std::path::PathBuf)> = vec![
+            ("source".to_string(), source_path),
+            ("target".to_string(), target_path),
+        ];
+        let index = LinkIndex::build(&files);
+        let backlinks = collect_backlinks_using_index("target", &index, &files);
+
+        assert_eq!(backlinks.len(), 1);
+        assert_eq!(backlinks[0].blocks.len(), 2);
+
+        std::fs::remove_dir_all(&vault_path).ok();
+    }
+
+    #[test]
+    fn test_collect_backlinks_index_empty_result() {
+        let temp_dir = std::env::temp_dir();
+        let vault_path = temp_dir.join("test_empty_result");
+        if vault_path.exists() {
+            std::fs::remove_dir_all(&vault_path).ok();
+        }
+        std::fs::create_dir_all(&vault_path).unwrap();
+
+        let source_path = vault_path.join("source.md");
+        let target_path = vault_path.join("target.md");
+        std::fs::write(&source_path, "- [[other-target]]").unwrap();
+        std::fs::write(&target_path, "# Target").unwrap();
+
+        let files: Vec<(String, std::path::PathBuf)> = vec![
+            ("source".to_string(), source_path),
+            ("target".to_string(), target_path),
+        ];
+        let index = LinkIndex::build(&files);
+        let backlinks = collect_backlinks_using_index("target", &index, &files);
+
+        assert!(backlinks.is_empty());
+
+        std::fs::remove_dir_all(&vault_path).ok();
+    }
+
+    #[test]
+    fn test_collect_backlinks_index_nested_bullets() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+        let index = LinkIndex::build(&files);
+
+        let parallel_backlinks = collect_backlinks("target", &files);
+        let index_backlinks = collect_backlinks_using_index("target", &index, &files);
+
+        let nested_parallel = parallel_backlinks
+            .iter()
+            .find(|b| b.source_file == "nested");
+        let nested_index = index_backlinks.iter().find(|b| b.source_file == "nested");
+
+        if nested_parallel.is_some() {
+            assert!(nested_index.is_some());
+            assert_eq!(
+                nested_parallel.unwrap().blocks.len(),
+                nested_index.unwrap().blocks.len(),
+                "nested blocks count should match"
+            );
+        }
     }
 }
