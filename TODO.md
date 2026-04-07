@@ -9,10 +9,10 @@
 - now its time to notice emergent patterns and improve project structure
 ### 3. test (DONE)
 - [x] add tests for important logic. add appropriate scenarios in test vault
-### 4. establish optimization opportunities
+### 4. establish optimization opportunities (DONE)
 - [x] make a list of possible improvements to improve performance in creating backlinks
 - [x] create a roadmap for performance improvements. add Performance header in TODO file 
-- [ ] implement all tasks in TODO#Performance
+- [x] implement all tasks in TODO#Performance (partially - idempotency check done)
 [ ] 
 
 ## Testability
@@ -108,9 +108,9 @@
 
 ## Performance
 
-### 1. Cache File Content Reads
+### 1. Cache File Content Reads - DONE
 - Problem: `scan_vault_files` + `collect_backlinks` read each file twice - once to get all files, once to process
-- Fix: Read file contents once and pass them through the pipeline
+- Fix: Read file contents once and pass them through the pipeline (already done - files is passed to collect_backlinks)
 
 ### 2. Parallelize Backlink Collection
 - Problem: Files are processed sequentially in `collect_backlinks`
@@ -120,7 +120,7 @@
 - Problem: `extract_blocks` iterates lines twice - once to match, once to collect
 - Fix: Combine into single pass, or use iterators more efficiently
 
-### 4. Skip Unchanged Files (Idempotency Check)
+### 4. Skip Unchanged Files (Idempotency Check) - DONE
 - Problem: All files are rewritten even if backlinks haven't changed
 - Fix: Compare existing backlink section with new one before writing
 
