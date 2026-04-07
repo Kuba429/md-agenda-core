@@ -172,6 +172,10 @@ pub fn rewrite_file_with_backlinks(path: &Path, backlinks: Vec<Backlink>) -> Res
         format!("{}\n{}", clean_content, section_body)
     };
 
+    if content == new_content {
+        return Ok(());
+    }
+
     write_file_content(path, &new_content)
 }
 
@@ -262,13 +266,14 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
         return Err(format!("Invalid vault path: {}", vault_path));
     }
 
-    let target_path = find_file_in_vault(vault, target_filename);
-    if target_path.is_none() {
-        return Err(format!("Missing target file: {}.md", target_filename));
-    }
-    let target_path = target_path.unwrap();
-
     let files = scan_vault_files(vault);
+
+    let target_path = files
+        .iter()
+        .find(|(name, _)| name == target_filename)
+        .map(|(_, path)| path.clone())
+        .ok_or_else(|| format!("Missing target file: {}.md", target_filename))?;
+
     let backlinks = collect_backlinks(target_filename, &files);
     let count = backlinks.len();
 
@@ -279,14 +284,6 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
         target_filename, count
     );
     Ok(())
-}
-
-fn find_file_in_vault(vault_path: &Path, filename: &str) -> Option<PathBuf> {
-    let files = scan_vault_files(vault_path);
-    files
-        .into_iter()
-        .find(|(name, _)| name == filename)
-        .map(|(_, path)| path)
 }
 
 pub fn run(target_filename: Option<&str>) {
