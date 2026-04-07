@@ -1,5 +1,20 @@
 # Improvements TODO
 
+## NEXT UP
+### 1. Remove Hardcoded Paths
+- `task.rs:533` - hardcoded `"home/kuba/Documents/brain-vault/agenda/agenda.md"`
+- Make configurable via env var or CLI arg
+### 2. establish proper project structure 
+* assume that until now it was MVP
+- now its time to notice emergent patterns and improve project structure
+### 3. test
+- [ ] add tests for important logic. add appropriate scenarios in test vault
+### 4. establish optimization opportunities
+- [ ] make a list of possible improvements to improve performance in creating backlinks
+- [ ] create a roadmap for performance improvements. add Performance header in TODO file 
+- [ ] implement all tasks in TODO#Performance
+[ ] 
+
 ## Testability
 
 ### 1. Abstract File I/O Behind Traits
