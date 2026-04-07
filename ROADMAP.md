@@ -22,9 +22,9 @@
 - [x] Preserve original formatting and line structure
 
 ## Phase 5: Link Extraction
-- [ ] Implement `extract_links(block)` using regex `\[\[([^\]]+)\]\]`
-- [ ] Return list of link targets per block
-- [ ] Support multiple links per block
+- [x] Implement `extract_links(block)` using regex `\[\[([^\]]+)\]\]`
+- [x] Return list of link targets per block
+- [x] Support multiple links per block
 
 ## Phase 6: Backlink Collection
 - [ ] Implement `collect_backlinks(files, target_name)` 
