@@ -185,8 +185,12 @@ pub fn skip_backlink_section(content: &str) -> String {
 }
 
 pub fn extract_blocks(content: &str, source_file: &str) -> Vec<Block> {
-    let mut blocks = Vec::new();
+    extract_blocks_with_iter(content, source_file)
+}
+
+fn extract_blocks_with_iter(content: &str, source_file: &str) -> Vec<Block> {
     let lines: Vec<&str> = content.lines().collect();
+    let mut blocks = Vec::new();
     let mut i = 0;
 
     while i < lines.len() {
