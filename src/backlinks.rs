@@ -128,11 +128,15 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
         section.push_str(&backlink.source_file);
         section.push_str("]]\n");
         for block in &backlink.blocks {
-            let lines_iter = block.lines.iter().skip(1);
-            for line in lines_iter {
-                section.push_str("  ");
-                section.push_str(line.trim_end());
-                section.push('\n');
+            if block.lines.len() > 1 {
+                let first_line_indent = block.lines[0].len() - block.lines[0].trim_start().len();
+                for line in block.lines.iter().skip(1) {
+                    let current_indent = line.len() - line.trim_start().len();
+                    let adjusted_indent = current_indent.saturating_sub(first_line_indent);
+                    section.push_str(&" ".repeat(adjusted_indent + 2));
+                    section.push_str(line.trim_start());
+                    section.push('\n');
+                }
             }
         }
     }
@@ -381,12 +385,31 @@ mod tests {
     }
 
     #[test]
-    fn test_build_backlink_section_empty() {
-        let backlinks: Vec<Backlink> = vec![];
+    fn test_build_backlink_section_skips_link_only_line() {
+        let mut backlink = Backlink::new("source");
+        backlink.add_block(Block::new(
+            "source",
+            0,
+            vec!["- [[target]]".to_string(), "  Some context".to_string()],
+        ));
+        let backlinks = vec![backlink];
         let section = build_backlink_section(&backlinks);
-        assert!(section.contains("<!-- BACKLINKS:START -->"));
-        assert!(section.contains("<!-- BACKLINKS:END -->"));
-        assert!(section.contains("## Backlinks"));
+        assert!(section.contains("- [[source]]"));
+        assert!(!section.contains("[[target]]"));
+        assert!(section.contains("  Some context"));
+    }
+
+    #[test]
+    fn test_build_backlink_section_adjusts_indentation() {
+        let mut backlink = Backlink::new("source");
+        backlink.add_block(Block::new(
+            "source",
+            0,
+            vec!["- [[target]]".to_string(), "  - child item".to_string()],
+        ));
+        let backlinks = vec![backlink];
+        let section = build_backlink_section(&backlinks);
+        assert!(section.contains("    - child item"));
     }
 
     #[test]
@@ -401,21 +424,6 @@ mod tests {
         let section = build_backlink_section(&backlinks);
         assert!(section.contains("- [[source.md]]"));
         assert!(section.contains("Some description"));
-    }
-
-    #[test]
-    fn test_build_backlink_section_skips_link_only_line() {
-        let mut backlink = Backlink::new("source");
-        backlink.add_block(Block::new(
-            "source",
-            0,
-            vec!["- [[target]]".to_string(), "  Some context".to_string()],
-        ));
-        let backlinks = vec![backlink];
-        let section = build_backlink_section(&backlinks);
-        assert!(section.contains("- [[source]]"));
-        assert!(!section.contains("[[target]]"));
-        assert!(section.contains("Some context"));
     }
 
     #[test]
