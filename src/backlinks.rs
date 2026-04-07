@@ -718,4 +718,59 @@ mod tests {
             "should find all 5 sources linking to deep-target"
         );
     }
+
+    #[test]
+    fn test_generate_backlinks_single_target() {
+        let temp_dir = std::env::temp_dir();
+        let vault_path = temp_dir.join("test_vault_single");
+        if vault_path.exists() {
+            std::fs::remove_dir_all(&vault_path).ok();
+        }
+        std::fs::create_dir_all(&vault_path).unwrap();
+
+        std::fs::write(vault_path.join("source.md"), "- [[target]]\n  - context").unwrap();
+        std::fs::write(vault_path.join("target.md"), "# Target").unwrap();
+        std::fs::write(vault_path.join("other.md"), "# Other").unwrap();
+
+        let result = generate_backlinks(vault_path.to_str().unwrap(), "target");
+
+        assert!(result.is_ok());
+        let target_content = std::fs::read_to_string(vault_path.join("target.md")).unwrap();
+        assert!(target_content.contains("[[source]]"));
+        assert!(target_content.contains("context"));
+        let other_content = std::fs::read_to_string(vault_path.join("other.md")).unwrap();
+        assert!(
+            !other_content.contains("BACKLINKS"),
+            "other file should not be modified"
+        );
+
+        std::fs::remove_dir_all(&vault_path).ok();
+    }
+
+    #[test]
+    fn test_generate_backlinks_missing_target() {
+        let temp_dir = std::env::temp_dir();
+        let vault_path = temp_dir.join("test_vault_missing");
+        if vault_path.exists() {
+            std::fs::remove_dir_all(&vault_path).ok();
+        }
+        std::fs::create_dir_all(&vault_path).unwrap();
+
+        std::fs::write(vault_path.join("source.md"), "- [[target]]").unwrap();
+
+        let result = generate_backlinks(vault_path.to_str().unwrap(), "nonexistent");
+
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Missing target file"));
+
+        std::fs::remove_dir_all(&vault_path).ok();
+    }
+
+    #[test]
+    fn test_generate_backlinks_invalid_vault() {
+        let result = generate_backlinks("/nonexistent/path", "target");
+
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Invalid vault path"));
+    }
 }

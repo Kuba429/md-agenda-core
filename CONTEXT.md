@@ -1,85 +1,65 @@
-# Backlink Generator — Context
+# md-agenda-core Codebase Context
 
-## Goal
-Generate Logseq-style backlinks for a Markdown vault. Scans notes, detects `[[links]]`, and injects contextual backlinks into target files.
+## Overview
 
-## Input/Output
-- **Input**: vault path + single target filename (without `.md`)
-- **Output**: modifies only the target file (adds backlink section)
-- **No caching or indexing** — full scan each run
+A Rust CLI tool for managing tasks in markdown files. Provides task tracking, state management, and backlink generation for a personal knowledge management system.
+
+## Project Structure
+
+```
+src/
+├── main.rs       # Entry point, calls get_output() and prints JSON
+├── lib.rs        # Module exports
+├── cli.rs        # CLI argument parsing and command dispatch
+├── task.rs       # Task model, parsing, state management, CRUD operations
+├── grep.rs       # Wrapper around ripgrep for finding tasks in vault
+├── fs_utils.rs   # File system utilities (read/write lines)
+└── backlinks.rs  # Wiki-style [[link]] backlink generation (has tests)
+```
 
 ## Key Concepts
 
-### Link
-```md
-[[target-note]] → maps to target-note.md
-```
+### Task Model (`task.rs`)
+- **ID format**: `"filename:line_number"` (e.g., `"agenda.md:42"`)
+- **States**: `#TODO`, `#IN_PROGRESS`, `#DONE`, `#NEXT`, `#WAIT`, `#LATER`
+- **Properties**: `@key(value)` syntax (e.g., `@priority(1)`, `@scheduled(2024-01-15)`)
+- **Tags**: `#tag` syntax (uppercase = state, lowercase = tag)
+- **Hierarchy**: Tasks can have children based on indentation
 
-### Block
-A bullet line (`-` or `*`) + all following lines until next bullet at same indentation.
+### Backlinks (`backlinks.rs`)
+- Scans vault for `[[wiki-style-links]]`
+- Generates backlink sections in target markdown files
+- Uses HTML comment markers: `<!-- BACKLINKS:START -->` / `<!-- BACKLINKS:END -->`
 
-### Backlink
-A block from a source file containing a link to the target file.
+### Vault
+- Driven by `AGENDA_VAULT_DIR` environment variable
+- Tasks are markdown files containing bullet items with tags
 
-## Managed Section Format
-```md
-<!-- BACKLINKS:START -->
+## Dependencies
+- `clap` - CLI parsing
+- `regex` - Pattern matching for tags/properties/links
+- `serde` / `serde_json` - JSON serialization
+- `indexmap` - Ordered map for properties
+- `once_cell` - Global static regex compilation
 
-## Backlinks
+## Key Functions
 
-<!-- generated content -->
+| Module | Function | Purpose |
+|--------|----------|---------|
+| `task` | `tasks_get()` | Load all tasks from vault |
+| `task` | `task_get_by_id(id)` | Load single task by ID |
+| `task` | `task_change_state(id, state)` | Update task state |
+| `task` | `task_change_property(id, key, value)` | Add/update/remove property |
+| `task` | `task_add(content, parent)` | Create new task |
+| `task` | `tasks_sort(tasks)` | Sort by scheduled date, then priority |
+| `grep` | `tasks_grep(excluded)` | Find task lines using ripgrep |
+| `backlinks` | `run(target)` | Generate backlinks for vault or target file |
+| `fs_utils` | `file_lines_get(path)` | Read file as vector of lines |
 
-<!-- BACKLINKS:END -->
-```
-- Always at **end of file**
-- Fully replaced on each run
-- Created if missing, overwritten if present
+## Known Patterns
 
-## Output Format
-```md
-- [[source-file]]
-  - block line 1
-    continuation
-    - nested
-```
-
-## Core Flow
-1. Scan all `.md` files in vault (skip content inside `<!-- BACKLINKS:START/END -->`)
-2. Extract blocks from each file
-3. Find `[[links]]` inside blocks
-4. Collect blocks linking to target file
-5. Rewrite target's backlink section
-
-## Parsing Rules
-- Block regex: `^(\s*)[-*] `
-- Link regex: `\[\[([^\]]+)\]\]`
-- Multi-link blocks contribute to all targets
-- Preserve original formatting and indentation
-
-## Idempotency
-- Running multiple times produces identical output
-- No duplication
-- No mutation outside managed block
-
-## Edge Cases
-- **No backlinks found**: create section with header only
-- **Self-links**: include if block references own file
-- **Broken links**: no existence check, treat as valid
-- **Non-bullet links**: ignored
-
-## CLI Contract
-```bash
-backlinks /path/to/vault target-file
-```
-
-## Failure Modes
-- Invalid vault path → exit error
-- Missing target file → exit error
-- Malformed markers → overwrite safely
-
-## Non-Goals
-No caching, incremental updates, graph viz, UI integration, tag support, AST parsing.
-
----
-
-*This context is based on `new_feature.md` and should be updated if the spec changes.*
+- **Regex compilation**: Uses `Lazy`/`LazyLock` for compile-once patterns
+- **ID parsing**: `task_filename_get()` and `task_line_get()` split `"file:line"` 
+- **File I/O**: Mixed with business logic (hard to test in isolation)
+- **Error style**: Uses `expect()` / `unwrap()` in many places (panics on error)
+- **No abstractions**: Direct `std::fs` calls, no traits for mocking
