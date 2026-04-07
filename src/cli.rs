@@ -53,7 +53,7 @@ pub enum Commands {
         property: Option<Vec<String>>,
     },
     Backlinks {
-        #[arg(short, long)]
+        #[arg(index = 1)]
         target: Option<String>,
     },
 }
