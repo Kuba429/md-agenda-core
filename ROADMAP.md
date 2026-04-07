@@ -45,7 +45,7 @@
 
 ## Phase LATER: Bug fixing
 - [ ] Each page has only 1 backlink
-- [ ] If the bullet with the link is just the link, dont include it - start with the first line that isn't the header
+- [x] If the bullet with the link is just the link, dont include it - start with the first line that isn't the header
 
 ## Phase LATER: Integration
 - [ ] Wire CLI command to core logic
