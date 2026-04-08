@@ -238,17 +238,9 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                 let current_indent = line.len() - line.trim_start().len();
                 let line_indent = current_indent;
 
-                if line_indent <= link_line_indent {
-                    if j == 0 {
-                        continue;
-                    }
-                    break;
-                }
-
                 let is_whitespace_only = trimmed.is_empty() && line.len() > line.trim_start().len();
-                let is_link_only = LINK_ONLY_RE.is_match(line);
 
-                if is_whitespace_only || is_link_only {
+                if is_whitespace_only {
                     continue;
                 }
 
@@ -259,24 +251,38 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                         empty_line_count += 1;
                     }
                     last_was_empty = true;
-                } else {
-                    if last_was_empty && empty_line_count >= 2 {
-                        section.push_str(&" ".repeat(first_line_indent));
-                        section.push_str("...\n");
-                    } else if last_was_empty {
-                        for _ in 0..empty_line_count {
-                            section.push_str(&" ".repeat(first_line_indent));
-                            section.push('\n');
-                        }
-                    }
-
-                    empty_line_count = 0;
-                    let adjusted_indent = current_indent.saturating_sub(first_line_indent);
-                    section.push_str(&" ".repeat(adjusted_indent));
-                    section.push_str(trimmed);
-                    section.push('\n');
-                    last_was_empty = false;
+                    continue;
                 }
+
+                if line_indent <= link_line_indent {
+                    if j == 0 {
+                        continue;
+                    }
+                    break;
+                }
+
+                let is_link_only = LINK_ONLY_RE.is_match(line);
+
+                if is_link_only {
+                    continue;
+                }
+
+                if last_was_empty && empty_line_count >= 2 {
+                    section.push_str(&" ".repeat(first_line_indent));
+                    section.push_str("...\n");
+                } else if last_was_empty {
+                    for _ in 0..empty_line_count {
+                        section.push_str(&" ".repeat(first_line_indent));
+                        section.push('\n');
+                    }
+                }
+
+                empty_line_count = 0;
+                let adjusted_indent = current_indent.saturating_sub(first_line_indent);
+                section.push_str(&" ".repeat(adjusted_indent));
+                section.push_str(trimmed);
+                section.push('\n');
+                last_was_empty = false;
             }
         }
     }
