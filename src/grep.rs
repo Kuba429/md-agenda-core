@@ -3,6 +3,8 @@ use std::error::Error;
 use std::path::Path;
 use std::process::Command;
 
+use rayon::prelude::*;
+
 use crate::config::vault_dir;
 
 pub const TASK_STATES: &[&str] = &["TODO", "IN_PROGRESS", "DONE", "NEXT", "WAIT", "LATER"];
@@ -85,28 +87,41 @@ pub fn tasks_grep(excluded: Option<&HashSet<String>>) -> Result<String, Box<dyn 
 
     let mut filtered_lines: Vec<String> = Vec::new();
 
-    for (filename, mut tasks) in lines_by_file {
-        let full_path = Path::new(&vault_str).join(&filename);
-        let backlink_start_line = if let Ok(content) = std::fs::read_to_string(&full_path) {
-            content
-                .lines()
-                .enumerate()
-                .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
-                .map(|(i, _)| i + 1)
-        } else {
-            None
-        };
+    let vault_str = vault_dir();
+    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
 
-        for (line_nr, content) in tasks {
-            let include = match backlink_start_line {
-                Some(bl_start) => line_nr < bl_start,
-                None => true,
+    let results: Vec<Vec<String>> = tasks_by_file
+        .par_iter()
+        .map(|(filename, tasks)| {
+            let full_path = Path::new(&vault_str).join(filename);
+            let backlink_start_line = if let Ok(content) = std::fs::read_to_string(&full_path) {
+                content
+                    .lines()
+                    .enumerate()
+                    .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
+                    .map(|(i, _)| i + 1)
+            } else {
+                None
             };
-            if include {
-                filtered_lines.push(format!("{}:{}:{}", filename, line_nr, content));
-            }
-        }
-    }
+
+            tasks
+                .iter()
+                .filter_map(|(line_nr, content)| {
+                    let include = match backlink_start_line {
+                        Some(bl_start) => *line_nr < bl_start,
+                        None => true,
+                    };
+                    if include {
+                        Some(format!("{}:{}:{}", filename, line_nr, content))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .collect();
+
+    filtered_lines = results.into_iter().flatten().collect();
 
     filtered_lines.sort();
 
