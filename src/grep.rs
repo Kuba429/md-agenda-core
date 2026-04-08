@@ -53,48 +53,64 @@ pub fn tasks_grep(excluded: Option<&HashSet<String>>) -> Result<String, Box<dyn 
         .current_dir(&vault_str)
         .output()?;
 
-    let mut lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
+    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(|s| s.to_string())
         .collect();
 
-    lines = lines
-        .into_iter()
-        .filter(|line| {
-            let parts: Vec<&str> = line.splitn(3, ':').collect();
-            if parts.len() >= 2 {
-                if let Some(filename) = parts.first() {
-                    let relative_name = if filename.starts_with("./") {
-                        &filename[2..]
-                    } else {
-                        filename
-                    };
-                    let full_path = Path::new(&vault_str).join(relative_name);
-                    if let Ok(content) = std::fs::read_to_string(&full_path) {
-                        if let Some(line_nr_str) = parts.get(1) {
-                            if let Ok(task_line_nr) = line_nr_str.parse::<usize>() {
-                                let backlink_start_line = content
-                                    .lines()
-                                    .enumerate()
-                                    .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
-                                    .map(|(i, _)| i + 1);
-                                if let Some(bl_start) = backlink_start_line {
-                                    if task_line_nr >= bl_start {
-                                        return false;
-                                    }
-                                }
-                            }
-                        }
+    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
+        std::collections::HashMap::new();
+
+    for line in lines {
+        let parts: Vec<&str> = line.splitn(3, ':').collect();
+        if parts.len() >= 2 {
+            if let Some(filename) = parts.first() {
+                let relative_name = if filename.starts_with("./") {
+                    &filename[2..]
+                } else {
+                    filename
+                };
+                if let Some(line_nr_str) = parts.get(1) {
+                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
+                        let content = parts.get(2).map(|s| s.to_string());
+                        lines_by_file
+                            .entry(relative_name.to_string())
+                            .or_default()
+                            .push((line_nr, content.unwrap_or_default()));
                     }
                 }
             }
-            true
-        })
-        .collect();
+        }
+    }
 
-    lines.sort();
+    let mut filtered_lines: Vec<String> = Vec::new();
 
-    Ok(lines.join("\n"))
+    for (filename, mut tasks) in lines_by_file {
+        let full_path = Path::new(&vault_str).join(&filename);
+        let backlink_start_line = if let Ok(content) = std::fs::read_to_string(&full_path) {
+            content
+                .lines()
+                .enumerate()
+                .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
+                .map(|(i, _)| i + 1)
+        } else {
+            None
+        };
+
+        for (line_nr, content) in tasks {
+            let include = match backlink_start_line {
+                Some(bl_start) => line_nr < bl_start,
+                None => true,
+            };
+            if include {
+                filtered_lines.push(format!("{}:{}:{}", filename, line_nr, content));
+            }
+        }
+    }
+
+    filtered_lines.sort();
+
+    Ok(filtered_lines.join("\n"))
 }
 
 #[cfg(test)]
@@ -184,6 +200,81 @@ mod tests {
             !has_task_in_backlinks,
             "should not find task inside backlink section"
         );
+
+        std::fs::remove_dir_all(&test_vault).ok();
+        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
+    }
+
+    #[test]
+    fn test_tasks_grep_excludes_backlinks_in_multiple_files() {
+        unsafe { std::env::set_var("AGENDA_VAULT_DIR", "test-vault") };
+
+        let result = tasks_grep(None).unwrap();
+
+        assert!(result.contains("perf-test-1.md:3"), "should find task 1");
+        assert!(result.contains("perf-test-1.md:4"), "should find task 2");
+        assert!(
+            result.contains("perf-test-1.md:5"),
+            "should find task 3 (IN_PROGRESS)"
+        );
+
+        assert!(
+            !result.contains("perf-test-1.md:8"),
+            "should NOT find task in backlinks"
+        );
+        assert!(
+            !result.contains("perf-test-1.md:9"),
+            "should NOT find DONE in backlinks"
+        );
+
+        assert!(result.contains("perf-test-2.md:3"), "should find Task A");
+        assert!(
+            result.contains("perf-test-2.md:4"),
+            "should find Task B (DONE)"
+        );
+
+        assert!(
+            !result.contains("perf-test-2.md:8"),
+            "should NOT find backlink task"
+        );
+
+        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
+    }
+
+    #[test]
+    fn test_tasks_grep_counts_file_reads() {
+        let test_vault = std::env::temp_dir().join("test_vault_file_reads");
+        std::fs::create_dir_all(&test_vault).unwrap();
+
+        for i in 1..=5 {
+            let test_file = test_vault.join(format!("file{}.md", i));
+            std::fs::write(
+                &test_file,
+                format!(
+                    "# File {}\n\n- Task {} #TODO\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- Backlink #TODO\n\n<!-- BACKLINKS:END -->",
+                    i, i
+                ),
+            )
+            .unwrap();
+        }
+
+        let vault_str = test_vault.to_str().unwrap().to_string();
+        unsafe { std::env::set_var("AGENDA_VAULT_DIR", &vault_str) };
+
+        let result = tasks_grep(None).unwrap();
+
+        for i in 1..=5 {
+            assert!(
+                result.contains(&format!("file{}.md:3", i)),
+                "should find task in file{} before backlinks",
+                i
+            );
+            assert!(
+                !result.contains(&format!("file{}.md:7", i)),
+                "should NOT find backlink task in file{}",
+                i
+            );
+        }
 
         std::fs::remove_dir_all(&test_vault).ok();
         unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };

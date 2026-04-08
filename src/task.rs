@@ -737,4 +737,176 @@ mod tests {
         assert_eq!(task1, task2);
         assert_ne!(task1, task3);
     }
+
+    #[test]
+    fn test_tasks_group_date_groups_by_date() {
+        let tasks = vec![
+            Task {
+                content: "Task 1".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 1 #TODO @scheduled(2024-01-15)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+            },
+            Task {
+                content: "Task 2".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 2 #TODO @scheduled(2024-01-15)".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([(
+                    "scheduled".to_string(),
+                    "2024-01-15T10:00".to_string(),
+                )]),
+            },
+            Task {
+                content: "Task 3".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 3 #TODO @scheduled(2024-01-20)".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("scheduled".to_string(), "2024-01-20".to_string())]),
+            },
+            Task {
+                content: "Task no date".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task no date #TODO".to_string(),
+                id: "test.md:4".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let grouped = tasks_group_date(&tasks);
+
+        assert!(grouped.contains_key("2024-01-15"));
+        assert!(grouped.contains_key("2024-01-20"));
+        assert_eq!(grouped["2024-01-15"].len(), 2);
+        assert_eq!(grouped["2024-01-20"].len(), 1);
+    }
+
+    #[test]
+    fn test_tasks_group_date_with_children() {
+        let child = Task {
+            content: "Child task".to_string(),
+            state: "TODO".to_string(),
+            nest_level: 1,
+            tags: vec![],
+            body: "  - Child #TODO @scheduled(2024-02-01)".to_string(),
+            id: "test.md:2".to_string(),
+            parent: Some("test.md:1".to_string()),
+            children: vec![],
+            properties: IndexMap::from([("scheduled".to_string(), "2024-02-01".to_string())]),
+        };
+
+        let tasks = vec![Task {
+            content: "Parent task".to_string(),
+            state: "TODO".to_string(),
+            nest_level: 0,
+            tags: vec![],
+            body: "* Parent #TODO @scheduled(2024-01-15)".to_string(),
+            id: "test.md:1".to_string(),
+            parent: None,
+            children: vec![child],
+            properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+        }];
+
+        let grouped = tasks_group_date(&tasks);
+
+        assert!(grouped.contains_key("2024-01-15"));
+        assert!(grouped.contains_key("2024-02-01"));
+    }
+
+    #[test]
+    fn test_tasks_group_tag_groups_by_tag() {
+        let tasks = vec![
+            Task {
+                content: "Task 1".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["bug".to_string(), "urgent".to_string()],
+                body: "* Task 1 #TODO #bug #urgent".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task 2".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["bug".to_string()],
+                body: "* Task 2 #TODO #bug".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task 3".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 3 #TODO".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let grouped = tasks_group_tag(&tasks);
+
+        assert!(grouped.contains_key("bug"));
+        assert!(grouped.contains_key("urgent"));
+        assert!(grouped.contains_key("NO TAG"));
+        assert_eq!(grouped["bug"].len(), 2);
+        assert_eq!(grouped["urgent"].len(), 1);
+        assert_eq!(grouped["NO TAG"].len(), 1);
+    }
+
+    #[test]
+    fn test_tasks_group_tag_with_children() {
+        let child = Task {
+            content: "Child".to_string(),
+            state: "TODO".to_string(),
+            nest_level: 1,
+            tags: vec!["feature".to_string()],
+            body: "  - Child #TODO #feature".to_string(),
+            id: "test.md:2".to_string(),
+            parent: Some("test.md:1".to_string()),
+            children: vec![],
+            properties: IndexMap::new(),
+        };
+
+        let tasks = vec![Task {
+            content: "Parent".to_string(),
+            state: "TODO".to_string(),
+            nest_level: 0,
+            tags: vec!["bug".to_string()],
+            body: "* Parent #TODO #bug".to_string(),
+            id: "test.md:1".to_string(),
+            parent: None,
+            children: vec![child],
+            properties: IndexMap::new(),
+        }];
+
+        let grouped = tasks_group_tag(&tasks);
+
+        assert!(grouped.contains_key("bug"));
+        assert!(grouped.contains_key("feature"));
+    }
 }
