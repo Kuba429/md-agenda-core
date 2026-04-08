@@ -290,6 +290,84 @@ pub fn tasks_group_tag(tasks: &[Task]) -> IndexMap<String, Vec<&Task>> {
     grouped
 }
 
+pub fn tasks_group_by_date_and_tag(
+    tasks: &[Task],
+) -> (IndexMap<String, Vec<&Task>>, IndexMap<String, Vec<&Task>>) {
+    fn collect_both<'a>(
+        task: &'a Task,
+        grouped_date: &mut IndexMap<String, Vec<&'a Task>>,
+        grouped_tag: &mut IndexMap<String, Vec<&'a Task>>,
+        seen_date: &mut IndexMap<String, HashSet<&'a str>>,
+        seen_tag: &mut IndexMap<String, HashSet<&'a str>>,
+    ) {
+        if let Some(date) = task.properties.get("scheduled") {
+            let key = date.split('T').next().unwrap_or(date).to_string();
+            let seen_set = seen_date.entry(key.clone()).or_insert_with(HashSet::new);
+
+            if !seen_set.contains(task.id.as_str()) {
+                grouped_date
+                    .entry(key.clone())
+                    .or_insert_with(Vec::new)
+                    .push(task);
+
+                let mut stack = vec![task];
+                while let Some(t) = stack.pop() {
+                    seen_set.insert(t.id.as_str());
+                    for c in &t.children {
+                        stack.push(c);
+                    }
+                }
+            }
+        }
+
+        let tags: Vec<&str> = if task.tags.is_empty() {
+            vec!["NO TAG"]
+        } else {
+            task.tags.iter().map(|s| s.as_str()).collect()
+        };
+
+        for tag in tags {
+            let seen_set = seen_tag.entry(tag.to_string()).or_insert_with(HashSet::new);
+
+            if !seen_set.contains(task.id.as_str()) {
+                grouped_tag
+                    .entry(tag.to_string())
+                    .or_insert_with(Vec::new)
+                    .push(task);
+
+                let mut stack = vec![task];
+                while let Some(t) = stack.pop() {
+                    seen_set.insert(t.id.as_str());
+                    for c in &t.children {
+                        stack.push(c);
+                    }
+                }
+            }
+        }
+
+        for child in &task.children {
+            collect_both(child, grouped_date, grouped_tag, seen_date, seen_tag);
+        }
+    }
+
+    let mut grouped_date: IndexMap<String, Vec<&Task>> = IndexMap::new();
+    let mut grouped_tag: IndexMap<String, Vec<&Task>> = IndexMap::new();
+    let mut seen_date: IndexMap<String, HashSet<&str>> = IndexMap::new();
+    let mut seen_tag: IndexMap<String, HashSet<&str>> = IndexMap::new();
+
+    for task in tasks {
+        collect_both(
+            task,
+            &mut grouped_date,
+            &mut grouped_tag,
+            &mut seen_date,
+            &mut seen_tag,
+        );
+    }
+
+    (grouped_date, grouped_tag)
+}
+
 pub fn task_filename_get(task_id: &str) -> String {
     task_id.split(':').next().unwrap_or("").to_string()
 }
@@ -908,5 +986,43 @@ mod tests {
 
         assert!(grouped.contains_key("bug"));
         assert!(grouped.contains_key("feature"));
+    }
+
+    #[test]
+    fn test_tasks_group_by_date_and_tag_combined() {
+        let tasks = vec![
+            Task {
+                content: "Task 1".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["bug".to_string()],
+                body: "* Task 1 #TODO #bug @scheduled(2024-01-15)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+            },
+            Task {
+                content: "Task 2".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["feature".to_string()],
+                body: "* Task 2 #TODO #feature".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let (grouped_date, grouped_tag) = tasks_group_by_date_and_tag(&tasks);
+
+        assert!(grouped_date.contains_key("2024-01-15"));
+        assert_eq!(grouped_date["2024-01-15"].len(), 1);
+
+        assert!(grouped_tag.contains_key("bug"));
+        assert!(grouped_tag.contains_key("feature"));
+        assert_eq!(grouped_tag["bug"].len(), 1);
+        assert_eq!(grouped_tag["feature"].len(), 1);
     }
 }
