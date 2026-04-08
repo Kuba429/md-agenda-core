@@ -26,10 +26,11 @@ agenda-core get [FLAGS]
 ```
 
 **Flags:**
-- `--group <GROUP>` - Group tasks by type
-  - `date` - Group by `@scheduled` date
+- `--group <PROPERTY>` - Group tasks by any property
+  - `scheduled` - Group by scheduled date (alias for date)
+  - `priority` - Group by priority
   - `tag` - Group by tags
-  - (no value) - Return all tasks
+  - Any custom property name (e.g., `due`, `project`, etc.)
 - `--task-id <ID>` - Get specific task by ID (format: `filename:line`)
 - `--next-state <STATE>` - Get the next state after current state
 - `--previous-state <STATE>` - Get the previous state before current state
@@ -41,11 +42,14 @@ agenda-core get [FLAGS]
 # Get all tasks
 agenda-core get
 
-# Get tasks grouped by date
-agenda-core get --group date
+# Get tasks grouped by scheduled date
+agenda-core get --group scheduled
 
-# Get tasks grouped by tag
-agenda-core get --group tag
+# Get tasks grouped by priority
+agenda-core get --group priority
+
+# Get tasks grouped by custom property
+agenda-core get --group project
 
 # Get specific task
 agenda-core get --task-id "agenda.md:5"
