@@ -414,7 +414,7 @@ fn collect_backlinks_parallel(
         })
         .collect();
 
-    backlinks.sort_by(|a, b| a.source_file.cmp(&b.source_file));
+    backlinks.sort_by(|a, b| b.source_file.cmp(&a.source_file));
     backlinks
 }
 
@@ -445,7 +445,7 @@ pub fn collect_backlinks_using_index(
         .filter(|b| !b.blocks.is_empty())
         .collect();
 
-    backlinks.sort_by(|a, b| a.source_file.cmp(&b.source_file));
+    backlinks.sort_by(|a, b| b.source_file.cmp(&a.source_file));
     backlinks
 }
 
