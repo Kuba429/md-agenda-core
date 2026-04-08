@@ -1,12 +1,13 @@
 use crate::backlinks::run as run_backlinks;
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
+use crate::grep::tasks_grep_property;
 use crate::task::task_add;
 use crate::task::task_change_property;
 use crate::task::task_change_state;
 use crate::task::task_parent_get;
 use crate::task::tasks_sort;
-use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_date, tasks_group_tag};
+use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_by_property};
 use clap::Parser;
 use clap::Subcommand;
 use serde_json::{json, Value};
@@ -75,9 +76,9 @@ pub fn get_output() -> Value {
                 let mut tasks = tasks_get();
                 tasks_sort(&mut tasks);
                 match group.as_str() {
-                    "date" => json!(tasks_group_date(&tasks)),
-                    "tag" => json!(tasks_group_tag(&tasks)),
-                    _ => json!(tasks),
+                    "date" => json!(tasks_group_by_property(&tasks, "scheduled")),
+                    "tag" => json!(tasks_group_by_property(&tasks, "tag")),
+                    _ => json!(tasks_group_by_property(&tasks, &group)),
                 }
             } else if let Some(next_state) = next_state {
                 serde_json::Value::String(task_state_next(next_state))
