@@ -15,14 +15,14 @@
 ### 3. Optimize `tasks_get` in `src/task.rs` ✅ ALREADY EFFICIENT
 - Already groups by filename and reads file lines once per file
 
-### 4. Parallelize independent file operations
+### 4. Parallelize independent file operations ✅ DONE
 - **Problem**: Files are processed sequentially
-- **Improvement**: Use rayon or std::thread for parallel file reads when processing multiple files
+- **Improvement**: Use rayon for parallel file reads when processing multiple files
 
 ### 5. Optimize `tasks_group_date` and `tasks_group_tag` in `src/task.rs` ✅ DONE
 - **Problem**: Both functions traverse the entire task tree separately
 - **Improvement**: Add combined function `tasks_group_by_date_and_tag` for single-pass traversal
 
-### 6. Consider caching for repeated operations
+### 6. Consider caching for repeated operations ✅ DONE
 - **Problem**: `tasks_ids_get` is called multiple times during a session
 - **Improvement**: Add memoization with invalidation for task ID lookups

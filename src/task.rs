@@ -9,6 +9,9 @@ use std::cmp::PartialEq;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::Write;
+use std::sync::Mutex;
+
+static TASK_IDS_CACHE: Lazy<Mutex<Option<HashSet<String>>>> = Lazy::new(|| Mutex::new(None));
 
 pub const TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
 pub const HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
@@ -535,6 +538,12 @@ pub fn tasks_sort(tasks: &mut Vec<Task>) {
 }
 
 pub fn tasks_ids_get() -> HashSet<String> {
+    if let Ok(cache) = TASK_IDS_CACHE.lock() {
+        if let Some(cached) = cache.as_ref() {
+            return cached.clone();
+        }
+    }
+
     let mut exclude_set = HashSet::new();
     exclude_set.insert("DONE".to_string());
     exclude_set.insert("CANCELLED".to_string());
@@ -545,17 +554,27 @@ pub fn tasks_ids_get() -> HashSet<String> {
         Err(_) => "".to_string(),
     };
 
-    let r = rg_result
+    let r: HashSet<String> = rg_result
         .lines()
         .filter_map(|line| {
-            // split into filename, line number, and the rest
             let mut parts = line.splitn(3, ':');
             let filename = parts.next()?;
             let line_nr = parts.next()?;
             Some(format!("{}:{}", filename, line_nr))
         })
         .collect();
+
+    if let Ok(mut cache) = TASK_IDS_CACHE.lock() {
+        *cache = Some(r.clone());
+    }
+
     r
+}
+
+pub fn task_ids_invalidate() {
+    if let Ok(mut cache) = TASK_IDS_CACHE.lock() {
+        *cache = None;
+    }
 }
 
 pub fn task_line_set(id: String, line: String) -> String {
@@ -570,6 +589,8 @@ pub fn task_line_set(id: String, line: String) -> String {
     for line in lines {
         writeln!(file, "{}", line).unwrap();
     }
+
+    task_ids_invalidate();
 
     "dobre pomaranczowe".to_string()
 }
@@ -613,6 +634,8 @@ pub fn task_add(content: &str, parent: Option<&str>) {
         let agenda_file = default_agenda_file();
         file_line_insert(&agenda_file, None, &line_to_insert).expect("failed to add task");
     }
+
+    task_ids_invalidate();
 }
 
 pub fn task_change_state(task_id: &str, new_state: &str) -> Result<(), String> {
@@ -650,6 +673,8 @@ pub fn task_change_state(task_id: &str, new_state: &str) -> Result<(), String> {
     for l in lines {
         writeln!(file, "{}", l).map_err(|e| e.to_string())?;
     }
+
+    task_ids_invalidate();
 
     Ok(())
 }
@@ -702,6 +727,8 @@ pub fn task_change_property(task_id: &str, key: &str, value: Option<&str>) -> Re
     for l in lines {
         writeln!(file, "{}", l).map_err(|e| e.to_string())?;
     }
+
+    task_ids_invalidate();
 
     Ok(())
 }
@@ -1024,5 +1051,20 @@ mod tests {
         assert!(grouped_tag.contains_key("feature"));
         assert_eq!(grouped_tag["bug"].len(), 1);
         assert_eq!(grouped_tag["feature"].len(), 1);
+    }
+
+    #[test]
+    fn test_task_ids_cache() {
+        unsafe { std::env::set_var("AGENDA_VAULT_DIR", "test-vault") };
+
+        let ids1 = tasks_ids_get();
+        assert!(!ids1.is_empty(), "should get task ids");
+
+        let ids2 = tasks_ids_get();
+        assert_eq!(ids1, ids2, "cached result should match");
+
+        task_ids_invalidate();
+
+        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
     }
 }
