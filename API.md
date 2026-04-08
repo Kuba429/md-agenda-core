@@ -1,0 +1,219 @@
+# External API (CLI)
+
+The `md-agenda-core` CLI provides a command-line interface for managing tasks. All commands output JSON.
+
+## Environment Variables
+
+| Variable | Description | Required |
+|----------|-------------|----------|
+| `AGENDA_VAULT_DIR` | Path to the vault directory containing markdown files | Yes |
+| `AGENDA_DEFAULT_FILE` | Default file for new tasks (optional, defaults to `agenda.md`) | No |
+
+## Usage
+
+```bash
+agenda-core [COMMAND] [FLAGS]
+```
+
+## Commands
+
+### `get`
+
+Get tasks, groups, or task information.
+
+```bash
+agenda-core get [FLAGS]
+```
+
+**Flags:**
+- `--group <GROUP>` - Group tasks by type
+  - `date` - Group by `@scheduled` date
+  - `tag` - Group by tags
+  - (no value) - Return all tasks
+- `--task-id <ID>` - Get specific task by ID (format: `filename:line`)
+- `--next-state <STATE>` - Get the next state after current state
+- `--previous-state <STATE>` - Get the previous state before current state
+- `--parent-of <ID>` - Get parent task of given task ID
+
+**Examples:**
+
+```bash
+# Get all tasks
+agenda-core get
+
+# Get tasks grouped by date
+agenda-core get --group date
+
+# Get tasks grouped by tag
+agenda-core get --group tag
+
+# Get specific task
+agenda-core get --task-id "agenda.md:5"
+
+# Get next state after TODO
+agenda-core get --next-state "TODO"
+
+# Get previous state before DONE
+agenda-core get --previous-state "DONE"
+
+# Get parent of task
+agenda-core get --parent-of "agenda.md:10"
+```
+
+---
+
+### `add`
+
+Add a new task.
+
+```bash
+agenda-core add --content <CONTENT> [--task-id <PARENT_ID>]
+```
+
+**Flags:**
+- `--content <TEXT>` (required) - Task content text
+- `--task-id <ID>` (optional) - Parent task ID for subtask
+
+**Examples:**
+
+```bash
+# Add top-level task
+agenda-core add --content "Buy groceries"
+
+# Add subtask
+agenda-core add --content "Buy milk" --task-id "agenda.md:5"
+```
+
+---
+
+### `change`
+
+Change task state or properties.
+
+```bash
+agenda-core change --task-id <ID> [--state <STATE>] [--property <KEY> [VALUE]]
+```
+
+**Flags:**
+- `--task-id <ID>` (required) - Task ID to modify
+- `--state <STATE>` (optional) - New state (TODO, IN_PROGRESS, DONE, NEXT, WAIT, LATER)
+- `--property <KEY> [VALUE]` (optional) - Property key with optional value
+  - If VALUE is provided: set/update property
+  - If VALUE is omitted: remove property
+
+**Examples:**
+
+```bash
+# Change task state
+agenda-core change --task-id "agenda.md:5" --state "DONE"
+
+# Set property
+agenda-core change --task-id "agenda.md:5" --property "scheduled" "2024-01-15"
+
+# Remove property
+agenda-core change --task-id "agenda.md:5" --property "priority"
+
+# Change state and set property
+agenda-core change --task-id "agenda.md:5" --state "IN_PROGRESS" --property "scheduled" "2024-01-20"
+```
+
+---
+
+### `set`
+
+Set a task line directly (raw replacement).
+
+```bash
+agenda-core set --id <ID> --line <LINE>
+```
+
+**Flags:**
+- `--id <ID>` (required) - Task ID
+- `--line <LINE>` (required) - New line content
+
+**Examples:**
+
+```bash
+# Replace task line entirely
+agenda-core set --id "agenda.md:5" --line "- New task content #TODO @scheduled(2024-01-15)"
+```
+
+---
+
+### `backlinks`
+
+Generate backlinks for all tasks.
+
+```bash
+agenda-core backlinks [TARGET]
+```
+
+**Arguments:**
+- `target` (optional) - Generate backlinks only for specific target file
+
+**Examples:**
+
+```bash
+# Generate backlinks for all files
+agenda-core backlinks
+
+# Generate backlinks for specific target
+agenda-core backlinks "target.md"
+```
+
+---
+
+## Output Format
+
+All commands return JSON. Successful responses include `"code": 200`:
+
+```json
+{"code":200,"message":"task added"}
+```
+
+Task data is returned as:
+
+```json
+{
+  "task": {
+    "content": "Buy groceries",
+    "state": "TODO",
+    "nest_level": 0,
+    "tags": ["bug"],
+    "body": "- Buy groceries #TODO @scheduled(2024-01-15) #bug",
+    "id": "agenda.md:3",
+    "parent": null,
+    "children": [],
+    "properties": {"scheduled": "2024-01-15"}
+  }
+}
+```
+
+Grouped tasks:
+
+```json
+{
+  "2024-01-15": [
+    {"id": "agenda.md:3", "content": "Task 1", ...},
+    {"id": "agenda.md:5", "content": "Task 2", ...}
+  ]
+}
+```
+
+## Error Handling
+
+Errors return non-200 code or error messages:
+
+```json
+{"code":400,"error":"Invalid line number"}
+```
+
+## Task IDs
+
+Task IDs use format `<filename>:<line>`:
+- `agenda.md:5` - Line 5 in agenda.md
+- `notes.md:10` - Line 10 in notes.md
+
+## State Values
+
+Valid states (cycle order): TODO → IN_PROGRESS → DONE → NEXT → WAIT → LATER → TODO
