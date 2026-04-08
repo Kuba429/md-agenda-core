@@ -136,6 +136,96 @@ pub fn tasks_grep(excluded: Option<&HashSet<String>>) -> Result<String, Box<dyn 
     Ok(output)
 }
 
+pub fn tasks_grep_property(property: &str) -> Result<String, Box<dyn Error>> {
+    let pattern = format!("@{}\\([^)]+\\)", regex::escape(property));
+    let vault_str = vault_dir();
+
+    let output = Command::new("rg")
+        .args(["-H", "-n", "--multiline", &pattern, "."])
+        .current_dir(&vault_str)
+        .output()?;
+
+    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|s| s.to_string())
+        .collect();
+
+    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
+        std::collections::HashMap::new();
+
+    for line in lines {
+        let parts: Vec<&str> = line.splitn(3, ':').collect();
+        if parts.len() >= 2 {
+            if let Some(filename) = parts.first() {
+                let relative_name = if filename.starts_with("./") {
+                    &filename[2..]
+                } else {
+                    filename
+                };
+                if let Some(line_nr_str) = parts.get(1) {
+                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
+                        let content = parts.get(2).map(|s| s.to_string());
+                        lines_by_file
+                            .entry(relative_name.to_string())
+                            .or_default()
+                            .push((line_nr, content.unwrap_or_default()));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
+
+    let vault_str = vault_dir();
+    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
+
+    let results: Vec<Vec<(usize, String)>> = tasks_by_file
+        .par_iter()
+        .map(|(filename, tasks)| {
+            let full_path = Path::new(&vault_str).join(filename);
+            let backlink_start_line = if let Ok(content) = std::fs::read_to_string(&full_path) {
+                content
+                    .lines()
+                    .enumerate()
+                    .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
+                    .map(|(i, _)| i + 1)
+            } else {
+                None
+            };
+
+            tasks
+                .iter()
+                .filter_map(|(line_nr, content)| {
+                    let include = match backlink_start_line {
+                        Some(bl_start) => *line_nr < bl_start,
+                        None => true,
+                    };
+                    if include {
+                        Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .collect();
+
+    for batch in results {
+        filtered_lines.extend(batch);
+    }
+
+    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
+
+    let output = filtered_lines
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,6 +388,54 @@ mod tests {
                 i
             );
         }
+
+        std::fs::remove_dir_all(&test_vault).ok();
+        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
+    }
+
+    #[test]
+    fn test_tasks_grep_property_scheduled() {
+        unsafe { std::env::set_var("AGENDA_VAULT_DIR", "test-vault") };
+
+        let result = tasks_grep_property("scheduled").unwrap();
+
+        assert!(result.contains("@scheduled(2024-01-01)"));
+        assert!(result.contains("@scheduled(2024-01-03)"));
+
+        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
+    }
+
+    #[test]
+    fn test_tasks_grep_property_priority() {
+        unsafe { std::env::set_var("AGENDA_VAULT_DIR", "test-vault") };
+
+        let result = tasks_grep_property("priority").unwrap();
+
+        assert!(result.contains("@priority(1)"));
+        assert!(result.contains("@priority(2)"));
+
+        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
+    }
+
+    #[test]
+    fn test_tasks_grep_property_excludes_backlinks() {
+        let test_vault = std::env::temp_dir().join("test_vault_prop");
+        std::fs::create_dir_all(&test_vault).unwrap();
+
+        let test_file = test_vault.join("test.md");
+        std::fs::write(
+            &test_file,
+            "# Test\n\n- Task #TODO @scheduled(2024-01-15)\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- Backlink @scheduled(2024-01-20)\n\n<!-- BACKLINKS:END -->",
+        )
+        .unwrap();
+
+        let vault_str = test_vault.to_str().unwrap().to_string();
+        unsafe { std::env::set_var("AGENDA_VAULT_DIR", &vault_str) };
+
+        let result = tasks_grep_property("scheduled").unwrap();
+
+        assert!(result.contains("test.md:3"));
+        assert!(!result.contains("test.md:7"));
 
         std::fs::remove_dir_all(&test_vault).ok();
         unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
