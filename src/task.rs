@@ -1066,5 +1066,7 @@ mod tests {
         task_ids_invalidate();
 
         unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
+
+        task_ids_invalidate();
     }
 }
