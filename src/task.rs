@@ -367,6 +367,51 @@ pub fn tasks_group_by_date_and_tag(
     (grouped_date, grouped_tag)
 }
 
+pub fn tasks_group_by_property<'a>(
+    tasks: &'a [Task],
+    property: &str,
+) -> IndexMap<String, Vec<&'a Task>> {
+    fn collect_by_property<'a>(
+        task: &'a Task,
+        property: &str,
+        grouped: &mut IndexMap<String, Vec<&'a Task>>,
+        seen: &mut IndexMap<String, HashSet<&'a str>>,
+    ) {
+        if let Some(value) = task.properties.get(property) {
+            let key = value.clone();
+            let seen_set = seen.entry(key.clone()).or_insert_with(HashSet::new);
+
+            if !seen_set.contains(task.id.as_str()) {
+                grouped
+                    .entry(key.clone())
+                    .or_insert_with(Vec::new)
+                    .push(task);
+
+                let mut stack = vec![task];
+                while let Some(t) = stack.pop() {
+                    seen_set.insert(t.id.as_str());
+                    for c in &t.children {
+                        stack.push(c);
+                    }
+                }
+            }
+        }
+
+        for child in &task.children {
+            collect_by_property(child, property, grouped, seen);
+        }
+    }
+
+    let mut grouped: IndexMap<String, Vec<&Task>> = IndexMap::new();
+    let mut seen: IndexMap<String, HashSet<&str>> = IndexMap::new();
+
+    for task in tasks {
+        collect_by_property(task, property, &mut grouped, &mut seen);
+    }
+
+    grouped
+}
+
 pub fn task_filename_get(task_id: &str) -> String {
     task_id.split(':').next().unwrap_or("").to_string()
 }
@@ -1031,5 +1076,119 @@ mod tests {
         assert!(!ids.is_empty(), "should get task ids");
 
         unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
+    }
+
+    #[test]
+    fn test_tasks_group_by_property() {
+        let tasks = vec![
+            Task {
+                content: "Task 1".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 1 #TODO @priority(1)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+            },
+            Task {
+                content: "Task 2".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 2 #TODO @priority(2)".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "2".to_string())]),
+            },
+            Task {
+                content: "Task 3".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 3 #TODO".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let grouped = tasks_group_by_property(&tasks, "priority");
+
+        assert!(grouped.contains_key("1"));
+        assert!(grouped.contains_key("2"));
+        assert!(!grouped.contains_key("3"));
+        assert_eq!(grouped["1"].len(), 1);
+        assert_eq!(grouped["2"].len(), 1);
+        assert_eq!(grouped["1"][0].content, "Task 1");
+    }
+
+    #[test]
+    fn test_tasks_group_by_property_with_children() {
+        let child = Task {
+            content: "Child task".to_string(),
+            state: "TODO".to_string(),
+            nest_level: 1,
+            tags: vec![],
+            body: "  - Child #TODO @scheduled(2024-02-01)".to_string(),
+            id: "test.md:2".to_string(),
+            parent: Some("test.md:1".to_string()),
+            children: vec![],
+            properties: IndexMap::from([("scheduled".to_string(), "2024-02-01".to_string())]),
+        };
+
+        let tasks = vec![Task {
+            content: "Parent task".to_string(),
+            state: "TODO".to_string(),
+            nest_level: 0,
+            tags: vec![],
+            body: "* Parent #TODO @scheduled(2024-01-15)".to_string(),
+            id: "test.md:1".to_string(),
+            parent: None,
+            children: vec![child],
+            properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+        }];
+
+        let grouped = tasks_group_by_property(&tasks, "scheduled");
+
+        assert!(grouped.contains_key("2024-01-15"));
+        assert!(grouped.contains_key("2024-02-01"));
+    }
+
+    #[test]
+    fn test_tasks_group_by_property_skips_missing() {
+        let tasks = vec![
+            Task {
+                content: "Task with scheduled".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task #TODO @scheduled(2024-01-15)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+            },
+            Task {
+                content: "Task without scheduled".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task no prop #TODO".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let grouped = tasks_group_by_property(&tasks, "scheduled");
+
+        assert_eq!(grouped.len(), 1);
+        assert!(grouped.contains_key("2024-01-15"));
+        assert_eq!(grouped["2024-01-15"].len(), 1);
     }
 }
