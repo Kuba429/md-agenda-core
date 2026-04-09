@@ -359,6 +359,22 @@ pub fn tasks_sort(tasks: &mut Vec<Task>) {
     });
 }
 
+pub fn tasks_filter_by_tag(tasks: &[Task], tag: &str) -> Vec<Task> {
+    tasks
+        .iter()
+        .filter(|t| t.tags.contains(&tag.to_string()))
+        .cloned()
+        .collect()
+}
+
+pub fn tasks_filter_by_property(tasks: &[Task], property: &str) -> Vec<Task> {
+    tasks
+        .iter()
+        .filter(|t| t.properties.contains_key(property))
+        .cloned()
+        .collect()
+}
+
 pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
     let mut exclude_set = HashSet::new();
     exclude_set.insert("DONE".to_string());

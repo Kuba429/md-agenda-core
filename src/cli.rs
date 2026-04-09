@@ -6,6 +6,8 @@ use crate::task::task_add;
 use crate::task::task_change_property;
 use crate::task::task_change_state;
 use crate::task::task_parent_get;
+use crate::task::tasks_filter_by_property;
+use crate::task::tasks_filter_by_tag;
 use crate::task::tasks_sort;
 use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_by_property};
 use clap::Parser;
@@ -36,6 +38,10 @@ pub enum Commands {
         previous_state: Option<String>,
         #[arg(short, long)]
         parent_of: Option<String>,
+        #[arg(short, long)]
+        tag: Option<String>,
+        #[arg(short, long)]
+        property: Option<String>,
     },
     Set {
         #[arg(short, long)]
@@ -84,6 +90,8 @@ pub fn get_output() -> Value {
             next_state,
             previous_state,
             parent_of,
+            tag,
+            property,
         } => {
             if let Some(id) = task_id {
                 json!({ "task": task_get_by_id(&config, id) })
@@ -102,7 +110,14 @@ pub fn get_output() -> Value {
             } else if let Some(child_id) = parent_of {
                 json!({ "task": task_parent_get(&config, child_id.to_string()) })
             } else {
-                let tasks = tasks_get(&config);
+                let mut tasks = tasks_get(&config);
+                tasks_sort(&mut tasks);
+                if let Some(tag) = tag {
+                    tasks = tasks_filter_by_tag(&tasks, &tag);
+                }
+                if let Some(prop) = property {
+                    tasks = tasks_filter_by_property(&tasks, &prop);
+                }
                 json!(tasks)
             }
         }
