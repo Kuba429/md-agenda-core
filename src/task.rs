@@ -324,43 +324,48 @@ pub fn tasks_get(config: &AgendaConfig) -> Vec<Task> {
     repo.load_tasks().unwrap_or_default()
 }
 
-// sorts by `scheduled` and `priority` properties currently
-// TODO: make generic - should take an array of properties to sort by
-pub fn tasks_sort(tasks: &mut Vec<Task>) {
+pub fn tasks_sort_by(tasks: &mut Vec<Task>, criteria: &[String]) {
+    if criteria.is_empty() {
+        return tasks_sort(tasks);
+    }
+
     tasks.sort_by(|a, b| {
-        let normalize_date = |s: &str| {
-            if s.contains('T') {
-                s.to_string()
+        for crit in criteria {
+            let ord = if crit == "state" {
+                a.state.cmp(&b.state)
             } else {
-                format!("{}TZZ:ZZ", s)
-            }
-        };
-
-        let a_date = a.properties.get("scheduled");
-        let b_date = b.properties.get("scheduled");
-
-        match (a_date, b_date) {
-            (Some(ad), Some(bd)) => {
-                let ord = normalize_date(ad).cmp(&normalize_date(bd));
-                if ord != std::cmp::Ordering::Equal {
-                    return ord;
+                let a_val = a.properties.get(crit);
+                let b_val = b.properties.get(crit);
+                match (a_val, b_val) {
+                    (Some(av), Some(bv)) => {
+                        let a_cmp = if av.contains('-') && !av.contains('T') {
+                            format!("{}TZZ:ZZ", av)
+                        } else {
+                            av.clone()
+                        };
+                        let b_cmp = if bv.contains('-') && !bv.contains('T') {
+                            format!("{}TZZ:ZZ", bv)
+                        } else {
+                            bv.clone()
+                        };
+                        a_cmp.cmp(&b_cmp)
+                    }
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    _ => std::cmp::Ordering::Equal,
                 }
+            };
+
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
             }
-            (Some(_), None) => return std::cmp::Ordering::Less,
-            (None, Some(_)) => return std::cmp::Ordering::Greater,
-            _ => {}
         }
-
-        let a_pri = a.properties.get("priority");
-        let b_pri = b.properties.get("priority");
-
-        match (a_pri, b_pri) {
-            (Some(ap), Some(bp)) => ap.cmp(bp),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            _ => std::cmp::Ordering::Equal,
-        }
+        std::cmp::Ordering::Equal
     });
+}
+
+pub fn tasks_sort(tasks: &mut Vec<Task>) {
+    tasks_sort_by(tasks, &["scheduled".to_string(), "priority".to_string()]);
 }
 
 pub fn tasks_filter_by_tag(tasks: &[Task], tag: &str) -> Vec<Task> {
@@ -1296,5 +1301,128 @@ mod tests {
 
         assert_eq!(filtered.len(), 2);
         assert!(filtered.iter().all(|t| t.tags.contains(&"bug".to_string())));
+    }
+
+    #[test]
+    fn test_tasks_sort_by_state() {
+        let mut tasks = vec![
+            Task {
+                content: "Task A".to_string(),
+                state: "DONE".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task A #DONE".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task B".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task B #TODO".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task C".to_string(),
+                state: "IN_PROGRESS".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task C #IN_PROGRESS".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        tasks_sort_by(&mut tasks, &["state".to_string()]);
+
+        assert_eq!(tasks[0].state, "DONE");
+        assert_eq!(tasks[1].state, "IN_PROGRESS");
+        assert_eq!(tasks[2].state, "TODO");
+    }
+
+    #[test]
+    fn test_tasks_sort_by_priority_then_state() {
+        let mut tasks = vec![
+            Task {
+                content: "Task A".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task A #TODO @priority(2)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "2".to_string())]),
+            },
+            Task {
+                content: "Task B".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task B #TODO @priority(1)".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+            },
+            Task {
+                content: "Task C".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task C #TODO @priority(1)".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+            },
+        ];
+
+        tasks_sort_by(&mut tasks, &["priority".to_string(), "state".to_string()]);
+
+        assert_eq!(tasks[0].properties.get("priority"), Some(&"1".to_string()));
+        assert_eq!(tasks[1].properties.get("priority"), Some(&"1".to_string()));
+        assert_eq!(tasks[2].properties.get("priority"), Some(&"2".to_string()));
+    }
+
+    #[test]
+    fn test_tasks_sort_by_scheduled() {
+        let mut tasks = vec![
+            Task {
+                content: "Task A".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task A #TODO @scheduled(2024-02-01)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("scheduled".to_string(), "2024-02-01".to_string())]),
+            },
+            Task {
+                content: "Task B".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task B #TODO @scheduled(2024-01-15)".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+            },
+        ];
+
+        tasks_sort_by(&mut tasks, &["scheduled".to_string()]);
+
+        assert_eq!(tasks[0].content, "Task B");
+        assert_eq!(tasks[1].content, "Task A");
     }
 }

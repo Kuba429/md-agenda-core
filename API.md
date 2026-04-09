@@ -41,6 +41,10 @@ agenda-core get [FLAGS]
   - With `<KEY>=<VALUE>`: Filter tasks where property equals specific value
 - `--exclude-state <STATE> [<STATE>...]` - Exclude tasks with specified state(s)
 - `--state <STATE> [<STATE>...]` - Filter tasks to only include specified state(s)
+- `--sort <CRITERIA> [<CRITERIA>...]` - Sort tasks by criteria (in order of priority)
+  - `state` - Sort by task state
+  - Property names (e.g., `scheduled`, `priority`, `due`)
+  - Multiple criteria: if first is equal, compare using second, etc.
 
 **Examples:**
 
@@ -90,6 +94,13 @@ agenda-core get --state TODO IN_PROGRESS
 agenda-core get --tag "bug" --property "priority"
 agenda-core get --exclude-state DONE --tag "feature"
 agenda-core get --exclude-state DONE CANCELLED --tag "bug" --property "scheduled"
+
+# Sort tasks
+agenda-core get --sort state
+agenda-core get --sort priority
+agenda-core get --sort scheduled
+agenda-core get --sort priority state
+agenda-core get --sort state scheduled
 ```
 
 ---

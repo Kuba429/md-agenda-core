@@ -10,8 +10,8 @@ use crate::task::tasks_filter_by_property;
 use crate::task::tasks_filter_by_states;
 use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
-use crate::task::tasks_sort;
 use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_by_property};
+use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
 use clap::Subcommand;
 use serde_json::{json, Value};
@@ -48,6 +48,8 @@ pub enum Commands {
         exclude_state: Option<Vec<String>>,
         #[arg(long, num_args = 1..)]
         state: Option<Vec<String>>,
+        #[arg(long, num_args = 1..)]
+        sort: Option<Vec<String>>,
     },
     Set {
         #[arg(short, long)]
@@ -100,12 +102,17 @@ pub fn get_output() -> Value {
             property,
             exclude_state,
             state,
+            sort,
         } => {
             if let Some(id) = task_id {
                 json!({ "task": task_get_by_id(&config, id) })
             } else if let Some(group) = group {
                 let mut tasks = tasks_get(&config);
-                tasks_sort(&mut tasks);
+                if let Some(sort_criteria) = sort {
+                    tasks_sort_by(&mut tasks, sort_criteria);
+                } else {
+                    tasks_sort(&mut tasks);
+                }
                 match group.as_str() {
                     "date" => json!(tasks_group_by_property(&tasks, "scheduled")),
                     "tag" => json!(tasks_group_by_property(&tasks, "tag")),
@@ -119,7 +126,11 @@ pub fn get_output() -> Value {
                 json!({ "task": task_parent_get(&config, child_id.to_string()) })
             } else {
                 let mut tasks = tasks_get(&config);
-                tasks_sort(&mut tasks);
+                if let Some(sort_criteria) = sort {
+                    tasks_sort_by(&mut tasks, sort_criteria);
+                } else {
+                    tasks_sort(&mut tasks);
+                }
                 if let Some(states) = exclude_state {
                     tasks = tasks_filter_by_states(&tasks, states);
                 }
