@@ -4,9 +4,17 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
 pub fn file_lines_get(filename: &str) -> Vec<String> {
-    let file = File::open(filename).expect("can't open file");
+    match file_lines_get_result(filename) {
+        Ok(lines) => lines,
+        Err(_) => vec![],
+    }
+}
+
+pub fn file_lines_get_result(filename: &str) -> Result<Vec<String>> {
+    let file = File::open(filename)?;
     let reader = BufReader::new(file);
-    reader.lines().filter_map(Result::ok).collect()
+    let lines: Vec<String> = reader.lines().filter_map(Result::ok).collect();
+    Ok(lines)
 }
 
 fn bullet_indent_level(line: &str) -> usize {

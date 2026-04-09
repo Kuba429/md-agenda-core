@@ -1,5 +1,6 @@
 use crate::config::AgendaConfig;
 use crate::task::Task;
+use rayon::prelude::*;
 
 pub trait TaskRepository: Send + Sync {
     fn load_tasks(&self) -> Result<Vec<Task>, String>;
@@ -22,7 +23,7 @@ impl MarkdownTaskRepository {
 
 impl TaskRepository for MarkdownTaskRepository {
     fn load_tasks(&self) -> Result<Vec<Task>, String> {
-        use crate::fs_utils::file_lines_get;
+        use crate::fs_utils::file_lines_get_result;
         use crate::grep::tasks_grep;
         use crate::task::{task_get_from_lines, task_line_get, tasks_group_by_filename};
         use std::collections::HashSet;
@@ -45,25 +46,42 @@ impl TaskRepository for MarkdownTaskRepository {
 
         let grouped = tasks_group_by_filename(&task_ids);
 
-        let mut res: Vec<Task> = vec![];
-
         let mut filenames: Vec<_> = grouped.keys().cloned().collect();
         filenames.sort();
 
-        for filename in filenames {
-            let tasks = &grouped[&filename];
-            let lines = file_lines_get(&filename);
+        let mut indexed_tasks: Vec<(usize, Task)> = filenames
+            .par_iter()
+            .enumerate()
+            .filter_map(|(idx, filename)| {
+                let tasks = grouped.get(filename)?;
+                let lines = match file_lines_get_result(filename) {
+                    Ok(l) => l,
+                    Err(_) => return None,
+                };
 
-            let mut sorted_tasks = tasks.clone();
-            sorted_tasks.sort_by_key(|id| task_line_get(id));
+                let mut sorted_tasks: Vec<String> =
+                    tasks.iter().map(|s| (*s).to_string()).collect();
+                sorted_tasks.sort_by_key(|id| task_line_get(id));
 
-            for t_id in sorted_tasks {
-                let t = task_get_from_lines(t_id, &lines, &task_ids);
-                if let Some(task) = t {
-                    res.push(task);
+                let parsed_tasks: Vec<Task> = sorted_tasks
+                    .iter()
+                    .filter_map(|t_id| task_get_from_lines(t_id, &lines, &task_ids))
+                    .collect();
+
+                if parsed_tasks.is_empty() {
+                    None
+                } else {
+                    Some((idx, parsed_tasks))
                 }
-            }
-        }
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|(idx, tasks)| tasks.into_iter().map(move |t| (idx, t)))
+            .collect();
+
+        indexed_tasks.sort_by_key(|(idx, _)| *idx);
+
+        let res: Vec<Task> = indexed_tasks.into_iter().map(|(_, t)| t).collect();
 
         Ok(res)
     }
