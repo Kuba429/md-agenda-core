@@ -17,7 +17,8 @@ When implementing new features, follow this process:
    - Implement incrementally until tests pass
 
 4. **Commit changes**
-   - Add a commit with descriptive, short message
+   - ALWAYS commit changes automatically when asked to implement features or add tests
+   - Do not ask for confirmation - just commit
 
 
 This ensures:

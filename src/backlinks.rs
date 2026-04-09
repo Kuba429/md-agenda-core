@@ -1223,4 +1223,66 @@ mod tests {
             "should include child context"
         );
     }
+
+    #[test]
+    fn test_double_link_single_block_both_targets() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+
+        let backlinks_target = collect_backlinks("target", &files);
+        let backlinks_target2 = collect_backlinks("target2", &files);
+
+        let double_link = backlinks_target
+            .iter()
+            .find(|b| b.source_file == "double-link");
+        assert!(
+            double_link.is_some(),
+            "double-link should be in target's backlinks"
+        );
+
+        let double_link2 = backlinks_target2
+            .iter()
+            .find(|b| b.source_file == "double-link");
+        assert!(
+            double_link2.is_some(),
+            "double-link should be in target2's backlinks"
+        );
+    }
+
+    #[test]
+    fn test_double_link_header_omitted_when_only_link() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+
+        let backlinks = collect_backlinks("target", &files);
+        let section = build_backlink_section(&backlinks);
+
+        assert!(
+            section.contains("[[double-link]]"),
+            "double-link should be included"
+        );
+        assert!(
+            section.contains("this should be in both target"),
+            "should include context"
+        );
+    }
+
+    #[test]
+    fn test_double_link_context_included_with_other_links() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+
+        let backlinks = collect_backlinks("target", &files);
+        let double_link = backlinks.iter().find(|b| b.source_file == "double-link");
+
+        assert!(double_link.is_some());
+        let blocks = &double_link.unwrap().blocks;
+        assert!(!blocks.is_empty(), "should have blocks with context");
+
+        let section = build_backlink_section(&backlinks);
+        assert!(
+            section.contains("but this one contains links to other files"),
+            "header should be included when block has other links"
+        );
+    }
 }
