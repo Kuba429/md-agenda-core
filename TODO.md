@@ -135,12 +135,12 @@ STRICT RULES:
 
 ---
 
-## STEP 6 — Introduce TaskIndex (basic version)
+## STEP 6 — Introduce TaskIndex (basic version) ✅ DONE
 
 1. Create:
    struct TaskIndex {
-       by_id: HashMap<String, Task>,
-       by_tag: HashMap<String, Vec<String>>,
+       pub by_id: HashMap<String, Task>,
+       pub by_tag: HashMap<String, Vec<String>>,
    }
 
 2. Build index from Vec<Task:

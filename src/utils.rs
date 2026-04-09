@@ -86,3 +86,53 @@ pub fn filter_tasks<'a>(tasks: &'a [Task], f: impl Fn(&Task) -> bool) -> Vec<&'a
 pub fn sort_tasks_by(tasks: &mut [Task], cmp: impl Fn(&Task, &Task) -> Ordering) {
     tasks.sort_by(cmp);
 }
+
+#[derive(Debug, Default)]
+pub struct TaskIndex {
+    pub by_id: HashMap<String, Task>,
+    pub by_tag: HashMap<String, Vec<String>>,
+}
+
+impl TaskIndex {
+    pub fn build(tasks: &[Task]) -> Self {
+        let mut by_id = HashMap::new();
+        let mut by_tag: HashMap<String, Vec<String>> = HashMap::new();
+
+        fn collect<'a>(
+            task: &'a Task,
+            by_id: &mut HashMap<String, Task>,
+            by_tag: &mut HashMap<String, Vec<String>>,
+        ) {
+            by_id.insert(task.id.clone(), task.clone());
+
+            for tag in &task.tags {
+                by_tag.entry(tag.clone()).or_default().push(task.id.clone());
+            }
+
+            if task.tags.is_empty() {
+                by_tag
+                    .entry("NO TAG".to_string())
+                    .or_default()
+                    .push(task.id.clone());
+            }
+
+            for child in &task.children {
+                collect(child, by_id, by_tag);
+            }
+        }
+
+        for task in tasks {
+            collect(task, &mut by_id, &mut by_tag);
+        }
+
+        TaskIndex { by_id, by_tag }
+    }
+
+    pub fn get_by_id(&self, id: &str) -> Option<&Task> {
+        self.by_id.get(id)
+    }
+
+    pub fn get_by_tag(&self, tag: &str) -> Option<&Vec<String>> {
+        self.by_tag.get(tag)
+    }
+}
