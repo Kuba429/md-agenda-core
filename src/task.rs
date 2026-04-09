@@ -375,6 +375,14 @@ pub fn tasks_filter_by_property(tasks: &[Task], property: &str) -> Vec<Task> {
         .collect()
 }
 
+pub fn tasks_filter_by_states(tasks: &[Task], exclude_states: &[String]) -> Vec<Task> {
+    tasks
+        .iter()
+        .filter(|t| !exclude_states.contains(&t.state))
+        .cloned()
+        .collect()
+}
+
 pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
     let mut exclude_set = HashSet::new();
     exclude_set.insert("DONE".to_string());

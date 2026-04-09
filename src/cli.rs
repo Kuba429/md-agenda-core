@@ -7,6 +7,7 @@ use crate::task::task_change_property;
 use crate::task::task_change_state;
 use crate::task::task_parent_get;
 use crate::task::tasks_filter_by_property;
+use crate::task::tasks_filter_by_states;
 use crate::task::tasks_filter_by_tag;
 use crate::task::tasks_sort;
 use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_by_property};
@@ -42,6 +43,8 @@ pub enum Commands {
         tag: Option<String>,
         #[arg(short, long)]
         property: Option<String>,
+        #[arg(long, num_args = 1..)]
+        exclude_state: Option<Vec<String>>,
     },
     Set {
         #[arg(short, long)]
@@ -92,6 +95,7 @@ pub fn get_output() -> Value {
             parent_of,
             tag,
             property,
+            exclude_state,
         } => {
             if let Some(id) = task_id {
                 json!({ "task": task_get_by_id(&config, id) })
@@ -112,6 +116,9 @@ pub fn get_output() -> Value {
             } else {
                 let mut tasks = tasks_get(&config);
                 tasks_sort(&mut tasks);
+                if let Some(states) = exclude_state {
+                    tasks = tasks_filter_by_states(&tasks, states);
+                }
                 if let Some(tag) = tag {
                     tasks = tasks_filter_by_tag(&tasks, &tag);
                 }
