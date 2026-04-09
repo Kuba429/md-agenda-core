@@ -2,6 +2,7 @@ use crate::config::AgendaConfig;
 use crate::fs_utils::{file_line_insert, file_lines_get};
 use crate::grep::{tasks_grep, TASK_STATES};
 use crate::repository::TaskRepository;
+use crate::utils::group_by;
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -199,95 +200,22 @@ fn tasks_refs_to_owned(refs: Vec<&Task>) -> Vec<Task> {
 }
 
 pub fn tasks_group_date(tasks: &[Task]) -> IndexMap<String, Vec<&Task>> {
-    fn collect_scheduled<'a>(
-        task: &'a Task,
-        grouped: &mut IndexMap<String, Vec<&'a Task>>,
-        seen: &mut IndexMap<String, HashSet<&'a str>>,
-    ) {
-        if let Some(date) = task.properties.get("scheduled") {
-            let key = date.split('T').next().unwrap_or(date).to_string();
-            let seen_set = seen.entry(key.clone()).or_insert_with(HashSet::new);
-
-            // Only add the task if neither it nor any ancestor is already included
-            if !seen_set.contains(task.id.as_str()) {
-                grouped
-                    .entry(key.clone())
-                    .or_insert_with(Vec::new)
-                    .push(task);
-
-                // Mark all descendants as seen for this date
-                let mut stack = vec![task];
-                while let Some(t) = stack.pop() {
-                    seen_set.insert(t.id.as_str());
-                    for c in &t.children {
-                        stack.push(c);
-                    }
-                }
-            }
-        }
-
-        // Recurse into children
-        for child in &task.children {
-            collect_scheduled(child, grouped, seen);
-        }
-    }
-
-    let mut grouped: IndexMap<String, Vec<&Task>> = IndexMap::new();
-    let mut seen: IndexMap<String, HashSet<&str>> = IndexMap::new();
-
-    for task in tasks {
-        collect_scheduled(task, &mut grouped, &mut seen);
-    }
-
-    grouped
+    group_by(tasks, |task| {
+        task.properties
+            .get("scheduled")
+            .map(|date| date.split('T').next().unwrap_or(date).to_string())
+    })
 }
+
 pub fn tasks_group_tag(tasks: &[Task]) -> IndexMap<String, Vec<&Task>> {
-    fn collect_tags<'a>(
-        task: &'a Task,
-        grouped: &mut IndexMap<String, Vec<&'a Task>>,
-        seen: &mut IndexMap<String, HashSet<&'a str>>,
-    ) {
-        let tags: Vec<&str> = if task.tags.is_empty() {
-            vec!["NO TAG"]
+    use crate::utils::group_by_multi;
+    group_by_multi(tasks, |task| {
+        if task.tags.is_empty() {
+            vec!["NO TAG".to_string()]
         } else {
-            task.tags.iter().map(|s| s.as_str()).collect()
-        };
-
-        for tag in tags {
-            let seen_set = seen.entry(tag.to_string()).or_insert_with(HashSet::new);
-
-            // Only add if task (or ancestor) hasn't been added for this tag
-            if !seen_set.contains(task.id.as_str()) {
-                grouped
-                    .entry(tag.to_string())
-                    .or_insert_with(Vec::new)
-                    .push(task);
-
-                // Mark all descendants as seen for this tag
-                let mut stack = vec![task];
-                while let Some(t) = stack.pop() {
-                    seen_set.insert(t.id.as_str());
-                    for c in &t.children {
-                        stack.push(c);
-                    }
-                }
-            }
+            task.tags.clone()
         }
-
-        // Recurse into children
-        for child in &task.children {
-            collect_tags(child, grouped, seen);
-        }
-    }
-
-    let mut grouped: IndexMap<String, Vec<&Task>> = IndexMap::new();
-    let mut seen: IndexMap<String, HashSet<&str>> = IndexMap::new();
-
-    for task in tasks {
-        collect_tags(task, &mut grouped, &mut seen);
-    }
-
-    grouped
+    })
 }
 
 pub fn tasks_group_by_date_and_tag(
@@ -372,45 +300,7 @@ pub fn tasks_group_by_property<'a>(
     tasks: &'a [Task],
     property: &str,
 ) -> IndexMap<String, Vec<&'a Task>> {
-    fn collect_by_property<'a>(
-        task: &'a Task,
-        property: &str,
-        grouped: &mut IndexMap<String, Vec<&'a Task>>,
-        seen: &mut IndexMap<String, HashSet<&'a str>>,
-    ) {
-        if let Some(value) = task.properties.get(property) {
-            let key = value.clone();
-            let seen_set = seen.entry(key.clone()).or_insert_with(HashSet::new);
-
-            if !seen_set.contains(task.id.as_str()) {
-                grouped
-                    .entry(key.clone())
-                    .or_insert_with(Vec::new)
-                    .push(task);
-
-                let mut stack = vec![task];
-                while let Some(t) = stack.pop() {
-                    seen_set.insert(t.id.as_str());
-                    for c in &t.children {
-                        stack.push(c);
-                    }
-                }
-            }
-        }
-
-        for child in &task.children {
-            collect_by_property(child, property, grouped, seen);
-        }
-    }
-
-    let mut grouped: IndexMap<String, Vec<&Task>> = IndexMap::new();
-    let mut seen: IndexMap<String, HashSet<&str>> = IndexMap::new();
-
-    for task in tasks {
-        collect_by_property(task, property, &mut grouped, &mut seen);
-    }
-
-    grouped
+    group_by(tasks, |task| task.properties.get(property).cloned())
 }
 
 pub fn task_filename_get(task_id: &str) -> String {

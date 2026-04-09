@@ -5,3 +5,4 @@ pub mod fs_utils;
 pub mod grep;
 pub mod repository;
 pub mod task;
+pub mod utils;

@@ -16,7 +16,7 @@ STRICT RULES:
 
 ---
 
-## STEP 1 — Introduce Config (remove env dependency)
+## STEP 1 — Introduce Config (remove env dependency) ✅ DONE
 
 1. Create:
    struct AgendaConfig {
@@ -44,7 +44,7 @@ STRICT RULES:
 
 ---
 
-## STEP 2 — Introduce TaskRepository abstraction
+## STEP 2 — Introduce TaskRepository abstraction ✅ DONE
 
 1. Define trait:
    trait TaskRepository {
@@ -71,7 +71,7 @@ STRICT RULES:
 
 ---
 
-## STEP 3 — Introduce generic group_by
+## STEP 3 — Introduce generic group_by ✅ DONE
 
 1. Implement generic function:
    fn group_by<K: Eq + Hash>(
@@ -93,7 +93,7 @@ STRICT RULES:
 
 ---
 
-## STEP 4 — Introduce transformation helpers
+## STEP 4 — Introduce transformation helpers ✅ DONE
 
 1. Implement reusable helpers:
 
