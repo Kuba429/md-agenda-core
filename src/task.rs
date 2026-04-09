@@ -212,7 +212,11 @@ pub fn tasks_group_by_property<'a>(
     tasks: &'a [Task],
     property: &str,
 ) -> IndexMap<String, Vec<&'a Task>> {
-    group_by(tasks, |task| task.properties.get(property).cloned())
+    group_by(tasks, |task| {
+        task.properties
+            .get(property)
+            .map(|v| v.split('T').next().unwrap_or(v.as_str()).to_string())
+    })
 }
 
 pub fn task_filename_get(task_id: &str) -> String {
@@ -1003,6 +1007,43 @@ mod tests {
         assert_eq!(grouped.len(), 1);
         assert!(grouped.contains_key("2024-01-15"));
         assert_eq!(grouped["2024-01-15"].len(), 1);
+    }
+
+    #[test]
+    fn test_tasks_group_by_property_with_datetime() {
+        let tasks = vec![
+            Task {
+                content: "Task with date only".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task #TODO @scheduled(2024-01-15)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+            },
+            Task {
+                content: "Task with datetime".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task #TODO @scheduled(2024-01-15T09:00)".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([(
+                    "scheduled".to_string(),
+                    "2024-01-15T09:00".to_string(),
+                )]),
+            },
+        ];
+
+        let grouped = tasks_group_by_property(&tasks, "scheduled");
+
+        assert_eq!(grouped.len(), 1);
+        assert!(grouped.contains_key("2024-01-15"));
+        assert_eq!(grouped["2024-01-15"].len(), 2);
     }
 
     #[test]
