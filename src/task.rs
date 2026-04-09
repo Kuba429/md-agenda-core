@@ -1,6 +1,7 @@
 use crate::config::AgendaConfig;
 use crate::fs_utils::{file_line_insert, file_lines_get};
 use crate::grep::{tasks_grep, TASK_STATES};
+use crate::repository::TaskRepository;
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -513,30 +514,8 @@ pub fn task_get_from_lines(
 }
 
 pub fn tasks_get(config: &AgendaConfig) -> Vec<Task> {
-    let task_ids = tasks_ids_get(config);
-    let grouped = tasks_group_by_filename(&task_ids);
-
-    let mut res: Vec<Task> = vec![];
-
-    let mut filenames: Vec<_> = grouped.keys().cloned().collect();
-    filenames.sort();
-
-    for filename in filenames {
-        let tasks = &grouped[&filename];
-        let lines = file_lines_get(&filename);
-
-        let mut sorted_tasks = tasks.clone();
-        sorted_tasks.sort_by_key(|id| task_line_get(id));
-
-        for t_id in sorted_tasks {
-            let t = task_get_from_lines(t_id, &lines, &task_ids);
-            if let Some(task) = t {
-                res.push(task);
-            }
-        }
-    }
-
-    res
+    let repo = crate::repository::MarkdownTaskRepository::new(config.clone());
+    repo.load_tasks().unwrap_or_default()
 }
 
 // sorts by `scheduled` and `priority` properties currently
