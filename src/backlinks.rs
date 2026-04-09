@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use crate::config::vault_dir;
+use crate::config::AgendaConfig;
 
 pub static LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]").unwrap());
 
@@ -504,8 +504,8 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
     Ok(())
 }
 
-pub fn run(target_filename: Option<&str>) {
-    let vault_path = vault_dir();
+pub fn run(config: &AgendaConfig, target_filename: Option<&str>) {
+    let vault_path = config.vault_dir_string();
     let vault = Path::new(&vault_path);
 
     if let Some(target) = target_filename {

@@ -1,4 +1,4 @@
-use crate::config::default_agenda_file;
+use crate::config::AgendaConfig;
 use crate::fs_utils::{file_line_insert, file_lines_get};
 use crate::grep::{tasks_grep, TASK_STATES};
 use indexmap::IndexMap;
@@ -111,8 +111,8 @@ pub fn is_only_meta(line: &str) -> bool {
     IS_ONLY_META_RE.is_match(line)
 }
 
-pub fn task_get_by_id(task_id: &str) -> Task {
-    let task_ids = tasks_ids_get();
+pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
+    let task_ids = tasks_ids_get(config);
 
     let filename = task_filename_get(&task_id);
     let lines = file_lines_get(&filename);
@@ -120,11 +120,11 @@ pub fn task_get_by_id(task_id: &str) -> Task {
     // TODO:
 }
 
-pub fn task_parent_get(child_id: String) -> Option<Task> {
+pub fn task_parent_get(config: &AgendaConfig, child_id: String) -> Option<Task> {
     let filename = task_filename_get(&child_id);
     let line_nr = task_line_get(&child_id);
     let lines = file_lines_get(&filename);
-    let task_ids = tasks_ids_get();
+    let task_ids = tasks_ids_get(config);
 
     let current_line = &lines[line_nr - 1];
     if !is_line_bullet(&current_line) {
@@ -152,7 +152,7 @@ pub fn task_parent_get(child_id: String) -> Option<Task> {
             let potential_parent_id = format!("{}:{}", filename, i + 1);
 
             if task_ids.contains(&potential_parent_id) {
-                return Some(task_get_by_id(&potential_parent_id));
+                return Some(task_get_by_id(config, &potential_parent_id));
             } else {
                 search_indent = indent;
                 continue;
@@ -512,8 +512,8 @@ pub fn task_get_from_lines(
     aux(task_id, file_lines, &task_ids_set, &mut skip_set)
 }
 
-pub fn tasks_get() -> Vec<Task> {
-    let task_ids = tasks_ids_get();
+pub fn tasks_get(config: &AgendaConfig) -> Vec<Task> {
+    let task_ids = tasks_ids_get(config);
     let grouped = tasks_group_by_filename(&task_ids);
 
     let mut res: Vec<Task> = vec![];
@@ -578,12 +578,12 @@ pub fn tasks_sort(tasks: &mut Vec<Task>) {
     });
 }
 
-pub fn tasks_ids_get() -> HashSet<String> {
+pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
     let mut exclude_set = HashSet::new();
     exclude_set.insert("DONE".to_string());
     exclude_set.insert("CANCELLED".to_string());
 
-    let rg_result = tasks_grep(Some(&exclude_set));
+    let rg_result = tasks_grep(config, Some(&exclude_set));
     let rg_result = match rg_result {
         Ok(output) => output,
         Err(_) => "".to_string(),
@@ -616,7 +616,7 @@ pub fn task_line_set(id: String, line: String) -> String {
     "dobre pomaranczowe".to_string()
 }
 
-pub fn task_add(content: &str, parent: Option<&str>) {
+pub fn task_add(config: &AgendaConfig, content: &str, parent: Option<&str>) {
     if let Some(parent_id) = parent {
         let filename = task_filename_get(parent_id);
         let lines = file_lines_get(&filename);
@@ -652,7 +652,7 @@ pub fn task_add(content: &str, parent: Option<&str>) {
             .expect("failed to add subtask");
     } else {
         let line_to_insert = format!("* #TODO {}", content);
-        let agenda_file = default_agenda_file();
+        let agenda_file = config.default_file_string();
         file_line_insert(&agenda_file, None, &line_to_insert).expect("failed to add task");
     }
 }
@@ -1068,14 +1068,15 @@ mod tests {
         assert_eq!(grouped_tag["feature"].len(), 1);
     }
 
+    use crate::config::AgendaConfig;
+    use std::path::PathBuf;
+
     #[test]
     fn test_task_ids_get_returns_ids() {
-        unsafe { std::env::set_var("AGENDA_VAULT_DIR", "test-vault") };
+        let config = AgendaConfig::new(PathBuf::from("test-vault"));
 
-        let ids = tasks_ids_get();
+        let ids = tasks_ids_get(&config);
         assert!(!ids.is_empty(), "should get task ids");
-
-        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
     }
 
     #[test]

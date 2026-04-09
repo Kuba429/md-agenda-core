@@ -1,9 +1,25 @@
-use std::env;
+use std::path::PathBuf;
 
-pub fn vault_dir() -> String {
-    env::var("AGENDA_VAULT_DIR").expect("AGENDA_VAULT_DIR environment variable not set")
+#[derive(Debug, Clone)]
+pub struct AgendaConfig {
+    pub vault_dir: PathBuf,
+    pub default_file: PathBuf,
 }
 
-pub fn default_agenda_file() -> String {
-    env::var("AGENDA_DEFAULT_FILE").unwrap_or_else(|_| format!("{}/agenda.md", vault_dir()))
+impl AgendaConfig {
+    pub fn new(vault_dir: PathBuf) -> Self {
+        let default_file = vault_dir.join("agenda.md");
+        AgendaConfig {
+            vault_dir,
+            default_file,
+        }
+    }
+
+    pub fn default_file_string(&self) -> String {
+        self.default_file.to_string_lossy().to_string()
+    }
+
+    pub fn vault_dir_string(&self) -> String {
+        self.vault_dir.to_string_lossy().to_string()
+    }
 }

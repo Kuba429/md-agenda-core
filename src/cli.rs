@@ -1,7 +1,7 @@
 use crate::backlinks::run as run_backlinks;
+use crate::config::AgendaConfig;
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
-use crate::grep::tasks_grep_property;
 use crate::task::task_add;
 use crate::task::task_change_property;
 use crate::task::task_change_state;
@@ -11,12 +11,16 @@ use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_by_prope
 use clap::Parser;
 use clap::Subcommand;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
 #[command(name = "agenda-core")]
 pub struct Args {
     #[command(subcommand)]
     pub command: Commands,
+
+    #[arg(short, long)]
+    pub vault_dir: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -59,8 +63,19 @@ pub enum Commands {
     },
 }
 
+fn get_vault_dir(args: &Args) -> PathBuf {
+    if let Some(ref dir) = args.vault_dir {
+        PathBuf::from(dir)
+    } else if let Ok(dir) = std::env::var("AGENDA_VAULT_DIR") {
+        PathBuf::from(dir)
+    } else {
+        PathBuf::from(".")
+    }
+}
+
 pub fn get_output() -> Value {
     let args = Args::parse();
+    let config = AgendaConfig::new(get_vault_dir(&args));
 
     match &args.command {
         Commands::Get {
@@ -71,9 +86,9 @@ pub fn get_output() -> Value {
             parent_of,
         } => {
             if let Some(id) = task_id {
-                json!({ "task": task_get_by_id(id) })
+                json!({ "task": task_get_by_id(&config, id) })
             } else if let Some(group) = group {
-                let mut tasks = tasks_get();
+                let mut tasks = tasks_get(&config);
                 tasks_sort(&mut tasks);
                 match group.as_str() {
                     "date" => json!(tasks_group_by_property(&tasks, "scheduled")),
@@ -85,9 +100,9 @@ pub fn get_output() -> Value {
             } else if let Some(previous_state) = previous_state {
                 serde_json::Value::String(task_state_prev(previous_state))
             } else if let Some(child_id) = parent_of {
-                json!({ "task": task_parent_get(child_id.to_string()) })
+                json!({ "task": task_parent_get(&config, child_id.to_string()) })
             } else {
-                let tasks = tasks_get();
+                let tasks = tasks_get(&config);
                 json!(tasks)
             }
         }
@@ -96,12 +111,10 @@ pub fn get_output() -> Value {
                 id.as_ref().unwrap().to_string(),
                 line.as_ref().unwrap().to_string(),
             );
-            // TODO: dont return this like its an http response - just return the json or text if
-            // its just confirmation message
             json!({"code":200, "newLine": res})
         }
         Commands::Add { content, task_id } => {
-            task_add(content, task_id.as_deref());
+            task_add(&config, content, task_id.as_deref());
             json!({"code":200, "message":"task added"})
         }
         Commands::Change {
@@ -121,7 +134,7 @@ pub fn get_output() -> Value {
             json!({"code":200, "message":"task changed"})
         }
         Commands::Backlinks { target } => {
-            run_backlinks(target.as_deref());
+            run_backlinks(&config, target.as_deref());
             json!({"code":200, "message":"backlinks generated"})
         }
     }

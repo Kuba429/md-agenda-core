@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rayon::prelude::*;
 
-use crate::config::vault_dir;
+use crate::config::AgendaConfig;
 
 pub const TASK_STATES: &[&str] = &["TODO", "IN_PROGRESS", "DONE", "NEXT", "WAIT", "LATER"];
 
@@ -46,9 +46,12 @@ fn pattern_get(excluded: Option<&HashSet<String>>) -> String {
         .join("|")
 }
 
-pub fn tasks_grep(excluded: Option<&HashSet<String>>) -> Result<String, Box<dyn Error>> {
+pub fn tasks_grep(
+    config: &AgendaConfig,
+    excluded: Option<&HashSet<String>>,
+) -> Result<String, Box<dyn Error>> {
     let pattern = pattern_get(excluded);
-    let vault_str = vault_dir();
+    let vault_str = config.vault_dir_string();
 
     let output = Command::new("rg")
         .args(["-H", "-n", "--multiline", &pattern, "."])
@@ -87,7 +90,7 @@ pub fn tasks_grep(excluded: Option<&HashSet<String>>) -> Result<String, Box<dyn 
 
     let mut filtered_lines: Vec<(usize, String)> = Vec::new();
 
-    let vault_str = vault_dir();
+    let vault_str = config.vault_dir_string();
     let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
 
     let results: Vec<Vec<(usize, String)>> = tasks_by_file
@@ -136,9 +139,12 @@ pub fn tasks_grep(excluded: Option<&HashSet<String>>) -> Result<String, Box<dyn 
     Ok(output)
 }
 
-pub fn tasks_grep_property(property: &str) -> Result<String, Box<dyn Error>> {
+pub fn tasks_grep_property(
+    config: &AgendaConfig,
+    property: &str,
+) -> Result<String, Box<dyn Error>> {
     let pattern = format!("@{}\\([^)]+\\)", regex::escape(property));
-    let vault_str = vault_dir();
+    let vault_str = config.vault_dir_string();
 
     let output = Command::new("rg")
         .args(["-H", "-n", "--multiline", &pattern, "."])
@@ -177,7 +183,7 @@ pub fn tasks_grep_property(property: &str) -> Result<String, Box<dyn Error>> {
 
     let mut filtered_lines: Vec<(usize, String)> = Vec::new();
 
-    let vault_str = vault_dir();
+    let vault_str = config.vault_dir_string();
     let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
 
     let results: Vec<Vec<(usize, String)>> = tasks_by_file
@@ -273,9 +279,9 @@ mod tests {
 
     #[test]
     fn test_tasks_grep_excludes_backlinks_section() {
-        unsafe { std::env::set_var("AGENDA_VAULT_DIR", "test-vault") };
+        let config = AgendaConfig::new(PathBuf::from("test-vault"));
 
-        let result = tasks_grep(None).unwrap();
+        let result = tasks_grep(&config, None).unwrap();
 
         let backlink_tasks = vec!["with-context.md:7", "with-context.md:8"];
 
@@ -286,8 +292,6 @@ mod tests {
                 task_ref
             );
         }
-
-        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
     }
 
     #[test]
@@ -298,10 +302,9 @@ mod tests {
         let test_file = test_vault.join("test.md");
         std::fs::write(&test_file, "# Test\n\n- #TODO task before backlinks\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- #TODO task in backlinks\n\n<!-- BACKLINKS:END -->").unwrap();
 
-        let vault_str = test_vault.to_str().unwrap().to_string();
-        unsafe { std::env::set_var("AGENDA_VAULT_DIR", &vault_str) };
+        let config = AgendaConfig::new(test_vault.clone());
 
-        let result = tasks_grep(None).unwrap();
+        let result = tasks_grep(&config, None).unwrap();
 
         eprintln!("Result:\n{}", result);
 
@@ -315,14 +318,13 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&test_vault).ok();
-        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
     }
 
     #[test]
     fn test_tasks_grep_excludes_backlinks_in_multiple_files() {
-        unsafe { std::env::set_var("AGENDA_VAULT_DIR", "test-vault") };
+        let config = AgendaConfig::new(PathBuf::from("test-vault"));
 
-        let result = tasks_grep(None).unwrap();
+        let result = tasks_grep(&config, None).unwrap();
 
         assert!(result.contains("perf-test-1.md:3"), "should find task 1");
         assert!(result.contains("perf-test-1.md:4"), "should find task 2");
@@ -350,8 +352,6 @@ mod tests {
             !result.contains("perf-test-2.md:8"),
             "should NOT find backlink task"
         );
-
-        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
     }
 
     #[test]
@@ -371,10 +371,9 @@ mod tests {
             .unwrap();
         }
 
-        let vault_str = test_vault.to_str().unwrap().to_string();
-        unsafe { std::env::set_var("AGENDA_VAULT_DIR", &vault_str) };
+        let config = AgendaConfig::new(test_vault.clone());
 
-        let result = tasks_grep(None).unwrap();
+        let result = tasks_grep(&config, None).unwrap();
 
         for i in 1..=5 {
             assert!(
@@ -390,31 +389,26 @@ mod tests {
         }
 
         std::fs::remove_dir_all(&test_vault).ok();
-        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
     }
 
     #[test]
     fn test_tasks_grep_property_scheduled() {
-        unsafe { std::env::set_var("AGENDA_VAULT_DIR", "test-vault") };
+        let config = AgendaConfig::new(PathBuf::from("test-vault"));
 
-        let result = tasks_grep_property("scheduled").unwrap();
+        let result = tasks_grep_property(&config, "scheduled").unwrap();
 
         assert!(result.contains("@scheduled(2024-01-01)"));
         assert!(result.contains("@scheduled(2024-01-03)"));
-
-        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
     }
 
     #[test]
     fn test_tasks_grep_property_priority() {
-        unsafe { std::env::set_var("AGENDA_VAULT_DIR", "test-vault") };
+        let config = AgendaConfig::new(PathBuf::from("test-vault"));
 
-        let result = tasks_grep_property("priority").unwrap();
+        let result = tasks_grep_property(&config, "priority").unwrap();
 
         assert!(result.contains("@priority(1)"));
         assert!(result.contains("@priority(2)"));
-
-        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
     }
 
     #[test]
@@ -429,15 +423,13 @@ mod tests {
         )
         .unwrap();
 
-        let vault_str = test_vault.to_str().unwrap().to_string();
-        unsafe { std::env::set_var("AGENDA_VAULT_DIR", &vault_str) };
+        let config = AgendaConfig::new(test_vault.clone());
 
-        let result = tasks_grep_property("scheduled").unwrap();
+        let result = tasks_grep_property(&config, "scheduled").unwrap();
 
         assert!(result.contains("test.md:3"));
         assert!(!result.contains("test.md:7"));
 
         std::fs::remove_dir_all(&test_vault).ok();
-        unsafe { std::env::remove_var("AGENDA_VAULT_DIR") };
     }
 }
