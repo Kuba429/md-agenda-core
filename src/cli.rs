@@ -1,20 +1,30 @@
+use crate::backlinks::run as run_backlinks;
+use crate::config::AgendaConfig;
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
 use crate::task::task_add;
 use crate::task::task_change_property;
 use crate::task::task_change_state;
 use crate::task::task_parent_get;
-use crate::task::tasks_sort;
-use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_date, tasks_group_tag};
+use crate::task::tasks_filter_by_property;
+use crate::task::tasks_filter_by_states;
+use crate::task::tasks_filter_by_states_included;
+use crate::task::tasks_filter_by_tag;
+use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_by_property};
+use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
 use clap::Subcommand;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
+use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
 #[command(name = "agenda-core")]
 pub struct Args {
     #[command(subcommand)]
     pub command: Commands,
+
+    #[arg(short, long)]
+    pub vault_dir: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -24,12 +34,22 @@ pub enum Commands {
         group: Option<String>,
         #[arg(short, long)]
         task_id: Option<String>,
-        #[arg(short, long)]
+        #[arg(long)]
         next_state: Option<String>,
-        #[arg(short, long)]
+        #[arg(long)]
         previous_state: Option<String>,
-        #[arg(short, long)]
+        #[arg(long)]
         parent_of: Option<String>,
+        #[arg(long)]
+        tag: Option<String>,
+        #[arg(long, num_args = 1..)]
+        property: Option<Vec<String>>,
+        #[arg(long, num_args = 1..)]
+        exclude_state: Option<Vec<String>>,
+        #[arg(long, num_args = 1..)]
+        state: Option<Vec<String>>,
+        #[arg(long, num_args = 1..)]
+        sort: Option<Vec<String>>,
     },
     Set {
         #[arg(short, long)]
@@ -51,10 +71,25 @@ pub enum Commands {
         #[arg(long, num_args = 1..=2)]
         property: Option<Vec<String>>,
     },
+    Backlinks {
+        #[arg(index = 1)]
+        target: Option<String>,
+    },
+}
+
+fn get_vault_dir(args: &Args) -> PathBuf {
+    if let Some(ref dir) = args.vault_dir {
+        PathBuf::from(dir)
+    } else if let Ok(dir) = std::env::var("AGENDA_VAULT_DIR") {
+        PathBuf::from(dir)
+    } else {
+        PathBuf::from(".")
+    }
 }
 
 pub fn get_output() -> Value {
     let args = Args::parse();
+    let config = AgendaConfig::new(get_vault_dir(&args));
 
     match &args.command {
         Commands::Get {
@@ -63,25 +98,58 @@ pub fn get_output() -> Value {
             next_state,
             previous_state,
             parent_of,
+            tag,
+            property,
+            exclude_state,
+            state,
+            sort,
         } => {
             if let Some(id) = task_id {
-                json!({ "task": task_get_by_id(id) })
+                json!({ "task": task_get_by_id(&config, id) })
             } else if let Some(group) = group {
-                let mut tasks = tasks_get();
-                tasks_sort(&mut tasks);
+                let mut tasks = tasks_get(&config);
+                if let Some(sort_criteria) = sort {
+                    tasks_sort_by(&mut tasks, sort_criteria);
+                } else {
+                    tasks_sort(&mut tasks);
+                }
                 match group.as_str() {
-                    "date" => json!(tasks_group_date(&tasks)),
-                    "tag" => json!(tasks_group_tag(&tasks)),
-                    _ => json!(tasks),
+                    "date" => json!(tasks_group_by_property(&tasks, "scheduled")),
+                    "tag" => json!(tasks_group_by_property(&tasks, "tag")),
+                    _ => json!(tasks_group_by_property(&tasks, &group)),
                 }
             } else if let Some(next_state) = next_state {
                 serde_json::Value::String(task_state_next(next_state))
             } else if let Some(previous_state) = previous_state {
                 serde_json::Value::String(task_state_prev(previous_state))
             } else if let Some(child_id) = parent_of {
-                json!({ "task": task_parent_get(child_id.to_string()) })
+                json!({ "task": task_parent_get(&config, child_id.to_string()) })
             } else {
-                let tasks = tasks_get();
+                let mut tasks = tasks_get(&config);
+                if let Some(sort_criteria) = sort {
+                    tasks_sort_by(&mut tasks, sort_criteria);
+                } else {
+                    tasks_sort(&mut tasks);
+                }
+                if let Some(states) = exclude_state {
+                    tasks = tasks_filter_by_states(&tasks, states);
+                }
+                if let Some(states) = state {
+                    tasks = tasks_filter_by_states_included(&tasks, states);
+                }
+                if let Some(tag) = tag {
+                    tasks = tasks_filter_by_tag(&tasks, &tag);
+                }
+                if let Some(prop) = property {
+                    let prop_parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
+                    let key = prop_parts.first().map(|s| *s);
+                    let value = if prop_parts.len() > 1 {
+                        Some(prop_parts[1])
+                    } else {
+                        None
+                    };
+                    tasks = tasks_filter_by_property(&tasks, key.unwrap(), value);
+                }
                 json!(tasks)
             }
         }
@@ -90,12 +158,10 @@ pub fn get_output() -> Value {
                 id.as_ref().unwrap().to_string(),
                 line.as_ref().unwrap().to_string(),
             );
-            // TODO: dont return this like its an http response - just return the json or text if
-            // its just confirmation message
             json!({"code":200, "newLine": res})
         }
         Commands::Add { content, task_id } => {
-            task_add(content, task_id.as_deref());
+            task_add(&config, content, task_id.as_deref());
             json!({"code":200, "message":"task added"})
         }
         Commands::Change {
@@ -113,6 +179,10 @@ pub fn get_output() -> Value {
             }
 
             json!({"code":200, "message":"task changed"})
+        }
+        Commands::Backlinks { target } => {
+            run_backlinks(&config, target.as_deref());
+            json!({"code":200, "message":"backlinks generated"})
         }
     }
 }
