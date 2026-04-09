@@ -35,11 +35,14 @@ agenda-core get [FLAGS]
 - `--next-state <STATE>` - Get the next state after current state
 - `--previous-state <STATE>` - Get the previous state before current state
 - `--parent-of <ID>` - Get parent task of given task ID
+- `--tag <TAG>` - Filter tasks by tag (e.g., `bug`, `feature`)
+- `--property <KEY>` - Filter tasks that have a specific property (e.g., `scheduled`, `priority`)
+- `--exclude-state <STATE> [<STATE>...]` - Exclude tasks with specified state(s)
 
 **Examples:**
 
 ```bash
-# Get all tasks
+# Get all tasks (sorted by scheduled date, then priority)
 agenda-core get
 
 # Get tasks grouped by scheduled date
@@ -62,6 +65,21 @@ agenda-core get --previous-state "DONE"
 
 # Get parent of task
 agenda-core get --parent-of "agenda.md:10"
+
+# Filter tasks by tag
+agenda-core get --tag "bug"
+
+# Filter tasks by property (tasks that have this property)
+agenda-core get --property "scheduled"
+
+# Exclude tasks with specific state(s)
+agenda-core get --exclude-state DONE
+agenda-core get --exclude-state DONE CANCELLED
+
+# Combine multiple filters
+agenda-core get --tag "bug" --property "priority"
+agenda-core get --exclude-state DONE --tag "feature"
+agenda-core get --exclude-state DONE CANCELLED --tag "bug" --property "scheduled"
 ```
 
 ---

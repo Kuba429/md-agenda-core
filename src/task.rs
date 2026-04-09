@@ -995,4 +995,212 @@ mod tests {
         assert!(grouped.contains_key("2024-01-15"));
         assert_eq!(grouped["2024-01-15"].len(), 1);
     }
+
+    #[test]
+    fn test_tasks_filter_by_tag() {
+        let tasks = vec![
+            Task {
+                content: "Task 1".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["bug".to_string(), "urgent".to_string()],
+                body: "* Task 1 #TODO #bug #urgent".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task 2".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["feature".to_string()],
+                body: "* Task 2 #TODO #feature".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task 3".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 3 #TODO".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let filtered = tasks_filter_by_tag(&tasks, "bug");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].content, "Task 1");
+
+        let filtered_feature = tasks_filter_by_tag(&tasks, "feature");
+        assert_eq!(filtered_feature.len(), 1);
+        assert_eq!(filtered_feature[0].content, "Task 2");
+
+        let filtered_no_tag = tasks_filter_by_tag(&tasks, "nonexistent");
+        assert!(filtered_no_tag.is_empty());
+    }
+
+    #[test]
+    fn test_tasks_filter_by_property() {
+        let tasks = vec![
+            Task {
+                content: "Task 1".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 1 #TODO @scheduled(2024-01-15)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+            },
+            Task {
+                content: "Task 2".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 2 #TODO @priority(1)".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+            },
+            Task {
+                content: "Task 3".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 3 #TODO".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let filtered = tasks_filter_by_property(&tasks, "scheduled");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].content, "Task 1");
+
+        let filtered_priority = tasks_filter_by_property(&tasks, "priority");
+        assert_eq!(filtered_priority.len(), 1);
+        assert_eq!(filtered_priority[0].content, "Task 2");
+
+        let filtered_none = tasks_filter_by_property(&tasks, "nonexistent");
+        assert!(filtered_none.is_empty());
+    }
+
+    #[test]
+    fn test_tasks_filter_by_states() {
+        let tasks = vec![
+            Task {
+                content: "Task 1".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 1 #TODO".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task 2".to_string(),
+                state: "DONE".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 2 #DONE".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task 3".to_string(),
+                state: "IN_PROGRESS".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 3 #IN_PROGRESS".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task 4".to_string(),
+                state: "CANCELLED".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 4 #CANCELLED".to_string(),
+                id: "test.md:4".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let exclude_done: Vec<String> = vec!["DONE".to_string()];
+        let filtered = tasks_filter_by_states(&tasks, &exclude_done);
+        assert_eq!(filtered.len(), 3);
+        assert!(filtered.iter().all(|t| t.state != "DONE"));
+
+        let exclude_multiple: Vec<String> = vec!["DONE".to_string(), "CANCELLED".to_string()];
+        let filtered2 = tasks_filter_by_states(&tasks, &exclude_multiple);
+        assert_eq!(filtered2.len(), 2);
+        assert!(filtered2
+            .iter()
+            .all(|t| t.state != "DONE" && t.state != "CANCELLED"));
+    }
+
+    #[test]
+    fn test_tasks_filter_combined() {
+        let tasks = vec![
+            Task {
+                content: "Bug task".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["bug".to_string()],
+                body: "* Bug task #TODO #bug @priority(1)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+            },
+            Task {
+                content: "Feature task".to_string(),
+                state: "DONE".to_string(),
+                nest_level: 0,
+                tags: vec!["feature".to_string()],
+                body: "* Feature task #DONE #feature @priority(2)".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "2".to_string())]),
+            },
+            Task {
+                content: "Another bug".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["bug".to_string()],
+                body: "* Another bug #TODO #bug".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let exclude_done: Vec<String> = vec!["DONE".to_string()];
+        let filtered = tasks_filter_by_states(&tasks, &exclude_done);
+        let filtered = tasks_filter_by_tag(&filtered, "bug");
+
+        assert_eq!(filtered.len(), 2);
+        assert!(filtered.iter().all(|t| t.tags.contains(&"bug".to_string())));
+    }
 }
