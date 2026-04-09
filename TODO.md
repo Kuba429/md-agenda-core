@@ -120,7 +120,7 @@ STRICT RULES:
 
 ---
 
-## STEP 5 — Refactor grouping usage across codebase
+## STEP 5 — Refactor grouping usage across codebase ✅ DONE
 
 1. Identify all places where:
    - grouping is done manually

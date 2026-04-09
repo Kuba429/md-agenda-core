@@ -221,78 +221,8 @@ pub fn tasks_group_tag(tasks: &[Task]) -> IndexMap<String, Vec<&Task>> {
 pub fn tasks_group_by_date_and_tag(
     tasks: &[Task],
 ) -> (IndexMap<String, Vec<&Task>>, IndexMap<String, Vec<&Task>>) {
-    fn collect_both<'a>(
-        task: &'a Task,
-        grouped_date: &mut IndexMap<String, Vec<&'a Task>>,
-        grouped_tag: &mut IndexMap<String, Vec<&'a Task>>,
-        seen_date: &mut IndexMap<String, HashSet<&'a str>>,
-        seen_tag: &mut IndexMap<String, HashSet<&'a str>>,
-    ) {
-        if let Some(date) = task.properties.get("scheduled") {
-            let key = date.split('T').next().unwrap_or(date).to_string();
-            let seen_set = seen_date.entry(key.clone()).or_insert_with(HashSet::new);
-
-            if !seen_set.contains(task.id.as_str()) {
-                grouped_date
-                    .entry(key.clone())
-                    .or_insert_with(Vec::new)
-                    .push(task);
-
-                let mut stack = vec![task];
-                while let Some(t) = stack.pop() {
-                    seen_set.insert(t.id.as_str());
-                    for c in &t.children {
-                        stack.push(c);
-                    }
-                }
-            }
-        }
-
-        let tags: Vec<&str> = if task.tags.is_empty() {
-            vec!["NO TAG"]
-        } else {
-            task.tags.iter().map(|s| s.as_str()).collect()
-        };
-
-        for tag in tags {
-            let seen_set = seen_tag.entry(tag.to_string()).or_insert_with(HashSet::new);
-
-            if !seen_set.contains(task.id.as_str()) {
-                grouped_tag
-                    .entry(tag.to_string())
-                    .or_insert_with(Vec::new)
-                    .push(task);
-
-                let mut stack = vec![task];
-                while let Some(t) = stack.pop() {
-                    seen_set.insert(t.id.as_str());
-                    for c in &t.children {
-                        stack.push(c);
-                    }
-                }
-            }
-        }
-
-        for child in &task.children {
-            collect_both(child, grouped_date, grouped_tag, seen_date, seen_tag);
-        }
-    }
-
-    let mut grouped_date: IndexMap<String, Vec<&Task>> = IndexMap::new();
-    let mut grouped_tag: IndexMap<String, Vec<&Task>> = IndexMap::new();
-    let mut seen_date: IndexMap<String, HashSet<&str>> = IndexMap::new();
-    let mut seen_tag: IndexMap<String, HashSet<&str>> = IndexMap::new();
-
-    for task in tasks {
-        collect_both(
-            task,
-            &mut grouped_date,
-            &mut grouped_tag,
-            &mut seen_date,
-            &mut seen_tag,
-        );
-    }
-
+    let grouped_date = tasks_group_date(tasks);
+    let grouped_tag = tasks_group_tag(tasks);
     (grouped_date, grouped_tag)
 }
 
