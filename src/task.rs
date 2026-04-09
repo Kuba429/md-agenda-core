@@ -378,7 +378,7 @@ pub fn tasks_filter_by_property(tasks: &[Task], property: &str, value: Option<&s
             if let Some(v) = value {
                 t.properties
                     .get(property)
-                    .map(|pv| pv == v)
+                    .map(|pv| pv.split('T').next().unwrap_or(pv.as_str()) == v)
                     .unwrap_or(false)
             } else {
                 t.properties.contains_key(property)
@@ -1122,21 +1122,39 @@ mod tests {
                 properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
             },
             Task {
-                content: "Task 3".to_string(),
+                content: "Task 3 with datetime".to_string(),
                 state: "TODO".to_string(),
                 nest_level: 0,
                 tags: vec![],
-                body: "* Task 3 #TODO".to_string(),
+                body: "* Task 3 #TODO @scheduled(2026-04-09T14:00)".to_string(),
                 id: "test.md:3".to_string(),
                 parent: None,
                 children: vec![],
-                properties: IndexMap::new(),
+                properties: IndexMap::from([(
+                    "scheduled".to_string(),
+                    "2026-04-09T14:00".to_string(),
+                )]),
+            },
+            Task {
+                content: "Task 4 with date only".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task 4 #TODO @scheduled(2026-04-09)".to_string(),
+                id: "test.md:4".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("scheduled".to_string(), "2026-04-09".to_string())]),
             },
         ];
 
         let filtered = tasks_filter_by_property(&tasks, "scheduled", None);
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].content, "Task 1");
+        assert_eq!(filtered.len(), 3);
+        assert!(filtered.iter().any(|t| t.content == "Task 1"));
+        assert!(filtered.iter().any(|t| t.content == "Task 3 with datetime"));
+        assert!(filtered
+            .iter()
+            .any(|t| t.content == "Task 4 with date only"));
 
         let filtered_with_value = tasks_filter_by_property(&tasks, "scheduled", Some("2024-01-15"));
         assert_eq!(filtered_with_value.len(), 1);
@@ -1145,6 +1163,16 @@ mod tests {
         let filtered_wrong_value =
             tasks_filter_by_property(&tasks, "scheduled", Some("2025-01-01"));
         assert!(filtered_wrong_value.is_empty());
+
+        let filtered_with_datetime_value =
+            tasks_filter_by_property(&tasks, "scheduled", Some("2026-04-09"));
+        assert_eq!(filtered_with_datetime_value.len(), 2);
+        assert!(filtered_with_datetime_value
+            .iter()
+            .any(|t| t.content == "Task 3 with datetime"));
+        assert!(filtered_with_datetime_value
+            .iter()
+            .any(|t| t.content == "Task 4 with date only"));
 
         let filtered_priority = tasks_filter_by_property(&tasks, "priority", None);
         assert_eq!(filtered_priority.len(), 1);
