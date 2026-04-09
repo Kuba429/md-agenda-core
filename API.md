@@ -36,7 +36,9 @@ agenda-core get [FLAGS]
 - `--previous-state <STATE>` - Get the previous state before current state
 - `--parent-of <ID>` - Get parent task of given task ID
 - `--tag <TAG>` - Filter tasks by tag (e.g., `bug`, `feature`)
-- `--property <KEY>` - Filter tasks that have a specific property (e.g., `scheduled`, `priority`)
+- `--property <KEY> [VALUE]` - Filter tasks by property
+  - With just `<KEY>`: Filter tasks that have this property (any value)
+  - With `<KEY>=<VALUE>`: Filter tasks where property equals specific value
 - `--exclude-state <STATE> [<STATE>...]` - Exclude tasks with specified state(s)
 
 **Examples:**
@@ -71,6 +73,9 @@ agenda-core get --tag "bug"
 
 # Filter tasks by property (tasks that have this property)
 agenda-core get --property "scheduled"
+
+# Filter tasks by property with specific value
+agenda-core get --property "scheduled=2024-01-15"
 
 # Exclude tasks with specific state(s)
 agenda-core get --exclude-state DONE
