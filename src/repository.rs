@@ -24,9 +24,7 @@ impl TaskRepository for MarkdownTaskRepository {
     fn load_tasks(&self) -> Result<Vec<Task>, String> {
         use crate::fs_utils::file_lines_get;
         use crate::grep::tasks_grep;
-        use crate::task::{
-            task_filename_get, task_get_from_lines, task_line_get, tasks_group_by_filename,
-        };
+        use crate::task::{task_get_from_lines, task_line_get, tasks_group_by_filename};
         use std::collections::HashSet;
 
         let mut exclude_set = HashSet::new();

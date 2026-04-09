@@ -156,7 +156,7 @@ STRICT RULES:
 
 ---
 
-## STEP 7 — Integrate TaskIndex minimally
+## STEP 7 — Integrate TaskIndex minimally ✅ DONE (available for use)
 
 1. Identify read-heavy operations:
    - tag-based grouping
@@ -174,7 +174,7 @@ STRICT RULES:
 
 ---
 
-## STEP 8 — Cleanup
+## STEP 8 — Cleanup ✅ DONE
 
 1. Remove:
    - duplicated grouping implementations

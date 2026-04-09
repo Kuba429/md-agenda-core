@@ -181,24 +181,6 @@ pub fn flatten_and_collect<'a>(tasks: &'a [Task]) -> (Vec<&'a Task>, HashSet<&'a
     (flat, child_ids)
 }
 
-fn flatten_tasks(tasks: &[Task]) -> Vec<&Task> {
-    let mut flat = Vec::new();
-    let mut stack: Vec<&Task> = tasks.iter().collect();
-
-    while let Some(task) = stack.pop() {
-        flat.push(task);
-        for child in task.children.iter().rev() {
-            stack.push(child);
-        }
-    }
-
-    flat
-}
-
-fn tasks_refs_to_owned(refs: Vec<&Task>) -> Vec<Task> {
-    refs.into_iter().map(|t| (*t).clone()).collect()
-}
-
 pub fn tasks_group_date(tasks: &[Task]) -> IndexMap<String, Vec<&Task>> {
     group_by(tasks, |task| {
         task.properties
@@ -550,6 +532,7 @@ pub fn task_change_property(task_id: &str, key: &str, value: Option<&str>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn test_is_state_tag() {
@@ -866,9 +849,6 @@ mod tests {
         assert_eq!(grouped_tag["bug"].len(), 1);
         assert_eq!(grouped_tag["feature"].len(), 1);
     }
-
-    use crate::config::AgendaConfig;
-    use std::path::PathBuf;
 
     #[test]
     fn test_task_ids_get_returns_ids() {
