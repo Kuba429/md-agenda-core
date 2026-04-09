@@ -40,6 +40,7 @@ agenda-core get [FLAGS]
   - With just `<KEY>`: Filter tasks that have this property (any value)
   - With `<KEY>=<VALUE>`: Filter tasks where property equals specific value
 - `--exclude-state <STATE> [<STATE>...]` - Exclude tasks with specified state(s)
+- `--state <STATE> [<STATE>...]` - Filter tasks to only include specified state(s)
 
 **Examples:**
 
@@ -80,6 +81,10 @@ agenda-core get --property "scheduled=2024-01-15"
 # Exclude tasks with specific state(s)
 agenda-core get --exclude-state DONE
 agenda-core get --exclude-state DONE CANCELLED
+
+# Filter tasks by specific state(s)
+agenda-core get --state IN_PROGRESS
+agenda-core get --state TODO IN_PROGRESS
 
 # Combine multiple filters
 agenda-core get --tag "bug" --property "priority"
