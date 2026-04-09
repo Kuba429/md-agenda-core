@@ -184,13 +184,12 @@ pub fn remove_existing_section(content: &str) -> String {
 }
 
 pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
+    if backlinks.is_empty() {
+        return String::new();
+    }
+
     let mut section = String::new();
     section.push_str("\n<!-- BACKLINKS:START -->\n## Backlinks\n\n");
-
-    if backlinks.is_empty() {
-        section.push_str("<!-- BACKLINKS:END -->\n");
-        return section;
-    }
 
     for (i, backlink) in backlinks.iter().enumerate() {
         if i > 0 {
