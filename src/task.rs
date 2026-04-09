@@ -367,10 +367,19 @@ pub fn tasks_filter_by_tag(tasks: &[Task], tag: &str) -> Vec<Task> {
         .collect()
 }
 
-pub fn tasks_filter_by_property(tasks: &[Task], property: &str) -> Vec<Task> {
+pub fn tasks_filter_by_property(tasks: &[Task], property: &str, value: Option<&str>) -> Vec<Task> {
     tasks
         .iter()
-        .filter(|t| t.properties.contains_key(property))
+        .filter(|t| {
+            if let Some(v) = value {
+                t.properties
+                    .get(property)
+                    .map(|pv| pv == v)
+                    .unwrap_or(false)
+            } else {
+                t.properties.contains_key(property)
+            }
+        })
         .cloned()
         .collect()
 }
@@ -1084,15 +1093,23 @@ mod tests {
             },
         ];
 
-        let filtered = tasks_filter_by_property(&tasks, "scheduled");
+        let filtered = tasks_filter_by_property(&tasks, "scheduled", None);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].content, "Task 1");
 
-        let filtered_priority = tasks_filter_by_property(&tasks, "priority");
+        let filtered_with_value = tasks_filter_by_property(&tasks, "scheduled", Some("2024-01-15"));
+        assert_eq!(filtered_with_value.len(), 1);
+        assert_eq!(filtered_with_value[0].content, "Task 1");
+
+        let filtered_wrong_value =
+            tasks_filter_by_property(&tasks, "scheduled", Some("2025-01-01"));
+        assert!(filtered_wrong_value.is_empty());
+
+        let filtered_priority = tasks_filter_by_property(&tasks, "priority", None);
         assert_eq!(filtered_priority.len(), 1);
         assert_eq!(filtered_priority[0].content, "Task 2");
 
-        let filtered_none = tasks_filter_by_property(&tasks, "nonexistent");
+        let filtered_none = tasks_filter_by_property(&tasks, "nonexistent", None);
         assert!(filtered_none.is_empty());
     }
 

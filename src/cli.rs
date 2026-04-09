@@ -33,16 +33,16 @@ pub enum Commands {
         group: Option<String>,
         #[arg(short, long)]
         task_id: Option<String>,
-        #[arg(short, long)]
+        #[arg(long)]
         next_state: Option<String>,
-        #[arg(short, long)]
+        #[arg(long)]
         previous_state: Option<String>,
-        #[arg(short, long)]
+        #[arg(long)]
         parent_of: Option<String>,
-        #[arg(short, long)]
+        #[arg(long)]
         tag: Option<String>,
-        #[arg(short, long)]
-        property: Option<String>,
+        #[arg(long, num_args = 1..)]
+        property: Option<Vec<String>>,
         #[arg(long, num_args = 1..)]
         exclude_state: Option<Vec<String>>,
     },
@@ -123,7 +123,14 @@ pub fn get_output() -> Value {
                     tasks = tasks_filter_by_tag(&tasks, &tag);
                 }
                 if let Some(prop) = property {
-                    tasks = tasks_filter_by_property(&tasks, &prop);
+                    let prop_parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
+                    let key = prop_parts.first().map(|s| *s);
+                    let value = if prop_parts.len() > 1 {
+                        Some(prop_parts[1])
+                    } else {
+                        None
+                    };
+                    tasks = tasks_filter_by_property(&tasks, key.unwrap(), value);
                 }
                 json!(tasks)
             }
