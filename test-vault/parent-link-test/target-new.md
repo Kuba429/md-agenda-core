@@ -5,6 +5,6 @@
     * this should be included
 
 - [[bar]]
-        * this should be included
+      * this should be included
 
 <!-- BACKLINKS:END -->
