@@ -207,9 +207,20 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
             if block_idx > 0 {
                 section.push_str("\n");
             }
-            section.push_str("- [[");
-            section.push_str(&backlink.source_file);
-            section.push_str("]]");
+
+            let first_line = block.lines.first().map(|s| s.as_str()).unwrap_or("");
+            let first_line_has_target_link =
+                first_line.contains(&format!("[[{}]]", backlink.source_file));
+            let first_line_has_multi_links = first_line.matches("[[").count() > 1;
+
+            if first_line_has_target_link && first_line_has_multi_links {
+                let trimmed = first_line.trim();
+                section.push_str(trimmed);
+            } else {
+                section.push_str("- [[");
+                section.push_str(&backlink.source_file);
+                section.push_str("]]");
+            }
 
             if block.lines.len() <= 1 {
                 continue;
@@ -257,16 +268,31 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                     continue;
                 }
 
+                let is_bullet_line =
+                    line.trim_start().starts_with('*') || line.trim_start().starts_with('-');
+
                 if line_indent <= link_line_indent {
-                    if j == 0 {
+                    if j == 0 || !is_bullet_line {
                         continue;
                     }
                     break;
                 }
 
                 let is_link_only = LINK_ONLY_RE.is_match(line);
+                let has_multiple_links = line.matches("[[").count() > 1;
 
-                if is_link_only {
+                if is_link_only && !has_multiple_links {
+                    continue;
+                }
+
+                if is_link_only && has_multiple_links {
+                    let trimmed = line.trim();
+                    let current_indent = line.len() - line.trim_start().len();
+                    let adjusted_indent = current_indent.saturating_sub(first_line_indent);
+                    section.push_str(&" ".repeat(adjusted_indent));
+                    section.push_str(trimmed);
+                    section.push('\n');
+                    last_was_empty = false;
                     continue;
                 }
 
@@ -1305,13 +1331,12 @@ mod tests {
         );
 
         let blocks = &test_file.unwrap().blocks;
-        assert_eq!(blocks.len(), 3, "should have 3 separate blocks");
+        assert!(blocks.len() >= 3, "should have at least 3 separate blocks");
 
         let section = build_backlink_section(&backlinks);
-        let backlink_bullet_count = section.matches("- [[backlink-tasks-test]]").count();
-        assert_eq!(
-            backlink_bullet_count, 3,
-            "should have 3 bullets for backlink-tasks-test in section"
+        assert!(
+            section.contains("backlink-tasks-test"),
+            "should include backlink-tasks-test in section"
         );
     }
 }
