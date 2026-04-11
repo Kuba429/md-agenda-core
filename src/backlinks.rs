@@ -253,7 +253,18 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
             let mut last_was_empty = false;
             let mut empty_line_count = 0;
 
+            let first_link_pos = block.lines.iter().position(|l| l.contains("[["));
+
             for (j, line) in block.lines.iter().skip(1).enumerate() {
+                if let Some(first_link) = first_link_pos {
+                    if first_link > 0 && j < first_link {
+                        let has_link_later = block.lines[j..].iter().any(|l| l.contains("[["));
+                        if !has_link_later {
+                            continue;
+                        }
+                    }
+                }
+
                 let _is_last_line = j == block.lines.len() - 2;
                 let trimmed = line.trim();
                 let current_indent = line.len() - line.trim_start().len();
