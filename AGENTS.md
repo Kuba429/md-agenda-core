@@ -1,5 +1,12 @@
 # Agent Workflow Guidelines
 
+## CLI Usage
+
+* AGENVA_VAULT_DIR environment variable must be an absolute path
+* Use full path when running CLI commands, e.g. `AGENDA_VAULT_DIR=/full/path cargo run -- ...`
+
+---
+
 ## Feature Workflow
 
 When add new feature:
