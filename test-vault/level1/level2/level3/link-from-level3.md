@@ -2,7 +2,3 @@
 
 - [[deep-target]]
   - Linking from level 3
-<!-- BACKLINKS:START -->
-## Backlinks
-
-<!-- BACKLINKS:END -->

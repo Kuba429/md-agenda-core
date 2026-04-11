@@ -6,7 +6,3 @@
     * this is also not a child of this file
     * even though it has deeper nesting
     * the parent of this bullet broke the children barrier
-<!-- BACKLINKS:START -->
-## Backlinks
-
-<!-- BACKLINKS:END -->

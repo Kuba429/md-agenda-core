@@ -4,10 +4,3 @@
 - Task B #DONE @priority(2)
 
 Some content here
-
-<!-- BACKLINKS:START -->
-## Backlinks
-
-- Backlink task #TODO
-
-<!-- BACKLINKS:END -->

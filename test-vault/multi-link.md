@@ -16,7 +16,3 @@
             * like this one
         * this one should NOT be included 
             * because its not a child of the bullet
-<!-- BACKLINKS:START -->
-## Backlinks
-
-<!-- BACKLINKS:END -->

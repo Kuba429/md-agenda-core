@@ -2,7 +2,3 @@
 
 - [[deep-target]]
   - Linking from root level
-<!-- BACKLINKS:START -->
-## Backlinks
-
-<!-- BACKLINKS:END -->
