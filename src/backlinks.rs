@@ -710,18 +710,41 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
     let target_path = files
         .iter()
         .find(|(name, _)| name == target_filename)
-        .map(|(_, path)| path.clone())
-        .ok_or_else(|| format!("Missing target file: {}.md", target_filename))?;
+        .map(|(_, path)| path.clone());
 
-    let backlinks = collect_backlinks(target_filename, &files);
-    let count = backlinks.len();
+    let (target_path, slug) = match target_path {
+        Some(path) => (path, target_filename.to_string()),
+        None => {
+            let slug = target_filename.replace(' ', "-").to_lowercase();
+            let new_path = Path::new(vault_path).join(format!("{}.md", &slug));
+            fs::write(&new_path, format!("# {}", target_filename))
+                .map_err(|e| format!("Failed to create file: {}", e))?;
+            println!("Created new file: {}.md", slug);
+            (new_path, slug)
+        }
+    };
 
-    rewrite_file_with_backlinks(&target_path, backlinks)?;
+    let mut all_backlinks = collect_backlinks(&slug, &files);
+    if slug != target_filename {
+        let more_backlinks = collect_backlinks(target_filename, &files);
+        for bl in more_backlinks {
+            if let Some(existing) = all_backlinks
+                .iter_mut()
+                .find(|b| b.source_file == bl.source_file)
+            {
+                for block in bl.blocks {
+                    existing.add_block(block);
+                }
+            } else {
+                all_backlinks.push(bl);
+            }
+        }
+    }
+    let count = all_backlinks.len();
 
-    println!(
-        "Generated backlinks for {} ({} sources)",
-        target_filename, count
-    );
+    rewrite_file_with_backlinks(&target_path, all_backlinks)?;
+
+    println!("Generated backlinks for {} ({} sources)", slug, count);
     Ok(())
 }
 

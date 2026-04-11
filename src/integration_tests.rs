@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::backlinks::{
-    build_backlink_section, collect_backlinks, collect_backlinks_using_index, scan_vault_files,
-    LinkIndex,
+    build_backlink_section, collect_backlinks, collect_backlinks_using_index, generate_backlinks,
+    scan_vault_files, LinkIndex,
 };
 use crate::config::AgendaConfig;
 use crate::grep::{tasks_grep, tasks_grep_property};
@@ -424,4 +424,26 @@ fn test_collect_backlinks_nested_context_lines() {
         !section.contains("this line should NOT be included"),
         "should NOT include sibling bullets of link"
     );
+}
+
+#[test]
+fn test_generate_backlinks_creates_missing_file() {
+    let temp_dir = std::env::temp_dir().join("test_create_missing");
+    std::fs::create_dir_all(&temp_dir).ok();
+
+    let test_file = temp_dir.join("source.md");
+    std::fs::write(&test_file, "- [[new target file]]\n    * Some context").ok();
+
+    let result = generate_backlinks(temp_dir.to_str().unwrap(), "new target file");
+
+    assert!(result.is_ok());
+
+    let new_file = temp_dir.join("new-target-file.md");
+    assert!(new_file.exists(), "should create new target file");
+
+    let content = std::fs::read_to_string(&new_file).unwrap();
+    assert!(content.contains("# new target file"));
+    assert!(content.contains("[[source]]"));
+
+    std::fs::remove_dir_all(&temp_dir).ok();
 }
