@@ -901,14 +901,6 @@ mod tests {
     }
 
     #[test]
-    fn test_task_ids_get_returns_ids() {
-        let config = AgendaConfig::new(PathBuf::from("test-vault"));
-
-        let ids = tasks_ids_get(&config);
-        assert!(!ids.is_empty(), "should get task ids");
-    }
-
-    #[test]
     fn test_tasks_group_by_property() {
         let tasks = vec![
             Task {

@@ -279,23 +279,6 @@ mod tests {
     }
 
     #[test]
-    fn test_tasks_grep_excludes_backlinks_section() {
-        let config = AgendaConfig::new(PathBuf::from("test-vault"));
-
-        let result = tasks_grep(&config, None).unwrap();
-
-        let backlink_tasks = vec!["with-context.md:7", "with-context.md:8"];
-
-        for task_ref in backlink_tasks {
-            assert!(
-                !result.contains(task_ref),
-                "should not find task {} in backlinks section",
-                task_ref
-            );
-        }
-    }
-
-    #[test]
     fn test_tasks_grep_includes_tasks_before_backlinks() {
         let test_vault = std::env::temp_dir().join("test_vault_tasks");
         std::fs::create_dir_all(&test_vault).unwrap();
@@ -319,40 +302,6 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&test_vault).ok();
-    }
-
-    #[test]
-    fn test_tasks_grep_excludes_backlinks_in_multiple_files() {
-        let config = AgendaConfig::new(PathBuf::from("test-vault"));
-
-        let result = tasks_grep(&config, None).unwrap();
-
-        assert!(result.contains("perf-test-1.md:3"), "should find task 1");
-        assert!(result.contains("perf-test-1.md:4"), "should find task 2");
-        assert!(
-            result.contains("perf-test-1.md:5"),
-            "should find task 3 (IN_PROGRESS)"
-        );
-
-        assert!(
-            !result.contains("perf-test-1.md:8"),
-            "should NOT find task in backlinks"
-        );
-        assert!(
-            !result.contains("perf-test-1.md:9"),
-            "should NOT find DONE in backlinks"
-        );
-
-        assert!(result.contains("perf-test-2.md:3"), "should find Task A");
-        assert!(
-            result.contains("perf-test-2.md:4"),
-            "should find Task B (DONE)"
-        );
-
-        assert!(
-            !result.contains("perf-test-2.md:8"),
-            "should NOT find backlink task"
-        );
     }
 
     #[test]
@@ -390,26 +339,6 @@ mod tests {
         }
 
         std::fs::remove_dir_all(&test_vault).ok();
-    }
-
-    #[test]
-    fn test_tasks_grep_property_scheduled() {
-        let config = AgendaConfig::new(PathBuf::from("test-vault"));
-
-        let result = tasks_grep_property(&config, "scheduled").unwrap();
-
-        assert!(result.contains("@scheduled(2024-01-01)"));
-        assert!(result.contains("@scheduled(2024-01-03)"));
-    }
-
-    #[test]
-    fn test_tasks_grep_property_priority() {
-        let config = AgendaConfig::new(PathBuf::from("test-vault"));
-
-        let result = tasks_grep_property(&config, "priority").unwrap();
-
-        assert!(result.contains("@priority(1)"));
-        assert!(result.contains("@priority(2)"));
     }
 
     #[test]

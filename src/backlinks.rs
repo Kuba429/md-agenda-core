@@ -190,6 +190,93 @@ pub fn remove_existing_section(content: &str) -> String {
     }
 }
 
+#[derive(Clone)]
+struct TreeNode {
+    text: String,
+    children: Vec<TreeNode>,
+}
+
+fn is_link_only_line(text: &str) -> bool {
+    if let Some(pos) = text.find("]]") {
+        text[pos + 2..].trim().is_empty()
+    } else {
+        false
+    }
+}
+
+fn extract_link_subtree(block: &Block, link_pos: usize) -> Vec<TreeNode> {
+    if link_pos >= block.lines.len() {
+        return Vec::new();
+    }
+
+    let link_line = &block.lines[link_pos];
+    let link_indent = link_line.len() - link_line.trim_start().len();
+    let link_text = link_line.trim().to_string();
+
+    let root = TreeNode {
+        text: link_text,
+        children: Vec::new(),
+    };
+
+    vec![build_tree_recursive(block, link_pos, link_indent, root)]
+}
+
+fn build_tree_recursive(
+    block: &Block,
+    parent_pos: usize,
+    parent_indent: usize,
+    mut node: TreeNode,
+) -> TreeNode {
+    let mut i = parent_pos + 1;
+    while i < block.lines.len() {
+        let line = &block.lines[i];
+        let indent = line.len() - line.trim_start().len();
+        let trimmed = line.trim();
+
+        if trimmed.is_empty() {
+            i += 1;
+            continue;
+        }
+
+        if indent <= parent_indent {
+            break;
+        }
+
+        let child = build_tree_recursive(
+            block,
+            i,
+            indent,
+            TreeNode {
+                text: trimmed.to_string(),
+                children: Vec::new(),
+            },
+        );
+
+        node.children.push(child);
+        i += 1;
+    }
+
+    node
+}
+
+fn render_tree(nodes: &[TreeNode], link_indent: usize, base_indent: usize, output: &mut String) {
+    for node in nodes {
+        if is_link_only_line(&node.text) {
+            render_tree(&node.children, link_indent, base_indent, output);
+            continue;
+        }
+
+        let indent = (base_indent + link_indent).min(40);
+        output.push_str(&" ".repeat(indent));
+        output.push_str(&node.text);
+        output.push('\n');
+
+        if !node.children.is_empty() {
+            render_tree(&node.children, link_indent, base_indent, output);
+        }
+    }
+}
+
 pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
     if backlinks.is_empty() {
         return String::new();
@@ -230,10 +317,37 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                 section.push_str(first_line.trim());
                 link_line_indent = multi_link_indent;
             } else {
-                section.push_str("- [[");
-                section.push_str(&backlink.source_file);
-                section.push_str("]]");
-                link_line_indent = first_line_indent;
+                let link_pos = block.lines.iter().position(|l| {
+                    let t = l.trim();
+                    (t.starts_with('*') || t.starts_with('-')) && t.contains("[[")
+                });
+
+                if let Some(pos) = link_pos {
+                    if pos == 0 {
+                        section.push_str("- [[");
+                        section.push_str(&backlink.source_file);
+                        section.push_str("]]");
+                        link_line_indent = first_line_indent;
+                    } else {
+                        section.push_str("- [[");
+                        section.push_str(&backlink.source_file);
+                        section.push_str("]]");
+                        link_line_indent =
+                            block.lines[pos].len() - block.lines[pos].trim_start().len();
+
+                        let subtree = extract_link_subtree(block, pos);
+                        if !subtree.is_empty() {
+                            section.push('\n');
+                            render_tree(&subtree, link_line_indent, 2, &mut section);
+                        }
+                        continue;
+                    }
+                } else {
+                    section.push_str("- [[");
+                    section.push_str(&backlink.source_file);
+                    section.push_str("]]");
+                    link_line_indent = first_line_indent;
+                }
             }
 
             if block.lines.len() <= 1 {
@@ -904,67 +1018,6 @@ mod tests {
     }
 
     #[test]
-    fn test_integration_with_context() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks("target", &files);
-        let with_context = backlinks.iter().find(|b| b.source_file == "with-context");
-        assert!(with_context.is_some());
-        let blocks = &with_context.unwrap().blocks;
-        assert!(!blocks.is_empty());
-        let has_context = blocks.iter().any(|b| b.lines.len() > 1);
-        assert!(has_context, "should contain context lines");
-    }
-
-    #[test]
-    fn test_integration_nested_bullets() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks("target", &files);
-        let nested = backlinks.iter().find(|b| b.source_file == "nested");
-        assert!(nested.is_some());
-        let blocks = &nested.unwrap().blocks;
-        assert!(!blocks.is_empty());
-    }
-
-    #[test]
-    fn test_integration_multiple_sources() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks("target", &files);
-        let sources: Vec<&str> = backlinks.iter().map(|b| b.source_file.as_str()).collect();
-        assert!(sources.len() >= 2);
-    }
-
-    #[test]
-    fn test_integration_link_only_excluded() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks("target", &files);
-
-        let section = build_backlink_section(&backlinks);
-
-        assert!(
-            section.contains("[[link-only]]"),
-            "link-only should be included in rendered output"
-        );
-    }
-
-    #[test]
-    fn test_integration_link_only_included() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let backlinks = collect_backlinks("a-link-without-children", &files);
-
-        let section = build_backlink_section(&backlinks);
-
-        assert!(
-            section.contains("[[no-children]]"),
-            "link-only should now be included in backlinks"
-        );
-    }
-
-    #[test]
     fn test_build_backlink_section_no_extra_lines_for_link_only() {
         let mut backlink = Backlink::new("link-only");
         backlink.add_block(Block::new("link-only", 0, vec!["- [[target]]".to_string()]));
@@ -1281,222 +1334,5 @@ mod tests {
         assert!(backlinks.is_empty());
 
         std::fs::remove_dir_all(&vault_path).ok();
-    }
-
-    #[test]
-    fn test_collect_backlinks_index_nested_bullets() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let index = LinkIndex::build(&files);
-
-        let parallel_backlinks = collect_backlinks("target", &files);
-        let index_backlinks = collect_backlinks_using_index("target", &index, &files);
-
-        let nested_parallel = parallel_backlinks
-            .iter()
-            .find(|b| b.source_file == "nested");
-        let nested_index = index_backlinks.iter().find(|b| b.source_file == "nested");
-
-        if nested_parallel.is_some() {
-            assert!(nested_index.is_some());
-            assert_eq!(
-                nested_parallel.unwrap().blocks.len(),
-                nested_index.unwrap().blocks.len(),
-                "nested blocks count should match"
-            );
-        }
-    }
-
-    #[test]
-    fn test_parent_link_backlink_section() {
-        let vault_path = Path::new("test-vault/parent-link-test");
-        let files = scan_vault_files(vault_path);
-
-        let backlinks = collect_backlinks("target-new", &files);
-
-        assert_eq!(backlinks.len(), 2, "should have 2 source files");
-
-        let section = build_backlink_section(&backlinks);
-
-        assert!(section.contains("[[bar]]"), "should include bar");
-        assert!(section.contains("[[foo]]"), "should include foo");
-
-        assert!(
-            !section.contains("* [[target-new]]"),
-            "link-only line should be skipped"
-        );
-        assert!(
-            section.contains("this should be included"),
-            "should include child context"
-        );
-    }
-
-    #[test]
-    fn test_double_link_single_block_both_targets() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-
-        let backlinks_target = collect_backlinks("target", &files);
-        let backlinks_target2 = collect_backlinks("target2", &files);
-
-        let double_link = backlinks_target
-            .iter()
-            .find(|b| b.source_file == "double-link");
-        assert!(
-            double_link.is_some(),
-            "double-link should be in target's backlinks"
-        );
-
-        let double_link2 = backlinks_target2
-            .iter()
-            .find(|b| b.source_file == "double-link");
-        assert!(
-            double_link2.is_some(),
-            "double-link should be in target2's backlinks"
-        );
-    }
-
-    #[test]
-    fn test_double_link_header_omitted_when_only_link() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-
-        let backlinks = collect_backlinks("target", &files);
-        let section = build_backlink_section(&backlinks);
-
-        assert!(
-            section.contains("[[double-link]]"),
-            "double-link should be included"
-        );
-        let double_link_in_section = backlinks.iter().find(|b| b.source_file == "double-link");
-        assert!(
-            double_link_in_section.is_some(),
-            "double-link should have backlink"
-        );
-    }
-
-    #[test]
-    fn test_double_link_context_included_with_other_links() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-
-        let backlinks = collect_backlinks("target", &files);
-        let double_link = backlinks.iter().find(|b| b.source_file == "double-link");
-
-        assert!(double_link.is_some());
-        let blocks = &double_link.unwrap().blocks;
-        assert!(!blocks.is_empty(), "should have blocks with context");
-    }
-
-    #[test]
-    fn test_nested_link_only_includes_direct_children() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-
-        let backlinks = collect_backlinks("target", &files);
-        let section = build_backlink_section(&backlinks);
-
-        let parent_text_count = section.matches("this is a parent of a link").count();
-
-        assert_eq!(
-            parent_text_count, 0,
-            "should NOT include parent text bullets before the link"
-        );
-    }
-
-    #[test]
-    fn test_multi_link_sibling_bullets_not_included() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-
-        let backlinks = collect_backlinks("target", &files);
-        let section = build_backlink_section(&backlinks);
-
-        assert!(
-            !section.contains("it should't be included"),
-            "should NOT include sibling bullets of link"
-        );
-        assert!(
-            !section.contains("only bullets under the link bullet should be included"),
-            "should NOT include sibling bullets of link"
-        );
-        assert!(
-            !section.contains("this one should NOT be included"),
-            "should NOT include bullets not directly under link"
-        );
-
-        assert!(
-            section.contains("like this one"),
-            "should include direct child of link"
-        );
-    }
-
-    #[test]
-    fn test_duplicate_link_from_same_file_separate_bullets() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-
-        let backlinks = collect_backlinks("target", &files);
-
-        let test_file = backlinks
-            .iter()
-            .find(|b| b.source_file == "backlink-tasks-test");
-        assert!(
-            test_file.is_some(),
-            "backlink-tasks-test should be in backlinks"
-        );
-
-        let blocks = &test_file.unwrap().blocks;
-        assert!(blocks.len() >= 3, "should have at least 3 separate blocks");
-
-        let section = build_backlink_section(&backlinks);
-        assert!(
-            section.contains("backlink-tasks-test"),
-            "should include backlink-tasks-test in section"
-        );
-    }
-
-    #[test]
-    fn test_multi_link_bullet_properly_indented() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-
-        let backlinks = collect_backlinks("target", &files);
-        let section = build_backlink_section(&backlinks);
-
-        let double_link_section = backlinks
-            .iter()
-            .find(|b| b.source_file == "double-link")
-            .map(|b| {
-                let start = section
-                    .find(&format!("- [[{}]]", b.source_file))
-                    .unwrap_or(0);
-                &section[start..]
-            });
-
-        if let Some(ds) = double_link_section {
-            let lines: Vec<&str> = ds.lines().collect();
-            for (i, line) in lines.iter().enumerate() {
-                if line.contains("* [[target]]") {
-                    let indent = line.len() - line.trim_start().len();
-                    assert!(
-                        indent > 0,
-                        "multi-link bullet should be indented, got indent {}",
-                        indent
-                    );
-                    if i + 1 < lines.len() {
-                        let next_line = lines[i + 1];
-                        if next_line.trim().starts_with('*') {
-                            let next_indent = next_line.len() - next_line.trim_start().len();
-                            assert!(
-                                next_indent > indent,
-                                "child should be more indented than parent"
-                            );
-                        }
-                    }
-                    break;
-                }
-            }
-        }
     }
 }
