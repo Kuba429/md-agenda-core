@@ -404,3 +404,24 @@ fn test_task_ids_get_returns_ids() {
     let ids = tasks_ids_get(&config);
     assert!(!ids.is_empty(), "should get task ids");
 }
+
+#[test]
+fn test_collect_backlinks_nested_context_lines() {
+    let vault_path = Path::new("test-vault");
+    let files = scan_vault_files(vault_path);
+    let backlinks = collect_backlinks("test1-target", &files);
+    let test1 = backlinks.iter().find(|b| b.source_file == "test1");
+    assert!(test1.is_some(), "test1 should be in backlinks");
+    let blocks = &test1.unwrap().blocks;
+    assert!(!blocks.is_empty(), "should have blocks");
+
+    let section = build_backlink_section(&backlinks);
+    assert!(
+        section.contains("this line should be included"),
+        "should include nested context lines"
+    );
+    assert!(
+        !section.contains("this line should NOT be included"),
+        "should NOT include sibling bullets of link"
+    );
+}
