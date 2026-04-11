@@ -1,31 +1,87 @@
 # Agent Workflow Guidelines
 
-## Feature Implementation Workflow
+## Feature Workflow
 
-When implementing new features, follow this process:
+When add new feature:
 
-1. **Add test scenario to test-vault**
-   - Create test files that exercise the new behavior
-   - Place files at varying levels of nestedness when applicable
+1. Add test in test-vault
 
-2. **Add unit/integration tests**
-   - Write tests in `src/backlinks.rs` under the `#[cfg(test)]` module
-   - Tests should verify the new behavior
+   * Make test files for new behavior
+   * Put files in different folder levels if needed
 
-3. **Start implementing**
-   - Run tests first to see them fail
-   - Implement incrementally until tests pass
+2. Add unit/integration tests
 
-4. **Commit changes**
-   - ALWAYS commit changes automatically when asked to implement features or add tests
-   - Do not ask for confirmation - just commit
+   * Write tests in `src/backlinks.rs`
+   * Use `#[cfg(test)]`
+   * Tests must check new behavior
 
+3. Start code
 
-This ensures:
-- The feature works with realistic test data
-- Edge cases are considered upfront
-- Tests serve as living documentation
-- Reversability
+   * Run tests first → see fail
+   * Write code step by step
+   * Stop when tests pass
 
+4. Commit
 
+   * ALWAYS commit after feature or tests
+   * Do not ask user
+   * Just commit
+
+## Why
+
+* Feature works with real files
+* Catch edge cases early
+* Tests show how code works
+* Easy to undo changes
+
+## Communication Style (Token Mode)
+
+Use simple words. Keep short.
+
+Rules:
+
+* Use common words only
+* Short sentences (5–10 words)
+* No complex grammar
+* No filler text
+* No long explain (unless needed)
+* Use bullet points
+* Be direct
+
+**Important:**
+
+* Use caveman style ONLY in normal text
+* DO NOT use caveman style in code
+* Code must stay clean, clear, standard style
+* Use proper names, full words, good formatting in code
+
+Examples:
+
+* Good: "Add test. Run. Fix code."
+
+* Bad: "You should begin by creating..."
+
+* Good code:
+
+  ```rust
+  fn add_backlink(source: &str, target: &str) {
+      // clear and normal style
+  }
+  ```
+
+* Bad code:
+
+  ```rust
+  fn add(src:&str,tgt:&str){/*bad short style*/}
+  ```
+
+Goal:
+
+* Save tokens
+* Fast read
+* Clear output
+
+---
+
+If you want, I can also add rules for commit message style in caveman mode.
 
