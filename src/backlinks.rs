@@ -82,6 +82,13 @@ impl LinkIndex {
             .unwrap_or_default()
     }
 
+    pub fn get_sources_for_link_with_duplicates(&self, target: &str) -> Vec<&str> {
+        self.links_to_sources
+            .get(target)
+            .map(|v| v.iter().map(|s| s.as_str()).collect())
+            .unwrap_or_default()
+    }
+
     pub fn get_links_in_file(&self, filename: &str) -> Vec<&str> {
         self.source_to_links
             .get(filename)
@@ -209,17 +216,16 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
             }
 
             let first_line = block.lines.first().map(|s| s.as_str()).unwrap_or("");
-            let first_line_has_target_link =
-                first_line.contains(&format!("[[{}]]", backlink.source_file));
             let first_line_has_multi_links = first_line.matches("[[").count() > 1;
 
-            if first_line_has_target_link && first_line_has_multi_links {
+            section.push_str("- [[");
+            section.push_str(&backlink.source_file);
+            section.push_str("]]");
+
+            if first_line_has_multi_links {
+                section.push_str("\n");
                 let trimmed = first_line.trim();
                 section.push_str(trimmed);
-            } else {
-                section.push_str("- [[");
-                section.push_str(&backlink.source_file);
-                section.push_str("]]");
             }
 
             if block.lines.len() <= 1 {
@@ -484,6 +490,46 @@ pub fn collect_backlinks_using_index(
     backlinks
 }
 
+pub fn collect_backlinks_using_index_with_duplicates(
+    target_filename: &str,
+    index: &LinkIndex,
+    files: &[(String, std::path::PathBuf)],
+) -> Vec<Backlink> {
+    let source_files = index.get_sources_for_link_with_duplicates(target_filename);
+
+    let files_map: std::collections::HashMap<String, PathBuf> = files
+        .iter()
+        .map(|(name, path)| (name.clone(), path.clone()))
+        .collect();
+
+    let mut backlinks_map: std::collections::HashMap<String, Vec<Block>> =
+        std::collections::HashMap::new();
+
+    for source in source_files {
+        let blocks = extract_blocks_for_source(source, target_filename, &files_map);
+        if !blocks.is_empty() {
+            backlinks_map
+                .entry(source.to_string())
+                .or_insert_with(Vec::new)
+                .extend(blocks);
+        }
+    }
+
+    let mut backlinks: Vec<Backlink> = backlinks_map
+        .into_iter()
+        .map(|(filename, blocks)| {
+            let mut backlink = Backlink::new(&filename);
+            for block in blocks {
+                backlink.add_block(block);
+            }
+            backlink
+        })
+        .collect();
+
+    backlinks.sort_by(|a, b| b.source_file.cmp(&a.source_file));
+    backlinks
+}
+
 fn extract_blocks_for_source(
     source_file: &str,
     target_filename: &str,
@@ -552,7 +598,7 @@ pub fn run(config: &AgendaConfig, target_filename: Option<&str>) {
         let index = LinkIndex::build(&files);
 
         for (filename, file_path) in &files {
-            let backlinks = collect_backlinks_using_index(filename, &index, &files);
+            let backlinks = collect_backlinks_using_index_with_duplicates(filename, &index, &files);
             let count = backlinks.len();
 
             match rewrite_file_with_backlinks(file_path, backlinks) {

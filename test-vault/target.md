@@ -13,6 +13,7 @@ This is a target note for backlinks.
     - Nested item
   - Item 2
 
+- [[multi-link]]
 - [[target]] and [[target2]]
 
 - [[multi-link]]
@@ -27,6 +28,7 @@ This is a target note for backlinks.
             * because its not a child of the bullet
 
 - [[link-only]]
+- [[double-link]]
 * [[target]] [[target2]]
     * this should be in both target's and target2's backlinks sections
     * the header should be included in the backlink
@@ -56,6 +58,7 @@ This is a target note for backlinks.
 
     * this one should include the link bullet because it has content besides the link
 
+- [[backlink-tasks-test]]
 * [[target]] [[target2]]
     * this should be added to backlinks sections of both target files
         * and it should NOT be appended to the bullet created by the bullet links above
