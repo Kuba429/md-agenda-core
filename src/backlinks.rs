@@ -278,11 +278,24 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                 let is_bullet_line =
                     line.trim_start().starts_with('*') || line.trim_start().starts_with('-');
 
-                if line_indent <= link_line_indent {
-                    if is_bullet_line {
-                        break;
-                    }
+                let should_break = line_indent <= link_line_indent && is_bullet_line;
+
+                if should_break {
                     continue;
+                }
+
+                if is_bullet_line && !line.contains("[[") && j > 0 {
+                    let prev_indent = block
+                        .lines
+                        .get(j.saturating_sub(1))
+                        .map(|l| l.len() - l.trim_start().len())
+                        .unwrap_or(0);
+                    if line_indent <= prev_indent {
+                        let has_link_after = block.lines[j..].iter().any(|l| l.contains("[["));
+                        if has_link_after {
+                            continue;
+                        }
+                    }
                 }
 
                 let is_link_only = LINK_ONLY_RE.is_match(line);
@@ -319,6 +332,10 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                 section.push_str(trimmed);
                 section.push('\n');
                 last_was_empty = false;
+
+                if should_break {
+                    break;
+                }
             }
         }
     }
