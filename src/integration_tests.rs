@@ -447,3 +447,28 @@ fn test_generate_backlinks_creates_missing_file() {
 
     std::fs::remove_dir_all(&temp_dir).ok();
 }
+
+#[test]
+fn test_backlink_context_includes_only_link_tree() {
+    let vault_path = Path::new("test-vault");
+    let files = scan_vault_files(vault_path);
+    let backlinks = collect_backlinks("test2-target", &files);
+    let test2 = backlinks.iter().find(|b| b.source_file == "test2");
+    assert!(test2.is_some(), "test2 should be in backlinks");
+    let blocks = &test2.unwrap().blocks;
+    assert!(!blocks.is_empty(), "should have blocks");
+
+    let section = build_backlink_section(&backlinks);
+    assert!(
+        section.contains("should be included"),
+        "should include lines under the link"
+    );
+    assert!(
+        !section.contains("this line is not a child"),
+        "should NOT include lines before/beside the link"
+    );
+    assert!(
+        !section.contains("should NOT be included"),
+        "should NOT include sibling bullets of link"
+    );
+}
