@@ -240,7 +240,11 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                 continue;
             }
 
-            let base_indent_for_children = link_line_indent;
+            let base_indent_for_children = if first_line_has_multi_links {
+                first_line_indent
+            } else {
+                link_line_indent
+            };
             section.push('\n');
 
             static LINK_ONLY_RE: LazyLock<Regex> =
