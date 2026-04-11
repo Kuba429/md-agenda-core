@@ -280,22 +280,25 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
 
                 let should_break = line_indent <= link_line_indent && is_bullet_line;
 
-                if should_break {
-                    continue;
-                }
-
                 if is_bullet_line && !line.contains("[[") && j > 0 {
-                    let prev_indent = block
-                        .lines
-                        .get(j.saturating_sub(1))
-                        .map(|l| l.len() - l.trim_start().len())
-                        .unwrap_or(0);
-                    if line_indent <= prev_indent {
-                        let has_link_after = block.lines[j..].iter().any(|l| l.contains("[["));
-                        if has_link_after {
-                            continue;
+                    let mut prev_link_indent = link_line_indent;
+                    for k in (0..j).rev() {
+                        let pl = &block.lines[k];
+                        if pl.trim_start().starts_with('*') || pl.trim_start().starts_with('-') {
+                            if pl.contains("[[") {
+                                prev_link_indent = pl.len() - pl.trim_start().len();
+                                break;
+                            }
                         }
                     }
+
+                    if line_indent <= prev_link_indent {
+                        continue;
+                    }
+                }
+
+                if should_break {
+                    continue;
                 }
 
                 let is_link_only = LINK_ONLY_RE.is_match(line);
@@ -1387,6 +1390,33 @@ mod tests {
         assert_eq!(
             parent_text_count, 0,
             "should NOT include parent text bullets before the link"
+        );
+    }
+
+    #[test]
+    fn test_multi_link_sibling_bullets_not_included() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+
+        let backlinks = collect_backlinks("target", &files);
+        let section = build_backlink_section(&backlinks);
+
+        assert!(
+            !section.contains("it should't be included"),
+            "should NOT include sibling bullets of link"
+        );
+        assert!(
+            !section.contains("only bullets under the link bullet should be included"),
+            "should NOT include sibling bullets of link"
+        );
+        assert!(
+            !section.contains("this one should NOT be included"),
+            "should NOT include bullets not directly under link"
+        );
+
+        assert!(
+            section.contains("like this one"),
+            "should include direct child of link"
         );
     }
 
