@@ -712,15 +712,16 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
         .find(|(name, _)| name == target_filename)
         .map(|(_, path)| path.clone());
 
-    let (target_path, slug) = match target_path {
-        Some(path) => (path, target_filename.to_string()),
+    let (target_path, slug, files) = match target_path {
+        Some(path) => (path, target_filename.to_string(), files),
         None => {
             let slug = target_filename.replace(' ', "-").to_lowercase();
             let new_path = Path::new(vault_path).join(format!("{}.md", &slug));
             fs::write(&new_path, format!("# {}", target_filename))
                 .map_err(|e| format!("Failed to create file: {}", e))?;
             println!("Created new file: {}.md", slug);
-            (new_path, slug)
+            let new_files = scan_vault_files(vault);
+            (new_path, slug, new_files)
         }
     };
 
