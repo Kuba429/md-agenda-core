@@ -19,8 +19,6 @@ This is a target note for backlinks.
 - [[multi-link]]
 - [[multi-link]]
 - [[multi-link]]
-...
- * this is a parent of a link
     * it should't be included
     * only bullets under the link bullet should be included
             * like this one
@@ -33,8 +31,6 @@ This is a target note for backlinks.
 - [[multi-link]]
 - [[multi-link]]
 - [[multi-link]]
-...
- * this is a parent of a link
     * it should't be included
     * only bullets under the link bullet should be included
             * like this one
@@ -47,8 +43,6 @@ This is a target note for backlinks.
 - [[multi-link]]
 - [[multi-link]]
 - [[multi-link]]
-...
- * this is a parent of a link
     * it should't be included
     * only bullets under the link bullet should be included
             * like this one
@@ -61,8 +55,6 @@ This is a target note for backlinks.
 - [[multi-link]]
 - [[multi-link]]
 - [[multi-link]]
-...
- * this is a parent of a link
     * it should't be included
     * only bullets under the link bullet should be included
             * like this one

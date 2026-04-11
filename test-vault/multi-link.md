@@ -9,7 +9,7 @@
 - [[other]]
 
 
- * this is a parent of a link
+* this is a parent of a link
     * it should't be included
     * only bullets under the link bullet should be included
         * [[target]]

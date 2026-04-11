@@ -279,10 +279,10 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                     line.trim_start().starts_with('*') || line.trim_start().starts_with('-');
 
                 if line_indent <= link_line_indent {
-                    if j == 0 || !is_bullet_line {
-                        continue;
+                    if is_bullet_line {
+                        break;
                     }
-                    break;
+                    continue;
                 }
 
                 let is_link_only = LINK_ONLY_RE.is_match(line);
@@ -1355,6 +1355,22 @@ mod tests {
         assert!(double_link.is_some());
         let blocks = &double_link.unwrap().blocks;
         assert!(!blocks.is_empty(), "should have blocks with context");
+    }
+
+    #[test]
+    fn test_nested_link_only_includes_direct_children() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+
+        let backlinks = collect_backlinks("target", &files);
+        let section = build_backlink_section(&backlinks);
+
+        let parent_text_count = section.matches("this is a parent of a link").count();
+
+        assert_eq!(
+            parent_text_count, 0,
+            "should NOT include parent text bullets before the link"
+        );
     }
 
     #[test]
