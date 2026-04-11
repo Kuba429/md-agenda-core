@@ -763,22 +763,60 @@ pub fn run(config: &AgendaConfig, target_filename: Option<&str>) {
         }
     } else {
         let files = scan_vault_files(vault);
-        println!("Processing {} files in vault", files.len());
-
         let index = LinkIndex::build(&files);
 
-        for (filename, file_path) in &files {
-            let backlinks = collect_backlinks_using_index_with_duplicates(filename, &index, &files);
-            let count = backlinks.len();
+        let all_targets: Vec<String> = index
+            .links_to_sources
+            .keys()
+            .filter(|t| !files.iter().any(|(n, _)| n == *t))
+            .cloned()
+            .collect();
 
-            match rewrite_file_with_backlinks(file_path, backlinks) {
-                Ok(()) => {
-                    if count > 0 {
-                        println!("Generated backlinks for {} ({} sources)", filename, count);
+        for target in &all_targets {
+            let slug = target.replace(' ', "-").to_lowercase();
+            let new_path = vault.join(format!("{}.md", &slug));
+            if let Err(e) = fs::write(&new_path, format!("# {}", target)) {
+                eprintln!("Failed to create file: {}", e);
+                continue;
+            }
+            println!("Created new file: {}.md", slug);
+        }
+
+        if !all_targets.is_empty() {
+            let files = scan_vault_files(vault);
+            println!("Processing {} files in vault", files.len());
+            let index = LinkIndex::build(&files);
+            for (filename, file_path) in &files {
+                let backlinks =
+                    collect_backlinks_using_index_with_duplicates(filename, &index, &files);
+                let count = backlinks.len();
+
+                match rewrite_file_with_backlinks(file_path, backlinks) {
+                    Ok(()) => {
+                        if count > 0 {
+                            println!("Generated backlinks for {} ({} sources)", filename, count);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Error generating backlinks for {}: {}", filename, e);
                     }
                 }
-                Err(e) => {
-                    eprintln!("Error generating backlinks for {}: {}", filename, e);
+            }
+        } else {
+            for (filename, file_path) in &files {
+                let backlinks =
+                    collect_backlinks_using_index_with_duplicates(filename, &index, &files);
+                let count = backlinks.len();
+
+                match rewrite_file_with_backlinks(file_path, backlinks) {
+                    Ok(()) => {
+                        if count > 0 {
+                            println!("Generated backlinks for {} ({} sources)", filename, count);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Error generating backlinks for {}: {}", filename, e);
+                    }
                 }
             }
         }
