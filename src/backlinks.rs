@@ -195,36 +195,40 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
         if i > 0 {
             section.push('\n');
         }
-        section.push_str("- [[");
-        section.push_str(&backlink.source_file);
-        section.push_str("]]");
 
-        let has_context = backlink.blocks.iter().any(|b| b.lines.len() > 1);
-
-        if !has_context {
+        if backlink.blocks.is_empty() {
+            section.push_str("- [[");
+            section.push_str(&backlink.source_file);
+            section.push_str("]]");
             continue;
         }
 
-        section.push('\n');
+        for (block_idx, block) in backlink.blocks.iter().enumerate() {
+            if block_idx > 0 {
+                section.push_str("\n");
+            }
+            section.push_str("- [[");
+            section.push_str(&backlink.source_file);
+            section.push_str("]]");
 
-        let first_line_indent = backlink
-            .blocks
-            .first()
-            .map(|b| {
-                b.lines
-                    .first()
-                    .map(|l| l.len() - l.trim_start().len())
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0);
+            if block.lines.len() <= 1 {
+                continue;
+            }
 
-        static LINK_ONLY_RE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^\s+\*\s*\[\[[^\]]+\]\]\s*$").unwrap());
+            section.push('\n');
 
-        let mut last_was_empty = false;
-        let mut empty_line_count = 0;
+            let first_line_indent = block
+                .lines
+                .first()
+                .map(|l| l.len() - l.trim_start().len())
+                .unwrap_or(0);
 
-        for block in &backlink.blocks {
+            static LINK_ONLY_RE: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^\s+\*\s*\[\[[^\]]+\]\]\s*$").unwrap());
+
+            let mut last_was_empty = false;
+            let mut empty_line_count = 0;
+
             let link_line_indent = block
                 .lines
                 .first()
@@ -1282,6 +1286,32 @@ mod tests {
         assert!(
             section.contains("but this one contains links to other files"),
             "header should be included when block has other links"
+        );
+    }
+
+    #[test]
+    fn test_duplicate_link_from_same_file_separate_bullets() {
+        let vault_path = Path::new("test-vault");
+        let files = scan_vault_files(vault_path);
+
+        let backlinks = collect_backlinks("target", &files);
+
+        let test_file = backlinks
+            .iter()
+            .find(|b| b.source_file == "backlink-tasks-test");
+        assert!(
+            test_file.is_some(),
+            "backlink-tasks-test should be in backlinks"
+        );
+
+        let blocks = &test_file.unwrap().blocks;
+        assert_eq!(blocks.len(), 3, "should have 3 separate blocks");
+
+        let section = build_backlink_section(&backlinks);
+        let backlink_bullet_count = section.matches("- [[backlink-tasks-test]]").count();
+        assert_eq!(
+            backlink_bullet_count, 3,
+            "should have 3 bullets for backlink-tasks-test in section"
         );
     }
 }
