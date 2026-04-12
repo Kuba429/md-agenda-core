@@ -580,6 +580,77 @@ pub fn task_change_property(task_id: &str, key: &str, value: Option<&str>) -> Re
     Ok(())
 }
 
+pub fn task_capture(
+    config: &AgendaConfig,
+    task_content: &str,
+    target: &str,
+    state: Option<&str>,
+    properties: &std::collections::HashMap<String, String>,
+) -> Result<String, String> {
+    use crate::grep::TASK_STATES;
+    use std::fs::File;
+    use std::io::Write;
+
+    let parts: Vec<&str> = target.split("::").collect();
+    if parts.is_empty() {
+        return Err("Invalid target path".to_string());
+    }
+
+    let file_path = parts[0];
+
+    let resolved_state = if let Some(s) = state {
+        if !TASK_STATES.contains(&s) {
+            return Err(format!("Invalid state: {}", s));
+        }
+        s.to_string()
+    } else {
+        "TODO".to_string()
+    };
+
+    let full_file_path = std::path::Path::new(&config.vault_dir_string())
+        .join(file_path)
+        .to_string_lossy()
+        .to_string();
+
+    let file_content = if std::path::Path::new(&full_file_path).exists() {
+        std::fs::read_to_string(&full_file_path).unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    let mut lines: Vec<String> = if file_content.is_empty() {
+        vec![]
+    } else {
+        file_content.lines().map(|s| s.to_string()).collect()
+    };
+
+    let mut props_str = String::new();
+    let mut sorted_keys: Vec<&String> = properties.keys().collect();
+    sorted_keys.sort();
+    for key in sorted_keys {
+        if !props_str.is_empty() {
+            props_str.push(' ');
+        }
+        props_str.push_str(&format!("@{}({})", key, properties.get(key).unwrap()));
+    }
+
+    let task_line = if props_str.is_empty() {
+        format!("* {} #{}", task_content, resolved_state)
+    } else {
+        format!("* {} #{} {}", task_content, resolved_state, props_str)
+    };
+
+    lines.push(task_line);
+
+    let mut file = File::create(&full_file_path).map_err(|e| e.to_string())?;
+    for line in &lines {
+        writeln!(file, "{}", line).map_err(|e| e.to_string())?;
+    }
+
+    let task_id = format!("{}:{}", file_path, lines.len());
+    Ok(task_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,7 @@ use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
 use crate::repository::MarkdownTaskRepository;
 use crate::task::task_add;
+use crate::task::task_capture;
 use crate::task::task_change_property;
 use crate::task::task_change_state;
 use crate::task::task_parent_get;
@@ -76,6 +77,16 @@ pub enum Commands {
     Backlinks {
         #[arg(index = 1)]
         target: Option<String>,
+    },
+    Capture {
+        #[arg(short, long)]
+        content: String,
+        #[arg(short, long)]
+        target: String,
+        #[arg(short, long)]
+        state: Option<String>,
+        #[arg(long, num_args = 1..)]
+        property: Option<Vec<String>>,
     },
 }
 
@@ -218,6 +229,40 @@ pub fn get_output() -> Value {
         Commands::Backlinks { target } => {
             run_backlinks(&config, target.as_deref());
             json!({"code":200, "message":"backlinks generated"})
+        }
+        Commands::Capture {
+            content,
+            target,
+            state,
+            property,
+        } => {
+            let properties: std::collections::HashMap<String, String> = property
+                .as_ref()
+                .map(|props| {
+                    props
+                        .iter()
+                        .filter_map(|p| {
+                            if p.contains('=') {
+                                let kv: Vec<&str> = p.splitn(2, '=').collect();
+                                if kv.len() == 2 {
+                                    return Some((kv[0].to_string(), kv[1].to_string()));
+                                }
+                            } else if p.contains('(') && p.contains(')') {
+                                let re = regex::Regex::new(r"(\w+)\(([^)]+)\)").unwrap();
+                                if let Some(caps) = re.captures(p) {
+                                    return Some((caps[1].to_string(), caps[2].to_string()));
+                                }
+                            }
+                            None
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            match task_capture(&config, &content, &target, state.as_deref(), &properties) {
+                Ok(task_id) => json!({"code":200, "message":"task captured", "taskId": task_id}),
+                Err(e) => json!({"code":400, "error": e}),
+            }
         }
     }
 }
