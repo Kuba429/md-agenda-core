@@ -1,2 +1,2 @@
 # Capture Test
-* #IN_PROGRESS #feature @priority(high) Full task
+* #IN_PROGRESS Full task @priority(high) #feature

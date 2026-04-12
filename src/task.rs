@@ -625,19 +625,17 @@ pub fn task_capture(
         file_content.lines().map(|s| s.to_string()).collect()
     };
 
-    let mut meta_parts: Vec<String> = vec![format!("#{}", resolved_state)];
-
-    for tag in tags {
-        meta_parts.push(format!("#{}", tag));
-    }
+    let mut task_line = format!("* #{} {}", resolved_state, task_content);
 
     let mut sorted_keys: Vec<&String> = properties.keys().collect();
     sorted_keys.sort();
     for key in sorted_keys {
-        meta_parts.push(format!("@{}({})", key, properties.get(key).unwrap()));
+        task_line.push_str(&format!(" @{}({})", key, properties.get(key).unwrap()));
     }
 
-    let task_line = format!("* {} {}", meta_parts.join(" "), task_content);
+    for tag in tags {
+        task_line.push_str(&format!(" #{}", tag));
+    }
 
     lines.push(task_line);
 
