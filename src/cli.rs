@@ -1,5 +1,6 @@
 use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
+use crate::fs_utils::file_lines_get;
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
 use crate::repository::MarkdownTaskRepository;
@@ -12,7 +13,10 @@ use crate::task::tasks_filter_by_property;
 use crate::task::tasks_filter_by_states;
 use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
-use crate::task::{task_get_by_id, task_line_set, tasks_get, tasks_group_by_property};
+use crate::task::{
+    task_filename_get, task_get_by_id, task_line_get, task_line_set, tasks_get,
+    tasks_group_by_property, Task,
+};
 use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
 use clap::Subcommand;
@@ -53,6 +57,8 @@ pub enum Commands {
         state: Option<Vec<String>>,
         #[arg(long, num_args = 1..)]
         sort: Option<Vec<String>>,
+        #[arg(long)]
+        ancestors: bool,
     },
     Set {
         #[arg(short, long)]
@@ -118,9 +124,70 @@ pub fn get_output() -> Value {
             exclude_state,
             state,
             sort,
+            ancestors,
         } => {
             if let Some(id) = task_id {
-                json!({ "task": task_get_by_id(&config, id) })
+                if *ancestors {
+                    let mut ancestors: Vec<Task> = vec![];
+                    let mut current_id = id.to_string();
+                    let mut visited = std::collections::HashSet::new();
+
+                    loop {
+                        if visited.contains(&current_id) {
+                            break;
+                        }
+                        visited.insert(current_id.clone());
+
+                        let task = task_get_by_id(&config, &current_id);
+                        ancestors.insert(0, task.clone());
+
+                        let filename = task_filename_get(&current_id);
+                        let line_nr = task_line_get(&current_id);
+                        let lines = file_lines_get(&filename);
+                        let current_indent = if line_nr > 0 && line_nr <= lines.len() {
+                            lines[line_nr - 1].chars().take_while(|c| *c == ' ').count()
+                        } else {
+                            0
+                        };
+
+                        if current_indent == 0 {
+                            break;
+                        }
+
+                        let mut found_parent = false;
+                        for i in (0..(line_nr - 1)).rev() {
+                            let line = &lines[i];
+                            let trimmed = line.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            if trimmed.starts_with('#') {
+                                break;
+                            }
+                            let indent = line.chars().take_while(|c| *c == ' ').count();
+                            if indent < current_indent {
+                                let parent_task_id = format!("{}:{}", filename, i + 1);
+                                let lt = line.trim_start();
+                                if lt.starts_with("- ")
+                                    || lt.starts_with("* ")
+                                    || lt.starts_with("+ ")
+                                {
+                                    current_id = parent_task_id;
+                                    found_parent = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if !found_parent {
+                            break;
+                        }
+                    }
+
+                    json!({ "task": ancestors })
+                } else {
+                    json!({ "task": task_get_by_id(&config, id) })
+                }
             } else if let Some(group) = group {
                 let mut tasks = tasks_get(&config);
                 if let Some(sort_criteria) = sort {
