@@ -221,7 +221,7 @@ agenda-core capture --content <TEXT> --target <TARGET> [--state <STATE>] [--prop
   - Multiple tags can be provided
 
 **Output Format:**
-Task is formatted as: `* #STATE #TAG1 #TAG2 @prop(key) CONTENT`
+Task is formatted as: `* #STATE CONTENT @prop(key) #TAG`
 
 **Examples:**
 
