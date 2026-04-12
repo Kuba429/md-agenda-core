@@ -472,3 +472,127 @@ fn test_backlink_context_includes_only_link_tree() {
         "should NOT include sibling bullets of link"
     );
 }
+
+// Test scenarios from test-vault/test-filtering.md
+
+#[test]
+fn test_scenario_6_tag_filter_bug() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    use crate::grep::tasks_grep_tag;
+    use std::collections::HashSet;
+
+    let mut excluded = HashSet::new();
+    excluded.insert("DONE".to_string());
+    excluded.insert("CANCELLED".to_string());
+
+    let result = tasks_grep_tag(&config, "bug", Some(&excluded)).unwrap();
+
+    assert!(
+        result.contains("test-case-6.md:3"),
+        "should find first bug task"
+    );
+    assert!(
+        result.contains("test-case-6.md:5"),
+        "should find second bug task"
+    );
+    assert!(
+        !result.contains("test-case-6.md:4"),
+        "should NOT find feature task"
+    );
+}
+
+#[test]
+fn test_scenario_8_property_key_filter() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = tasks_grep_property(&config, "scheduled").unwrap();
+
+    assert!(
+        result.contains("test-case-8.md:3"),
+        "should find task with scheduled"
+    );
+    assert!(
+        result.contains("@scheduled(2024-01-15)"),
+        "should find scheduled property"
+    );
+    assert!(
+        !result.contains("test-case-8.md:5"),
+        "should NOT find task without scheduled"
+    );
+}
+
+#[test]
+fn test_scenario_10_no_tasks_match_filter() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    use crate::grep::tasks_grep;
+    use std::collections::HashSet;
+
+    let mut exclude_set = HashSet::new();
+    exclude_set.insert("DONE".to_string());
+    exclude_set.insert("CANCELLED".to_string());
+
+    let result = tasks_grep(&config, Some(&exclude_set)).unwrap();
+
+    assert!(
+        !result.contains("test-case-10.md"),
+        "should NOT find only done/cancelled tasks"
+    );
+}
+
+#[test]
+fn test_scenario_12_backlink_exclusion() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    use crate::grep::tasks_grep;
+    use std::collections::HashSet;
+
+    let mut exclude_set = HashSet::new();
+    exclude_set.insert("DONE".to_string());
+    exclude_set.insert("CANCELLED".to_string());
+
+    let result = tasks_grep(&config, Some(&exclude_set)).unwrap();
+
+    assert!(
+        result.contains("test-case-12.md:3"),
+        "should find task before backlinks"
+    );
+    assert!(
+        !result.contains("test-case-12.md:6"),
+        "should NOT find task in backlinks section"
+    );
+}
+
+#[test]
+fn test_scenario_14_property_key_value_scheduled() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = tasks_grep_property(&config, "scheduled=2024-01-15").unwrap();
+
+    assert!(
+        result.contains("test-case-14.md:3"),
+        "should find task with 2024-01-15"
+    );
+    assert!(
+        !result.contains("test-case-14.md:4"),
+        "should NOT find task with 2024-01-20"
+    );
+}
+
+#[test]
+fn test_scenario_15_property_key_value_priority() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = tasks_grep_property(&config, "priority=high").unwrap();
+
+    assert!(
+        result.contains("test-case-15.md:3"),
+        "should find first high priority"
+    );
+    assert!(
+        result.contains("test-case-15.md:5"),
+        "should find second high priority"
+    );
+    assert!(
+        !result.contains("test-case-15.md:4"),
+        "should NOT find low priority task"
+    );
+}
