@@ -637,7 +637,7 @@ pub fn task_capture(
         meta_parts.push(format!("@{}({})", key, properties.get(key).unwrap()));
     }
 
-    let task_line = format!("* {} {}", task_content, meta_parts.join(" "));
+    let task_line = format!("* {} {}", meta_parts.join(" "), task_content);
 
     lines.push(task_line);
 
