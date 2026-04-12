@@ -41,6 +41,8 @@ agenda-core get [FLAGS]
 - `--exclude-state <STATE> [<STATE>...]` - Exclude tasks with specified state(s)
 - `--state <STATE> [<STATE>...]` - Filter tasks to only include specified state(s)
 - `--sort <CRITERIA> [<CRITERIA>...]` - Sort tasks by criteria (in order of priority)
+- `--ancestors` - When used with `--task-id`, return the ancestry chain from root to target task
+  - Returns an array of tasks, each with their children, showing the path from root to the target
   - `state` - Sort by task state
   - Property names (e.g., `scheduled`, `priority`, `due`)
   - Multiple criteria: if first is equal, compare using second, etc.
@@ -98,6 +100,9 @@ agenda-core get --sort priority
 agenda-core get --sort scheduled
 agenda-core get --sort priority state
 agenda-core get --sort state scheduled
+
+# Get ancestry chain
+agenda-core get --task-id "nested.md:5" --ancestors
 ```
 
 ---
