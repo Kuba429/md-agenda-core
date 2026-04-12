@@ -293,6 +293,30 @@ Grouped tasks:
 }
 ```
 
+Tasks with ancestry:
+
+```json
+{
+  "tasks": [
+    [
+      {"id": "nested.md:3", "content": "Root task", ...},
+      [
+        {"id": "nested.md:3", "content": "Root task", "parent": null, ...},
+        {"id": "nested.md:4", "content": "Child task", "parent": "nested.md:3", ...},
+        {"id": "nested.md:5", "content": "Grandchild task", "parent": "nested.md:4", ...}
+      ]
+    ],
+    [
+      {"id": "nested.md:4", "content": "Child task", ...},
+      [
+        {"id": "nested.md:3", "content": "Root task", "parent": null, ...},
+        {"id": "nested.md:4", "content": "Child task", "parent": "nested.md:3", ...}
+      ]
+    ]
+  ]
+}
+```
+
 ## Error Handling
 
 Errors return non-200 code or error messages:
