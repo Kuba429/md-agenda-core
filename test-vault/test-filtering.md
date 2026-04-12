@@ -81,3 +81,8 @@ This file contains test cases to ensure the filtering optimization works correct
 - Task file: tasks with @scheduled(2024-01-15), @scheduled(2024-01-20), @priority(high)
 - Command: `agenda-core get --property scheduled=2024-01-15`
 - Expected: only tasks with @scheduled(2024-01-15) are returned
+
+### Test 15: Property filter with key=value (different key)
+- Task file: tasks with @priority(high), @priority(low)
+- Command: `agenda-core get --property priority=high`
+- Expected: only tasks with @priority(high) are returned

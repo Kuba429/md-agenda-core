@@ -51,6 +51,8 @@ When add new feature:
 ## Test vault
 * use projectRoot/test-vault for testing purposes.
 * never run the cli without explicitly providing this vault as AGENDA_VAULT_DIR
+* NEVER use user's personal vault for testing - ONLY test-vault
+* NEVER read or access files outside test-vault
 
 ## What is a task
 
