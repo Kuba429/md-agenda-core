@@ -240,7 +240,8 @@ pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, V
 }
 
 fn is_line_bullet(line: &str) -> bool {
-    line.trim_start().starts_with("* ")
+    let trimmed = line.trim_start();
+    trimmed.starts_with("* ") || trimmed.starts_with("- ") || trimmed.starts_with("+ ")
 }
 
 fn is_line_heading(line: &str) -> bool {

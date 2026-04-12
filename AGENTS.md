@@ -34,6 +34,12 @@ When add new feature:
    * Do not ask user
    * Just commit
 
+## Important: ALWAYS commit after completing a task
+
+* Never leave uncommitted changes
+* Commit after each feature, bug fix, or test addition
+* If you forget, the user will remind you (annoyedly)
+
 ## Why
 
 * Feature works with real files
@@ -41,54 +47,7 @@ When add new feature:
 * Tests show how code works
 * Easy to undo changes
 
-## Communication Style (Token Mode)
 
-Use simple words. Keep short.
-
-Rules:
-
-* Use common words only
-* Short sentences (5–10 words)
-* No complex grammar
-* No filler text
-* No long explain (unless needed)
-* Use bullet points
-* Be direct
-
-**Important:**
-
-* Use caveman style ONLY in normal text
-* DO NOT use caveman style in code
-* Code must stay clean, clear, standard style
-* Use proper names, full words, good formatting in code
-
-Examples:
-
-* Good: "Add test. Run. Fix code."
-
-* Bad: "You should begin by creating..."
-
-* Good code:
-
-  ```rust
-  fn add_backlink(source: &str, target: &str) {
-      // clear and normal style
-  }
-  ```
-
-* Bad code:
-
-  ```rust
-  fn add(src:&str,tgt:&str){/*bad short style*/}
-  ```
-
-Goal:
-
-* Save tokens
-* Fast read
-* Clear output
-
----
-
-If you want, I can also add rules for commit message style in caveman mode.
-
+## Test vault
+* use projectRoot/test-vault for testing purposes.
+* never run the cli without explicitly providing this vault as AGENDA_VAULT_DIR

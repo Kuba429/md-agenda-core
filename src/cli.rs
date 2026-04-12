@@ -2,6 +2,7 @@ use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
+use crate::repository::MarkdownTaskRepository;
 use crate::task::task_add;
 use crate::task::task_change_property;
 use crate::task::task_change_state;
@@ -15,6 +16,7 @@ use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
 use clap::Subcommand;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
@@ -125,31 +127,66 @@ pub fn get_output() -> Value {
             } else if let Some(child_id) = parent_of {
                 json!({ "task": task_parent_get(&config, child_id.to_string()) })
             } else {
-                let mut tasks = tasks_get(&config);
+                let repo = MarkdownTaskRepository::new(config.clone());
+
+                let include_states: Option<HashSet<String>> = state
+                    .as_ref()
+                    .map(|states| states.iter().cloned().collect());
+
+                let exclude_states: Option<HashSet<String>> = exclude_state
+                    .as_ref()
+                    .map(|states| states.iter().cloned().collect());
+
+                let filter_tag = tag.as_deref();
+                let filter_property = property.as_ref().map(|prop| {
+                    let parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
+                    let key = parts.first().map(|s| *s).unwrap();
+                    let value = if parts.len() > 1 {
+                        Some(parts[1])
+                    } else {
+                        None
+                    };
+                    (key, value)
+                });
+
+                let tasks = repo
+                    .load_tasks_with_filter(
+                        include_states.as_ref(),
+                        exclude_states.as_ref(),
+                        filter_tag,
+                        filter_property,
+                    )
+                    .unwrap_or_default();
+
+                let mut tasks = tasks;
                 if let Some(sort_criteria) = sort {
                     tasks_sort_by(&mut tasks, sort_criteria);
                 } else {
                     tasks_sort(&mut tasks);
                 }
-                if let Some(states) = exclude_state {
-                    tasks = tasks_filter_by_states(&tasks, states);
+
+                if filter_tag.is_none() && filter_property.is_none() {
+                    if let Some(states) = exclude_state {
+                        tasks = tasks_filter_by_states(&tasks, &states);
+                    }
+                    if let Some(states) = state {
+                        tasks = tasks_filter_by_states_included(&tasks, &states);
+                    }
+                    if let Some(tag) = tag {
+                        tasks = tasks_filter_by_tag(&tasks, &tag);
+                    }
+                    if let Some(prop) = property {
+                        let prop_parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
+                        let key = prop_parts.first().map(|s| *s);
+                        let value = if prop_parts.len() > 1 {
+                            Some(prop_parts[1])
+                        } else {
+                            None
+                        };
+                        tasks = tasks_filter_by_property(&tasks, key.unwrap(), value);
+                    }
                 }
-                if let Some(states) = state {
-                    tasks = tasks_filter_by_states_included(&tasks, states);
-                }
-                if let Some(tag) = tag {
-                    tasks = tasks_filter_by_tag(&tasks, &tag);
-                }
-                if let Some(prop) = property {
-                    let prop_parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
-                    let key = prop_parts.first().map(|s| *s);
-                    let value = if prop_parts.len() > 1 {
-                        Some(prop_parts[1])
-                    } else {
-                        None
-                    };
-                    tasks = tasks_filter_by_property(&tasks, key.unwrap(), value);
-                }
+
                 json!(tasks)
             }
         }

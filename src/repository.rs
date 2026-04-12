@@ -1,6 +1,7 @@
 use crate::config::AgendaConfig;
 use crate::task::Task;
 use rayon::prelude::*;
+use std::collections::HashSet;
 
 pub trait TaskRepository: Send + Sync {
     fn load_tasks(&self) -> Result<Vec<Task>, String>;
@@ -19,20 +20,43 @@ impl MarkdownTaskRepository {
     pub fn config(&self) -> &AgendaConfig {
         &self.config
     }
-}
 
-impl TaskRepository for MarkdownTaskRepository {
-    fn load_tasks(&self) -> Result<Vec<Task>, String> {
+    pub fn load_tasks_with_filter(
+        &self,
+        include_states: Option<&HashSet<String>>,
+        exclude_states: Option<&HashSet<String>>,
+        filter_tag: Option<&str>,
+        filter_property: Option<(&str, Option<&str>)>,
+    ) -> Result<Vec<Task>, String> {
         use crate::fs_utils::file_lines_get_result;
-        use crate::grep::tasks_grep;
+        use crate::grep::{tasks_grep, tasks_grep_include, tasks_grep_property, tasks_grep_tag};
         use crate::task::{task_get_from_lines, task_line_get, tasks_group_by_filename};
-        use std::collections::HashSet;
 
-        let mut exclude_set = HashSet::new();
-        exclude_set.insert("DONE".to_string());
-        exclude_set.insert("CANCELLED".to_string());
-
-        let rg_result = tasks_grep(&self.config, Some(&exclude_set)).map_err(|e| e.to_string())?;
+        let rg_result = match (include_states, filter_tag, filter_property) {
+            (Some(states), None, None) => {
+                tasks_grep_include(&self.config, states).map_err(|e| e.to_string())?
+            }
+            (None, Some(tag), None) => {
+                tasks_grep_tag(&self.config, tag, exclude_states).map_err(|e| e.to_string())?
+            }
+            (None, None, Some((prop, value))) => {
+                if let Some(v) = value {
+                    let full_prop = format!("{}={}", prop, v);
+                    tasks_grep_property(&self.config, &full_prop).map_err(|e| e.to_string())?
+                } else {
+                    tasks_grep_property(&self.config, prop).map_err(|e| e.to_string())?
+                }
+            }
+            _ => {
+                let exclude = exclude_states.map(|e| e.clone()).unwrap_or_else(|| {
+                    let mut s = HashSet::new();
+                    s.insert("DONE".to_string());
+                    s.insert("CANCELLED".to_string());
+                    s
+                });
+                tasks_grep(&self.config, Some(&exclude)).map_err(|e| e.to_string())?
+            }
+        };
 
         let task_ids: HashSet<String> = rg_result
             .lines()
@@ -46,6 +70,8 @@ impl TaskRepository for MarkdownTaskRepository {
 
         let grouped = tasks_group_by_filename(&task_ids);
 
+        let vault_dir = self.config.vault_dir.clone();
+
         let mut filenames: Vec<_> = grouped.keys().cloned().collect();
         filenames.sort();
 
@@ -54,7 +80,8 @@ impl TaskRepository for MarkdownTaskRepository {
             .enumerate()
             .filter_map(|(idx, filename)| {
                 let tasks = grouped.get(filename)?;
-                let lines = match file_lines_get_result(filename) {
+                let full_path = vault_dir.join(filename);
+                let lines = match file_lines_get_result(full_path.to_string_lossy().as_ref()) {
                     Ok(l) => l,
                     Err(_) => return None,
                 };
@@ -84,6 +111,12 @@ impl TaskRepository for MarkdownTaskRepository {
         let res: Vec<Task> = indexed_tasks.into_iter().map(|(_, t)| t).collect();
 
         Ok(res)
+    }
+}
+
+impl TaskRepository for MarkdownTaskRepository {
+    fn load_tasks(&self) -> Result<Vec<Task>, String> {
+        self.load_tasks_with_filter(None, None, None, None)
     }
 
     fn save_tasks(&self, _tasks: &[Task]) -> Result<(), String> {

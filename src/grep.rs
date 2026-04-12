@@ -46,6 +46,240 @@ fn pattern_get(excluded: Option<&HashSet<String>>) -> String {
         .join("|")
 }
 
+fn pattern_get_include(included: &HashSet<String>) -> String {
+    TASK_STATES
+        .iter()
+        .filter(|state| included.contains(**state))
+        .map(|tag| "#".to_string() + tag)
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+pub fn tasks_grep_include(
+    config: &AgendaConfig,
+    included: &HashSet<String>,
+) -> Result<String, Box<dyn Error>> {
+    let pattern = pattern_get_include(included);
+    let vault_str = config.vault_dir_string();
+
+    let output = Command::new("rg")
+        .args(["-H", "-n", "--multiline", &pattern, "."])
+        .current_dir(&vault_str)
+        .output()?;
+
+    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|s| s.to_string())
+        .collect();
+
+    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
+        std::collections::HashMap::new();
+
+    for line in lines {
+        let parts: Vec<&str> = line.splitn(3, ':').collect();
+        if parts.len() >= 2 {
+            if let Some(filename) = parts.first() {
+                let relative_name = if filename.starts_with("./") {
+                    &filename[2..]
+                } else {
+                    filename
+                };
+                if let Some(line_nr_str) = parts.get(1) {
+                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
+                        let content = parts.get(2).map(|s| s.to_string());
+                        lines_by_file
+                            .entry(relative_name.to_string())
+                            .or_default()
+                            .push((line_nr, content.unwrap_or_default()));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
+
+    let vault_str = config.vault_dir_string();
+    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
+
+    let results: Vec<Vec<(usize, String)>> = tasks_by_file
+        .par_iter()
+        .map(|(filename, tasks)| {
+            let full_path = Path::new(&vault_str).join(filename);
+            let backlink_start_line = if let Ok(content) = std::fs::read_to_string(&full_path) {
+                content
+                    .lines()
+                    .enumerate()
+                    .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
+                    .map(|(i, _)| i + 1)
+            } else {
+                None
+            };
+
+            tasks
+                .iter()
+                .filter_map(|(line_nr, content)| {
+                    let include = match backlink_start_line {
+                        Some(bl_start) => *line_nr < bl_start,
+                        None => true,
+                    };
+                    if include {
+                        Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .collect();
+
+    for batch in results {
+        filtered_lines.extend(batch);
+    }
+
+    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
+
+    let output = filtered_lines
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    Ok(output)
+}
+
+pub fn tasks_grep_tag(
+    config: &AgendaConfig,
+    tag: &str,
+    excluded: Option<&HashSet<String>>,
+) -> Result<String, Box<dyn Error>> {
+    let state_pattern = pattern_get(excluded);
+    let tag_pattern = format!("#{}", tag);
+    let combined_pattern = format!("{}|{}", state_pattern, tag_pattern);
+    let vault_str = config.vault_dir_string();
+
+    let output = Command::new("rg")
+        .args(["-H", "-n", "--multiline", &combined_pattern, "."])
+        .current_dir(&vault_str)
+        .output()?;
+
+    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|s| s.to_string())
+        .collect();
+
+    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
+        std::collections::HashMap::new();
+
+    for line in lines {
+        let parts: Vec<&str> = line.splitn(3, ':').collect();
+        if parts.len() >= 2 {
+            if let Some(filename) = parts.first() {
+                let relative_name = if filename.starts_with("./") {
+                    &filename[2..]
+                } else {
+                    filename
+                };
+                if let Some(line_nr_str) = parts.get(1) {
+                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
+                        let content = parts.get(2).map(|s| s.to_string());
+                        lines_by_file
+                            .entry(relative_name.to_string())
+                            .or_default()
+                            .push((line_nr, content.unwrap_or_default()));
+                    }
+                }
+            }
+        }
+    }
+
+    let vault_str = config.vault_dir_string();
+    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
+
+    let results: Vec<Vec<(usize, String)>> = tasks_by_file
+        .par_iter()
+        .map(|(filename, tasks)| {
+            let full_path = Path::new(&vault_str).join(filename);
+            let (backlink_start_line, file_content) =
+                if let Ok(content) = std::fs::read_to_string(&full_path) {
+                    let bl_start = content
+                        .lines()
+                        .enumerate()
+                        .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
+                        .map(|(i, _)| i + 1);
+                    (bl_start, Some(content))
+                } else {
+                    (None, None)
+                };
+
+            tasks
+                .iter()
+                .filter_map(|(line_nr, content)| {
+                    let include = match backlink_start_line {
+                        Some(bl_start) => *line_nr < bl_start,
+                        None => true,
+                    };
+                    if !include {
+                        return None;
+                    }
+
+                    let line_content = file_content
+                        .as_ref()
+                        .and_then(|c| c.lines().nth(*line_nr - 1));
+
+                    if let Some(line) = line_content {
+                        let has_tag = line.contains(&tag_pattern);
+                        let _has_state = TASK_STATES
+                            .iter()
+                            .filter(|s| {
+                                if let Some(ex) = excluded {
+                                    !ex.contains(**s)
+                                } else {
+                                    true
+                                }
+                            })
+                            .any(|s| line.contains(&format!("#{}", s)));
+
+                        let has_excluded_state = TASK_STATES
+                            .iter()
+                            .filter(|s| {
+                                if let Some(ex) = excluded {
+                                    ex.contains(**s)
+                                } else {
+                                    false
+                                }
+                            })
+                            .any(|s| line.contains(&format!("#{}", s)));
+
+                        if has_tag && !has_excluded_state {
+                            return Some((
+                                *line_nr,
+                                format!("{}:{}:{}", filename, line_nr, content),
+                            ));
+                        }
+                    }
+                    None
+                })
+                .collect()
+        })
+        .collect();
+
+    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
+    for batch in results {
+        filtered_lines.extend(batch);
+    }
+
+    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
+
+    let output = filtered_lines
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    Ok(output)
+}
+
 pub fn tasks_grep(
     config: &AgendaConfig,
     excluded: Option<&HashSet<String>>,
@@ -359,6 +593,70 @@ mod tests {
 
         assert!(result.contains("test.md:3"));
         assert!(!result.contains("test.md:7"));
+
+        std::fs::remove_dir_all(&test_vault).ok();
+    }
+
+    #[test]
+    fn test_pattern_get_include() {
+        let mut included = HashSet::new();
+        included.insert("TODO".to_string());
+        included.insert("IN_PROGRESS".to_string());
+
+        let pattern = pattern_get_include(&included);
+        assert!(pattern.contains("#TODO"));
+        assert!(pattern.contains("#IN_PROGRESS"));
+        assert!(!pattern.contains("#DONE"));
+    }
+
+    #[test]
+    fn test_tasks_grep_include_only_todo() {
+        let test_vault = std::env::temp_dir().join("test_vault_include");
+        std::fs::create_dir_all(&test_vault).unwrap();
+
+        let test_file = test_vault.join("test.md");
+        std::fs::write(
+            &test_file,
+            "# Test\n\n- TODO task #TODO\n- IN_PROGRESS task #IN_PROGRESS\n- DONE task #DONE\n",
+        )
+        .unwrap();
+
+        let config = AgendaConfig::new(test_vault.clone());
+
+        let mut included = HashSet::new();
+        included.insert("TODO".to_string());
+        let result = tasks_grep_include(&config, &included).unwrap();
+
+        assert!(result.contains("TODO task"));
+        assert!(!result.contains("IN_PROGRESS task"));
+        assert!(!result.contains("DONE task"));
+
+        std::fs::remove_dir_all(&test_vault).ok();
+    }
+
+    #[test]
+    fn test_tasks_grep_tag_filter() {
+        let test_vault = std::env::temp_dir().join("test_vault_tag");
+        std::fs::create_dir_all(&test_vault).unwrap();
+
+        let test_file = test_vault.join("test.md");
+        std::fs::write(
+            &test_file,
+            "# Test\n\n- Bug task #TODO #bug\n- Feature task #TODO #feature\n- Bug done #DONE #bug\n",
+        )
+        .unwrap();
+
+        let config = AgendaConfig::new(test_vault.clone());
+
+        let mut excluded = HashSet::new();
+        excluded.insert("DONE".to_string());
+        let result = tasks_grep_tag(&config, "bug", Some(&excluded)).unwrap();
+
+        eprintln!("Result:\n{}", result);
+
+        assert!(result.contains("Bug task"));
+        assert!(!result.contains("Feature task"));
+        assert!(!result.contains("Bug done"));
 
         std::fs::remove_dir_all(&test_vault).ok();
     }
