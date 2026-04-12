@@ -44,8 +44,9 @@ agenda-core get [FLAGS]
   - `state` - Sort by task state
   - Property names (e.g., `scheduled`, `priority`, `due`)
   - Multiple criteria: if first is equal, compare using second, etc.
-- `--ancestors` - When used with `--task-id`, return the ancestry chain from root to target task
-  - Returns an array of tasks, each with their children, showing the path from root to the target
+- `--ancestors` - Return ancestry chain for each task
+  - Returns an array of `[task, ancestry_chain]` for each matched task
+  - Works with all queries (filters, without filter, etc.)
 
 **Examples:**
 
@@ -103,6 +104,9 @@ agenda-core get --sort state scheduled
 
 # Get ancestry chain
 agenda-core get --task-id "nested.md:5" --ancestors
+
+# Get ancestry chains for all tasks with tag filter
+agenda-core get --tag "bug" --ancestors
 ```
 
 ---
