@@ -209,15 +209,15 @@ pub fn get_output() -> Value {
                     )
                     .unwrap_or_default();
 
-                let tasks_ancestors: Vec<(Task, Vec<Task>)> = tasks
+                let tasks_with_root: Vec<Task> = tasks
                     .iter()
                     .map(|t| {
                         let chain = get_task_ancestors(&config, &t.id);
-                        (t.clone(), chain)
+                        chain.into_iter().next().unwrap_or(t.clone())
                     })
                     .collect();
 
-                json!({ "tasks": tasks_ancestors })
+                json!({ "tasks": tasks_with_root })
             } else if let Some(id) = task_id {
                 if *ancestors {
                     let mut ancestors: Vec<Task> = vec![];
@@ -276,7 +276,7 @@ pub fn get_output() -> Value {
                         }
                     }
 
-                    json!({ "task": ancestors })
+                    json!({ "task": ancestors.into_iter().next().unwrap_or_else(|| task_get_by_id(&config, id)) })
                 } else {
                     json!({ "task": task_get_by_id(&config, id) })
                 }

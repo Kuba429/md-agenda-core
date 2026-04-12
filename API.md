@@ -44,9 +44,9 @@ agenda-core get [FLAGS]
   - `state` - Sort by task state
   - Property names (e.g., `scheduled`, `priority`, `due`)
   - Multiple criteria: if first is equal, compare using second, etc.
-- `--ancestors` - Return ancestry chain for each task
-  - Returns an array of `[task, ancestry_chain]` for each matched task
-  - Works with all queries (filters, without filter, etc.)
+- `--ancestors` - Replace each task with its root ancestor
+  - Each task is replaced with the root task of its ancestry tree
+  - The root task includes all children in the tree
 
 **Examples:**
 
@@ -102,10 +102,10 @@ agenda-core get --sort scheduled
 agenda-core get --sort priority state
 agenda-core get --sort state scheduled
 
-# Get ancestry chain
+# Get task with ancestry tree
 agenda-core get --task-id "nested.md:5" --ancestors
 
-# Get ancestry chains for all tasks with tag filter
+# Get tasks with ancestry tree for all tasks matching filter
 agenda-core get --tag "bug" --ancestors
 ```
 
@@ -298,21 +298,19 @@ Tasks with ancestry:
 ```json
 {
   "tasks": [
-    [
-      {"id": "nested.md:3", "content": "Root task", ...},
-      [
-        {"id": "nested.md:3", "content": "Root task", "parent": null, ...},
-        {"id": "nested.md:4", "content": "Child task", "parent": "nested.md:3", ...},
-        {"id": "nested.md:5", "content": "Grandchild task", "parent": "nested.md:4", ...}
-      ]
-    ],
-    [
-      {"id": "nested.md:4", "content": "Child task", ...},
-      [
-        {"id": "nested.md:3", "content": "Root task", "parent": null, ...},
-        {"id": "nested.md:4", "content": "Child task", "parent": "nested.md:3", ...}
-      ]
-    ]
+    {"id": "nested.md:3", "content": "Root task", "children": [...], ...},
+    {"id": "nested.md:4", "content": "Child task", "children": [...], ...},
+    {"id": "nested.md:5", "content": "Grandchild task", "children": [...], ...}
+  ]
+}
+```
+
+With `--ancestors` flag, child tasks are replaced with their root:
+
+```json
+{
+  "tasks": [
+    {"id": "nested.md:3", "content": "Root task", "children": [{"id": "nested.md:4", "content": "Child task", ...}], ...}
   ]
 }
 ```
