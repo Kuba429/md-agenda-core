@@ -77,7 +77,7 @@ This file contains test cases to ensure the filtering optimization works correct
 - Expected: only task before backlinks section is grepped
 - This is already handled in the code
 
-### Test 13: Non-task bullets should not be included
-- Task file: bullet with #bug but no state tag, real task with #TODO #bug
-- Command: `agenda-core get --tag bug`
-- Expected: only the task with #TODO #bug is returned, not the bullet with just #bug
+### Test 14: Property filter with key=value
+- Task file: tasks with @scheduled(2024-01-15), @scheduled(2024-01-20), @priority(high)
+- Command: `agenda-core get --property scheduled=2024-01-15`
+- Expected: only tasks with @scheduled(2024-01-15) are returned

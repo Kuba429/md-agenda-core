@@ -378,7 +378,14 @@ pub fn tasks_grep_property(
     config: &AgendaConfig,
     property: &str,
 ) -> Result<String, Box<dyn Error>> {
-    let pattern = format!("@{}\\([^)]+\\)", regex::escape(property));
+    let pattern = if property.contains('=') {
+        let parts: Vec<&str> = property.splitn(2, '=').collect();
+        let key = parts[0];
+        let value = parts[1];
+        format!(r"@{}\({}\)", regex::escape(key), regex::escape(value))
+    } else {
+        format!("@{}\\([^)]+\\)", regex::escape(property))
+    };
     let vault_str = config.vault_dir_string();
 
     let output = Command::new("rg")

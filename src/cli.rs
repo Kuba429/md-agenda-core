@@ -140,12 +140,10 @@ pub fn get_output() -> Value {
                 let filter_tag = tag.as_deref();
                 let filter_property = property.as_ref().map(|prop| {
                     let parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
-                    let key = parts.first().map(|s| *s).unwrap();
-                    let value = if parts.len() > 1 {
-                        Some(parts[1])
-                    } else {
-                        None
-                    };
+                    let full = parts.first().map(|s| *s).unwrap();
+                    let kv: Vec<&str> = full.splitn(2, '=').collect();
+                    let key = kv[0];
+                    let value = if kv.len() > 1 { Some(kv[1]) } else { None };
                     (key, value)
                 });
 
