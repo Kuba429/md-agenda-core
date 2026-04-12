@@ -76,3 +76,8 @@ This file contains test cases to ensure the filtering optimization works correct
 - Task file: task before <!-- BACKLINKS:START --> and task after
 - Expected: only task before backlinks section is grepped
 - This is already handled in the code
+
+### Test 13: Non-task bullets should not be included
+- Task file: bullet with #bug but no state tag, real task with #TODO #bug
+- Command: `agenda-core get --tag bug`
+- Expected: only the task with #TODO #bug is returned, not the bullet with just #bug

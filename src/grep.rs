@@ -229,7 +229,8 @@ pub fn tasks_grep_tag(
 
                     if let Some(line) = line_content {
                         let has_tag = line.contains(&tag_pattern);
-                        let _has_state = TASK_STATES
+
+                        let has_valid_state = TASK_STATES
                             .iter()
                             .filter(|s| {
                                 if let Some(ex) = excluded {
@@ -251,7 +252,7 @@ pub fn tasks_grep_tag(
                             })
                             .any(|s| line.contains(&format!("#{}", s)));
 
-                        if has_tag && !has_excluded_state {
+                        if has_tag && has_valid_state && !has_excluded_state {
                             return Some((
                                 *line_nr,
                                 format!("{}:{}:{}", filename, line_nr, content),
@@ -657,6 +658,30 @@ mod tests {
         assert!(result.contains("Bug task"));
         assert!(!result.contains("Feature task"));
         assert!(!result.contains("Bug done"));
+
+        std::fs::remove_dir_all(&test_vault).ok();
+    }
+
+    #[test]
+    fn test_tasks_grep_tag_filter_excludes_non_task_bullets() {
+        let test_vault = std::env::temp_dir().join("test_vault_tag_non_task");
+        std::fs::create_dir_all(&test_vault).unwrap();
+
+        let test_file = test_vault.join("test.md");
+        std::fs::write(
+            &test_file,
+            "# Test\n\n* bullet with #foo but no state\n- bullet with #bug but no state\n- real task #TODO #bug\n- another task #IN_PROGRESS\n",
+        )
+        .unwrap();
+
+        let config = AgendaConfig::new(test_vault.clone());
+
+        let mut excluded = HashSet::new();
+        excluded.insert("DONE".to_string());
+        let result = tasks_grep_tag(&config, "bug", Some(&excluded)).unwrap();
+
+        assert!(result.contains("real task"));
+        assert!(!result.contains("bullet with #bug"));
 
         std::fs::remove_dir_all(&test_vault).ok();
     }

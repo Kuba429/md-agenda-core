@@ -51,3 +51,10 @@ When add new feature:
 ## Test vault
 * use projectRoot/test-vault for testing purposes.
 * never run the cli without explicitly providing this vault as AGENDA_VAULT_DIR
+
+## What is a task
+
+* A task is a bullet line (-, *, +) that has a state tag
+* State tags: #TODO, #IN_PROGRESS, #DONE, #NEXT, #WAIT, #LATER
+* A bullet with only non-state tags (e.g., #foo, #bug) is NOT a task
+* A non-bullet line with a state tag is NOT a task
