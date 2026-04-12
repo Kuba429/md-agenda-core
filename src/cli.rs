@@ -126,7 +126,99 @@ pub fn get_output() -> Value {
             sort,
             ancestors,
         } => {
-            if let Some(id) = task_id {
+            fn get_task_ancestors(config: &AgendaConfig, task_id: &str) -> Vec<Task> {
+                let mut ancestors: Vec<Task> = vec![];
+                let mut current_id = task_id.to_string();
+                let mut visited = std::collections::HashSet::new();
+
+                loop {
+                    if visited.contains(&current_id) {
+                        break;
+                    }
+                    visited.insert(current_id.clone());
+
+                    let task = task_get_by_id(&config, &current_id);
+                    ancestors.insert(0, task.clone());
+
+                    let filename = task_filename_get(&current_id);
+                    let line_nr = task_line_get(&current_id);
+                    let lines = file_lines_get(&filename);
+                    let current_indent = if line_nr > 0 && line_nr <= lines.len() {
+                        lines[line_nr - 1].chars().take_while(|c| *c == ' ').count()
+                    } else {
+                        0
+                    };
+
+                    if current_indent == 0 {
+                        break;
+                    }
+
+                    let mut found_parent = false;
+                    for i in (0..(line_nr - 1)).rev() {
+                        let line = &lines[i];
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        if trimmed.starts_with('#') {
+                            break;
+                        }
+                        let indent = line.chars().take_while(|c| *c == ' ').count();
+                        if indent < current_indent {
+                            let parent_task_id = format!("{}:{}", filename, i + 1);
+                            let lt = line.trim_start();
+                            if lt.starts_with("- ") || lt.starts_with("* ") || lt.starts_with("+ ")
+                            {
+                                current_id = parent_task_id;
+                                found_parent = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if !found_parent {
+                        break;
+                    }
+                }
+
+                ancestors
+            }
+
+            if *ancestors && task_id.is_none() {
+                let repo = MarkdownTaskRepository::new(config.clone());
+                let include_states: Option<HashSet<String>> =
+                    state.as_ref().map(|s| s.iter().cloned().collect());
+                let exclude_states: Option<HashSet<String>> =
+                    exclude_state.as_ref().map(|s| s.iter().cloned().collect());
+                let filter_tag = tag.as_deref();
+                let filter_property = property.as_ref().map(|prop| {
+                    let parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
+                    let full = parts.first().map(|s| *s).unwrap();
+                    let kv: Vec<&str> = full.splitn(2, '=').collect();
+                    let key = kv[0];
+                    let value = if kv.len() > 1 { Some(kv[1]) } else { None };
+                    (key, value)
+                });
+
+                let tasks = repo
+                    .load_tasks_with_filter(
+                        include_states.as_ref(),
+                        exclude_states.as_ref(),
+                        filter_tag,
+                        filter_property,
+                    )
+                    .unwrap_or_default();
+
+                let tasks_ancestors: Vec<(Task, Vec<Task>)> = tasks
+                    .iter()
+                    .map(|t| {
+                        let chain = get_task_ancestors(&config, &t.id);
+                        (t.clone(), chain)
+                    })
+                    .collect();
+
+                json!({ "tasks": tasks_ancestors })
+            } else if let Some(id) = task_id {
                 if *ancestors {
                     let mut ancestors: Vec<Task> = vec![];
                     let mut current_id = id.to_string();
