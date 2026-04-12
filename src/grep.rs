@@ -692,4 +692,50 @@ mod tests {
 
         std::fs::remove_dir_all(&test_vault).ok();
     }
+
+    #[test]
+    fn test_tasks_grep_property_with_value() {
+        let test_vault = std::env::temp_dir().join("test_vault_prop_value");
+        std::fs::create_dir_all(&test_vault).unwrap();
+
+        let test_file = test_vault.join("test.md");
+        std::fs::write(
+            &test_file,
+            "# Test\n\n- Task A #TODO @scheduled(2024-01-01)\n- Task B #TODO @scheduled(2024-01-02)\n- Task C #TODO @scheduled(2024-01-01)\n",
+        )
+        .unwrap();
+
+        let config = AgendaConfig::new(test_vault.clone());
+
+        let result = tasks_grep_property(&config, "scheduled=2024-01-01").unwrap();
+
+        assert!(result.contains("Task A"));
+        assert!(result.contains("Task C"));
+        assert!(!result.contains("Task B"));
+
+        std::fs::remove_dir_all(&test_vault).ok();
+    }
+
+    #[test]
+    fn test_tasks_grep_property_different_key() {
+        let test_vault = std::env::temp_dir().join("test_vault_prop_key");
+        std::fs::create_dir_all(&test_vault).unwrap();
+
+        let test_file = test_vault.join("test.md");
+        std::fs::write(
+            &test_file,
+            "# Test\n\n- High task #TODO @priority(high)\n- Low task #TODO @priority(low)\n- High again #TODO @priority(high)\n",
+        )
+        .unwrap();
+
+        let config = AgendaConfig::new(test_vault.clone());
+
+        let result = tasks_grep_property(&config, "priority=high").unwrap();
+
+        assert!(result.contains("High task"));
+        assert!(result.contains("High again"));
+        assert!(!result.contains("Low task"));
+
+        std::fs::remove_dir_all(&test_vault).ok();
+    }
 }
