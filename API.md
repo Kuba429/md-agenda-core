@@ -208,7 +208,7 @@ agenda-core backlinks "target.md"
 Append a new task to a target markdown file.
 
 ```bash
-agenda-core capture --content <TEXT> --target <TARGET> [--state <STATE>] [--property <PROPERTY>...]
+agenda-core capture --content <TEXT> --target <TARGET> [--state <STATE>] [--property <PROPERTY>...] [--tag <TAG>...]
 ```
 
 **Flags:**
@@ -217,6 +217,11 @@ agenda-core capture --content <TEXT> --target <TARGET> [--state <STATE>] [--prop
 - `--state <STATE>` (optional) - Task state (TODO, IN_PROGRESS, DONE, NEXT, WAIT, LATER)
 - `--property <PROPERTY>` (optional) - Property in `key=value` or `key(value)` format
   - Multiple properties can be provided
+- `--tag <TAG>` (optional) - Tag to add to the task
+  - Multiple tags can be provided
+
+**Output Format:**
+Task is formatted as: `* CONTENT #STATE #TAG1 #TAG2 @prop(key)`
 
 **Examples:**
 
@@ -227,11 +232,17 @@ agenda-core capture --content "New task" --target "agenda.md"
 # Add task with state
 agenda-core capture --content "Important task" --target "agenda.md" --state "IN_PROGRESS"
 
+# Add task with tags
+agenda-core capture --content "Feature task" --target "agenda.md" --tag "feature"
+
+# Add task with multiple tags
+agenda-core capture --content "Bug fix" --target "agenda.md" --tag "bug" --tag "urgent"
+
 # Add task with properties
 agenda-core capture --content "Task with due date" --target "agenda.md" --property "scheduled(2024-01-15)"
 
-# Add task with multiple properties
-agenda-core capture --content "Project task" --target "agenda.md" --property "project(alpha)" --property "priority(high)"
+# Add task with state, tags, and properties
+agenda-core capture --content "Project task" --target "agenda.md" --state "IN_PROGRESS" --tag "feature" --property "priority(high)"
 ```
 
 ---
