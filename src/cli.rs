@@ -87,6 +87,8 @@ pub enum Commands {
         state: Option<String>,
         #[arg(long, num_args = 1..)]
         property: Option<Vec<String>>,
+        #[arg(long, num_args = 1..)]
+        tag: Option<Vec<String>>,
     },
 }
 
@@ -235,7 +237,9 @@ pub fn get_output() -> Value {
             target,
             state,
             property,
+            tag,
         } => {
+            let tags: Vec<String> = tag.as_ref().map(|t| t.to_vec()).unwrap_or_default();
             let properties: std::collections::HashMap<String, String> = property
                 .as_ref()
                 .map(|props| {
@@ -259,7 +263,14 @@ pub fn get_output() -> Value {
                 })
                 .unwrap_or_default();
 
-            match task_capture(&config, &content, &target, state.as_deref(), &properties) {
+            match task_capture(
+                &config,
+                &content,
+                &target,
+                state.as_deref(),
+                &properties,
+                &tags,
+            ) {
                 Ok(task_id) => json!({"code":200, "message":"task captured", "taskId": task_id}),
                 Err(e) => json!({"code":400, "error": e}),
             }

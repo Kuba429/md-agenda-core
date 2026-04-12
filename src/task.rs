@@ -586,6 +586,7 @@ pub fn task_capture(
     target: &str,
     state: Option<&str>,
     properties: &std::collections::HashMap<String, String>,
+    tags: &[String],
 ) -> Result<String, String> {
     use crate::grep::TASK_STATES;
     use std::fs::File;
@@ -624,21 +625,19 @@ pub fn task_capture(
         file_content.lines().map(|s| s.to_string()).collect()
     };
 
-    let mut props_str = String::new();
+    let mut meta_parts: Vec<String> = vec![format!("#{}", resolved_state)];
+
+    for tag in tags {
+        meta_parts.push(format!("#{}", tag));
+    }
+
     let mut sorted_keys: Vec<&String> = properties.keys().collect();
     sorted_keys.sort();
     for key in sorted_keys {
-        if !props_str.is_empty() {
-            props_str.push(' ');
-        }
-        props_str.push_str(&format!("@{}({})", key, properties.get(key).unwrap()));
+        meta_parts.push(format!("@{}({})", key, properties.get(key).unwrap()));
     }
 
-    let task_line = if props_str.is_empty() {
-        format!("* {} #{}", task_content, resolved_state)
-    } else {
-        format!("* {} #{} {}", task_content, resolved_state, props_str)
-    };
+    let task_line = format!("* {} {}", task_content, meta_parts.join(" "));
 
     lines.push(task_line);
 
