@@ -8,7 +8,7 @@ use crate::backlinks::{
 };
 use crate::config::AgendaConfig;
 use crate::grep::{tasks_grep, tasks_grep_property};
-use crate::task::tasks_ids_get;
+use crate::task::{task_change_property, task_change_state, task_get_by_id, tasks_ids_get};
 
 #[test]
 fn test_integration_with_context() {
@@ -740,4 +740,129 @@ fn test_include_ancestors_root_task_unchanged() {
         root.children.len(),
         "root task children should be unchanged"
     );
+}
+
+#[test]
+fn test_change_state_updates_task() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = task_change_state(&config, "test-state-1.md:1", "IN_PROGRESS");
+    assert!(result.is_ok(), "state change should succeed");
+
+    let task = task_get_by_id(&config, "test-state-1.md:1");
+    assert_eq!(task.state, "IN_PROGRESS", "state should be IN_PROGRESS");
+    assert!(
+        task.body.contains("#IN_PROGRESS"),
+        "body should contain #IN_PROGRESS"
+    );
+
+    let _ = task_change_state(&config, "test-state-1.md:1", "TODO");
+}
+
+#[test]
+fn test_change_state_cycle() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let _ = task_change_state(&config, "test-state-2.md:1", "IN_PROGRESS");
+    let task = task_get_by_id(&config, "test-state-2.md:1");
+    assert_eq!(task.state, "IN_PROGRESS");
+
+    let _ = task_change_state(&config, "test-state-2.md:1", "DONE");
+    let task = task_get_by_id(&config, "test-state-2.md:1");
+    assert_eq!(task.state, "DONE");
+
+    let _ = task_change_state(&config, "test-state-2.md:1", "TODO");
+}
+
+#[test]
+fn test_change_state_preserves_properties() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let _ = task_change_state(&config, "test-state-3.md:1", "DONE");
+    let task = task_get_by_id(&config, "test-state-3.md:1");
+    assert_eq!(task.state, "DONE", "state should be DONE after change");
+    assert_eq!(
+        task.properties.get("scheduled"),
+        Some(&"2024-06-01".to_string()),
+        "properties should be preserved after state change"
+    );
+
+    let _ = task_change_state(&config, "test-state-3.md:1", "TODO");
+}
+
+#[test]
+fn test_change_property_add_and_retrieve() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = task_change_property(&config, "test-state-4.md:1", "priority", Some("high"));
+    assert!(result.is_ok(), "property change should succeed");
+
+    let task = task_get_by_id(&config, "test-state-4.md:1");
+    assert_eq!(
+        task.properties.get("priority"),
+        Some(&"high".to_string()),
+        "priority property should be added"
+    );
+
+    let _ = task_change_property(&config, "test-state-4.md:1", "priority", None);
+}
+
+#[test]
+fn test_change_property_update_and_retrieve() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let _ = task_change_property(
+        &config,
+        "test-state-5.md:1",
+        "scheduled",
+        Some("2025-12-25"),
+    );
+    let task = task_get_by_id(&config, "test-state-5.md:1");
+    assert_eq!(
+        task.properties.get("scheduled"),
+        Some(&"2025-12-25".to_string()),
+        "scheduled property should be updated"
+    );
+
+    let _ = task_change_property(
+        &config,
+        "test-state-5.md:1",
+        "scheduled",
+        Some("2024-06-01"),
+    );
+}
+
+#[test]
+fn test_change_property_remove_and_retrieve() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let _ = task_change_property(&config, "test-state-6.md:1", "scheduled", None);
+    let task = task_get_by_id(&config, "test-state-6.md:1");
+    assert!(
+        !task.properties.contains_key("scheduled"),
+        "scheduled property should be removed"
+    );
+
+    let _ = task_change_property(
+        &config,
+        "test-state-6.md:1",
+        "scheduled",
+        Some("2024-06-01"),
+    );
+}
+
+#[test]
+fn test_change_state_returns_updated_task_via_cli() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let _ = task_change_state(&config, "test-state-7.md:1", "IN_PROGRESS");
+    let task = task_get_by_id(&config, "test-state-7.md:1");
+    assert_eq!(task.id, "test-state-7.md:1");
+    assert_eq!(task.state, "IN_PROGRESS");
+    assert!(
+        task.children.is_empty(),
+        "returned task should have no children"
+    );
+
+    let _ = task_change_state(&config, "test-state-7.md:1", "TODO");
 }

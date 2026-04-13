@@ -117,9 +117,9 @@ pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
     let task_ids = tasks_ids_get(config);
 
     let filename = task_filename_get(&task_id);
-    let lines = file_lines_get(&filename);
+    let full_path = config.vault_dir.join(&filename);
+    let lines = file_lines_get(full_path.to_string_lossy().as_ref());
     task_get_from_lines(task_id, &lines, &task_ids).expect("HANDLE THIS - RETURN OPTION")
-    // TODO:
 }
 
 pub fn task_parent_get(config: &AgendaConfig, child_id: String) -> Option<Task> {
@@ -489,10 +489,15 @@ pub fn task_add(config: &AgendaConfig, content: &str, parent: Option<&str>) {
     }
 }
 
-pub fn task_change_state(task_id: &str, new_state: &str) -> Result<(), String> {
+pub fn task_change_state(
+    config: &AgendaConfig,
+    task_id: &str,
+    new_state: &str,
+) -> Result<(), String> {
     let filename = task_filename_get(task_id);
+    let full_path = config.vault_dir.join(&filename);
     let line_nr = task_line_get(task_id);
-    let mut lines = file_lines_get(&filename);
+    let mut lines = file_lines_get(full_path.to_string_lossy().as_ref());
 
     if line_nr == 0 || line_nr > lines.len() {
         return Err("Invalid line number".to_string());
@@ -520,7 +525,7 @@ pub fn task_change_state(task_id: &str, new_state: &str) -> Result<(), String> {
     }
 
     lines[line_nr - 1] = updated_line;
-    let mut file = File::create(&filename).map_err(|e| e.to_string())?;
+    let mut file = File::create(&full_path).map_err(|e| e.to_string())?;
     for l in lines {
         writeln!(file, "{}", l).map_err(|e| e.to_string())?;
     }
@@ -528,10 +533,16 @@ pub fn task_change_state(task_id: &str, new_state: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn task_change_property(task_id: &str, key: &str, value: Option<&str>) -> Result<(), String> {
+pub fn task_change_property(
+    config: &AgendaConfig,
+    task_id: &str,
+    key: &str,
+    value: Option<&str>,
+) -> Result<(), String> {
     let filename = task_filename_get(task_id);
+    let full_path = config.vault_dir.join(&filename);
     let line_nr = task_line_get(task_id);
-    let mut lines = file_lines_get(&filename);
+    let mut lines = file_lines_get(full_path.to_string_lossy().as_ref());
 
     if line_nr == 0 || line_nr > lines.len() {
         return Err("Invalid line number".to_string());
@@ -572,7 +583,7 @@ pub fn task_change_property(task_id: &str, key: &str, value: Option<&str>) -> Re
 
     lines[line_nr - 1] = format!("{}{}", indent, new_content);
 
-    let mut file = File::create(&filename).map_err(|e| e.to_string())?;
+    let mut file = File::create(&full_path).map_err(|e| e.to_string())?;
     for l in lines {
         writeln!(file, "{}", l).map_err(|e| e.to_string())?;
     }

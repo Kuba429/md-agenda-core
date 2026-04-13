@@ -431,16 +431,26 @@ fn handle_add(config: &AgendaConfig, content: &str, task_id: Option<&str>) -> Va
     json!({"code": 200, "message": "task added"})
 }
 
-fn handle_change(task_id: &str, state: Option<&str>, property: Option<&Vec<String>>) -> Value {
+fn handle_change(
+    config: &AgendaConfig,
+    task_id: &str,
+    state: Option<&str>,
+    property: Option<&Vec<String>>,
+) -> Value {
     if let Some(s) = state {
-        let _ = task_change_state(task_id, s);
+        if let Err(e) = task_change_state(config, task_id, s) {
+            return json!({"code": 400, "error": e});
+        }
     }
     if let Some(prop) = property {
         let key = &prop[0];
         let value = if prop.len() > 1 { Some(&prop[1]) } else { None };
-        let _ = task_change_property(task_id, key, value.cloned().as_deref());
+        if let Err(e) = task_change_property(config, task_id, key, value.cloned().as_deref()) {
+            return json!({"code": 400, "error": e});
+        }
     }
-    json!({"code": 200, "message": "task changed"})
+    let updated = task_get_by_id(config, task_id);
+    json!({"code": 200, "task": updated})
 }
 
 fn handle_capture(
@@ -529,7 +539,7 @@ pub fn get_output() -> Value {
             task_id,
             state,
             property,
-        } => handle_change(task_id, state.as_deref(), property.as_ref()),
+        } => handle_change(&config, task_id, state.as_deref(), property.as_ref()),
         Commands::Backlinks { target } => {
             run_backlinks(&config, target.as_deref());
             json!({"code": 200, "message": "backlinks generated"})
