@@ -44,9 +44,6 @@ agenda-core get [FLAGS]
   - `state` - Sort by task state
   - Property names (e.g., `scheduled`, `priority`, `due`)
   - Multiple criteria: if first is equal, compare using second, etc.
-- `--ancestors` - Replace each task with its root ancestor
-  - Each task is replaced with the root task of its ancestry tree
-  - The root task includes all children in the tree
 - `--include-children` - Include all children of matched tasks in the tree
   - Children are collected AFTER tasks are filtered by any given filter
   - All children are included regardless of their state
@@ -105,12 +102,6 @@ agenda-core get --sort priority
 agenda-core get --sort scheduled
 agenda-core get --sort priority state
 agenda-core get --sort state scheduled
-
-# Get task with ancestry tree
-agenda-core get --task-id "nested.md:5" --ancestors
-
-# Get tasks with ancestry tree for all tasks matching filter
-agenda-core get --tag "bug" --ancestors
 ```
 
 ---
@@ -297,29 +288,7 @@ Grouped tasks:
 }
 ```
 
-Tasks with ancestry:
-
-```json
-{
-  "tasks": [
-    {"id": "nested.md:3", "content": "Root task", "children": [...], ...},
-    {"id": "nested.md:4", "content": "Child task", "children": [...], ...},
-    {"id": "nested.md:5", "content": "Grandchild task", "children": [...], ...}
-  ]
-}
 ```
-
-With `--ancestors` flag, child tasks are replaced with their root:
-
-```json
-{
-  "tasks": [
-    {"id": "nested.md:3", "content": "Root task", "children": [{"id": "nested.md:4", "content": "Child task", ...}], ...}
-  ]
-}
-```
-
-## Error Handling
 
 Errors return non-200 code or error messages:
 
