@@ -59,6 +59,8 @@ pub enum Commands {
         sort: Option<Vec<String>>,
         #[arg(long)]
         ancestors: bool,
+        #[arg(long)]
+        include_children: bool,
     },
     Set {
         #[arg(short, long)]
@@ -125,6 +127,7 @@ pub fn get_output() -> Value {
             state,
             sort,
             ancestors,
+            include_children,
         } => {
             fn get_task_ancestors(config: &AgendaConfig, task_id: &str) -> Vec<Task> {
                 let mut ancestors: Vec<Task> = vec![];
@@ -182,6 +185,59 @@ pub fn get_output() -> Value {
                 }
 
                 ancestors
+            }
+
+            fn get_task_children(config: &AgendaConfig, task_id: &str) -> Vec<Task> {
+                use crate::task::Task;
+
+                let filename = task_filename_get(task_id);
+                let full_path = config.vault_dir.join(&filename);
+                let line_nr = task_line_get(task_id);
+                let lines = file_lines_get(full_path.to_string_lossy().as_ref());
+
+                if line_nr == 0 || line_nr > lines.len() {
+                    return vec![];
+                }
+
+                let current_line = &lines[line_nr - 1];
+                let current_indent = current_line.chars().take_while(|c| *c == ' ').count();
+
+                let mut children = vec![];
+                let mut i = line_nr;
+
+                while i < lines.len() {
+                    let next_line = &lines[i];
+                    let trimmed = next_line.trim();
+
+                    if trimmed.starts_with('#') {
+                        break;
+                    }
+
+                    if !trimmed.starts_with("- ")
+                        && !trimmed.starts_with("* ")
+                        && !trimmed.starts_with("+ ")
+                    {
+                        i += 1;
+                        continue;
+                    }
+
+                    let next_indent = next_line.chars().take_while(|c| *c == ' ').count();
+                    if next_indent <= current_indent {
+                        break;
+                    }
+
+                    let child_id = format!("{}:{}", filename, i + 1);
+                    let child = Task::from_string(next_line, &child_id);
+                    let grandchildren = get_task_children(config, &child_id);
+                    children.push(Task {
+                        children: grandchildren,
+                        ..child
+                    });
+
+                    i += 1;
+                }
+
+                children
             }
 
             if *ancestors && task_id.is_none() {
@@ -357,7 +413,28 @@ pub fn get_output() -> Value {
                     }
                 }
 
-                json!(tasks)
+                if *include_children {
+                    let original_ids: std::collections::HashSet<String> =
+                        tasks.iter().map(|t| t.id.clone()).collect();
+
+                    let mut tasks_with_children: Vec<Task> = vec![];
+
+                    for mut task in tasks {
+                        task.children = vec![];
+                        let children = get_task_children(&config, &task.id);
+                        task.children = children;
+                        tasks_with_children.push(task);
+                    }
+
+                    let final_tasks: Vec<Task> = tasks_with_children
+                        .into_iter()
+                        .filter(|t| original_ids.contains(&t.id))
+                        .collect();
+
+                    json!(final_tasks)
+                } else {
+                    json!(tasks)
+                }
             }
         }
         Commands::Set { id, line } => {
