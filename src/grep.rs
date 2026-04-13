@@ -382,7 +382,11 @@ pub fn tasks_grep_property(
         let parts: Vec<&str> = property.splitn(2, '=').collect();
         let key = parts[0];
         let value = parts[1];
-        format!(r"@{}\({}\)", regex::escape(key), regex::escape(value))
+        format!(
+            r"@{}\({}(?:T[^)]*)?\)",
+            regex::escape(key),
+            regex::escape(value)
+        )
     } else {
         format!("@{}\\([^)]+\\)", regex::escape(property))
     };

@@ -898,3 +898,43 @@ fn test_include_ancestors_deduplicates_child_in_results() {
         "root should be the parent"
     );
 }
+
+#[test]
+fn test_property_date_matches_datetime() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = tasks_grep_property(&config, "scheduled=2026-04-13").unwrap();
+
+    assert!(
+        result.contains("test-date-filter.md:1"),
+        "should find task with date-only scheduled"
+    );
+    assert!(
+        result.contains("test-date-filter.md:2"),
+        "should find task with datetime scheduled when filtering by date only"
+    );
+    assert!(
+        !result.contains("test-date-filter.md:3"),
+        "should NOT find task with different date"
+    );
+}
+
+#[test]
+fn test_property_date_filter_in_memory() {
+    use crate::task::{tasks_filter_by_property, tasks_get};
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    let tasks = tasks_get(&config);
+
+    let filtered = tasks_filter_by_property(&tasks, "scheduled", Some("2026-04-13"));
+
+    let date_only = filtered.iter().find(|t| t.id == "test-date-filter.md:1");
+    let with_time = filtered.iter().find(|t| t.id == "test-date-filter.md:2");
+    let different = filtered.iter().find(|t| t.id == "test-date-filter.md:3");
+
+    assert!(date_only.is_some(), "date-only task should match");
+    assert!(
+        with_time.is_some(),
+        "datetime task should match when filtering by date"
+    );
+    assert!(different.is_none(), "different date should not match");
+}
