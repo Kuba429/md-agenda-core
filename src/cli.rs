@@ -184,7 +184,7 @@ fn collect_child_ids(task: &Task, ids: &mut HashSet<String>) {
     }
 }
 
-fn get_task_ancestors(config: &AgendaConfig, task: &Task) -> Task {
+pub(crate) fn get_task_ancestors(config: &AgendaConfig, task: &Task) -> Task {
     let filename = task_filename_get(&task.id);
     let full_path = config.vault_dir.join(&filename);
     let lines = file_lines_get(full_path.to_string_lossy().as_ref());

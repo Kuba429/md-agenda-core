@@ -656,3 +656,88 @@ fn test_property_filter_includes_real_tasks_with_property() {
         "should find real task with #TODO and @scheduled"
     );
 }
+
+#[test]
+fn test_include_ancestors_builds_path_to_root() {
+    use crate::cli::get_task_ancestors;
+    use crate::task::tasks_get;
+
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    let tasks = tasks_get(&config);
+
+    let grandchild = tasks
+        .iter()
+        .find(|t| t.id == "test-ancestry-path.md:3")
+        .expect("grandchild not found");
+    let rooted = get_task_ancestors(&config, grandchild);
+
+    assert_eq!(
+        rooted.id, "test-ancestry-path.md:1",
+        "root should be deep root"
+    );
+    assert_eq!(
+        rooted.children.len(),
+        1,
+        "root should have exactly one child (the ancestry path)"
+    );
+    assert_eq!(
+        rooted.children[0].id, "test-ancestry-path.md:2",
+        "child should be deep child"
+    );
+    assert_eq!(
+        rooted.children[0].children.len(),
+        1,
+        "deep child should have exactly one child"
+    );
+    assert_eq!(
+        rooted.children[0].children[0].id, "test-ancestry-path.md:3",
+        "grandchild should be at leaf"
+    );
+}
+
+#[test]
+fn test_include_ancestors_no_siblings_in_path() {
+    use crate::cli::get_task_ancestors;
+    use crate::task::tasks_get;
+
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    let tasks = tasks_get(&config);
+
+    let grandchild = tasks
+        .iter()
+        .find(|t| t.id == "test-ancestry-path.md:3")
+        .expect("grandchild not found");
+    let rooted = get_task_ancestors(&config, grandchild);
+
+    let deep_child = &rooted.children[0];
+    let has_sibling = deep_child
+        .children
+        .iter()
+        .any(|c| c.id == "test-ancestry-path.md:4");
+    assert!(!has_sibling, "ancestry path should NOT include siblings");
+}
+
+#[test]
+fn test_include_ancestors_root_task_unchanged() {
+    use crate::cli::get_task_ancestors;
+    use crate::task::tasks_get;
+
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    let tasks = tasks_get(&config);
+
+    let root = tasks
+        .iter()
+        .find(|t| t.id == "test-ancestry-path.md:1")
+        .expect("root not found");
+    let rooted = get_task_ancestors(&config, root);
+
+    assert_eq!(
+        rooted.id, "test-ancestry-path.md:1",
+        "root task should remain itself"
+    );
+    assert_eq!(
+        rooted.children.len(),
+        root.children.len(),
+        "root task children should be unchanged"
+    );
+}
