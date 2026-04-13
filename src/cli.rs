@@ -132,36 +132,44 @@ fn get_task_children(config: &AgendaConfig, task_id: &str) -> Vec<Task> {
             break;
         }
 
-        if !trimmed.starts_with("- ") && !trimmed.starts_with("* ") && !trimmed.starts_with("+ ") {
-            i += 1;
-            continue;
-        }
-
         let next_indent = next_line.chars().take_while(|c| *c == ' ').count();
         if next_indent <= current_indent {
             break;
         }
 
-        if !trimmed.contains("#TODO")
-            && !trimmed.contains("#IN_PROGRESS")
-            && !trimmed.contains("#DONE")
-            && !trimmed.contains("#NEXT")
-            && !trimmed.contains("#WAIT")
-            && !trimmed.contains("#LATER")
-        {
+        let is_bullet =
+            trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ");
+        let has_state = trimmed.contains("#TODO")
+            || trimmed.contains("#IN_PROGRESS")
+            || trimmed.contains("#DONE")
+            || trimmed.contains("#NEXT")
+            || trimmed.contains("#WAIT")
+            || trimmed.contains("#LATER");
+
+        if is_bullet && has_state {
+            let child_id = format!("{}:{}", filename, i + 1);
+            let child = Task::from_string(next_line, &child_id);
+            let grandchildren = get_task_children(config, &child_id);
+            children.push(Task {
+                children: grandchildren,
+                ..child
+            });
+
+            let child_indent = next_indent;
             i += 1;
-            continue;
+            while i < lines.len() {
+                let line = &lines[i];
+                if line.trim().starts_with('#') {
+                    break;
+                }
+                if line.chars().take_while(|c| *c == ' ').count() <= child_indent {
+                    break;
+                }
+                i += 1;
+            }
+        } else {
+            i += 1;
         }
-
-        let child_id = format!("{}:{}", filename, i + 1);
-        let child = Task::from_string(next_line, &child_id);
-        let grandchildren = get_task_children(config, &child_id);
-        children.push(Task {
-            children: grandchildren,
-            ..child
-        });
-
-        i += 1;
     }
 
     children
