@@ -866,3 +866,35 @@ fn test_change_state_returns_updated_task_via_cli() {
 
     let _ = task_change_state(&config, "test-state-7.md:1", "TODO");
 }
+
+#[test]
+fn test_include_ancestors_deduplicates_child_in_results() {
+    use crate::cli::{collect_child_ids, get_task_ancestors, merge_task_trees};
+    use crate::task::task_get_by_id;
+    use std::collections::HashSet;
+
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let parent = task_get_by_id(&config, "test-ancestor-dedup.md:1");
+    let child = task_get_by_id(&config, "test-ancestor-dedup.md:4");
+
+    let rooted_parent = get_task_ancestors(&config, &parent);
+    let rooted_child = get_task_ancestors(&config, &child);
+
+    let merged = merge_task_trees(vec![rooted_parent, rooted_child]);
+
+    let mut non_roots: HashSet<String> = HashSet::new();
+    for root in &merged {
+        collect_child_ids(root, &mut non_roots);
+    }
+    let deduped: Vec<_> = merged
+        .into_iter()
+        .filter(|t| !non_roots.contains(&t.id))
+        .collect();
+
+    assert_eq!(deduped.len(), 1, "should have exactly one root after dedup");
+    assert_eq!(
+        deduped[0].id, "test-ancestor-dedup.md:1",
+        "root should be the parent"
+    );
+}

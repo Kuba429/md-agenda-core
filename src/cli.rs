@@ -177,7 +177,7 @@ fn get_task_children(config: &AgendaConfig, task_id: &str) -> Vec<Task> {
     children
 }
 
-fn collect_child_ids(task: &Task, ids: &mut HashSet<String>) {
+pub(crate) fn collect_child_ids(task: &Task, ids: &mut HashSet<String>) {
     for child in &task.children {
         ids.insert(child.id.clone());
         collect_child_ids(child, ids);
@@ -194,8 +194,6 @@ pub(crate) fn get_task_ancestors(config: &AgendaConfig, task: &Task) -> Task {
         return task.clone();
     }
 
-    let task_ids = crate::task::tasks_ids_get(config);
-
     let current_line = &lines[line_nr - 1];
     let current_indent = current_line.chars().take_while(|c| *c == ' ').count();
 
@@ -209,16 +207,15 @@ pub(crate) fn get_task_ancestors(config: &AgendaConfig, task: &Task) -> Task {
             break;
         }
 
-        let indent = line.chars().take_while(|c| *c == ' ').count();
-
-        if indent >= current_indent {
-            continue;
-        }
-
         if let Some(&(last_indent, _, _)) = ancestor_stack.last() {
-            if last_indent <= indent {
+            if last_indent <= line.chars().take_while(|c| *c == ' ').count() {
                 continue;
             }
+        }
+
+        let indent = line.chars().take_while(|c| *c == ' ').count();
+        if indent >= current_indent {
+            continue;
         }
 
         let is_bullet =
@@ -232,9 +229,7 @@ pub(crate) fn get_task_ancestors(config: &AgendaConfig, task: &Task) -> Task {
 
         if is_bullet && has_state {
             let ancestor_id = format!("{}:{}", filename, i + 1);
-            if task_ids.contains(&ancestor_id) {
-                ancestor_stack.push((indent, ancestor_id.clone(), line.clone()));
-            }
+            ancestor_stack.push((indent, ancestor_id, line.clone()));
         }
     }
 
@@ -245,9 +240,10 @@ pub(crate) fn get_task_ancestors(config: &AgendaConfig, task: &Task) -> Task {
     let mut result = task.clone();
 
     for (_, ancestor_id, ancestor_line) in ancestor_stack {
-        let mut ancestor = Task::from_string(&ancestor_line, &ancestor_id);
-        ancestor.children = vec![result];
-        result = ancestor;
+        let ancestor = Task::from_string(&ancestor_line, &ancestor_id);
+        let mut wrapped = ancestor;
+        wrapped.children = vec![result];
+        result = wrapped;
     }
 
     result
@@ -260,7 +256,7 @@ fn line_number_from_id(id: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn merge_task_trees(tasks: Vec<Task>) -> Vec<Task> {
+pub(crate) fn merge_task_trees(tasks: Vec<Task>) -> Vec<Task> {
     let mut root_map: std::collections::HashMap<String, Task> = std::collections::HashMap::new();
     let mut root_order: Vec<String> = Vec::new();
 
@@ -405,6 +401,15 @@ fn handle_get_filtered_tasks(
             tasks_with_ancestors.push(rooted);
         }
         tasks = merge_task_trees(tasks_with_ancestors);
+
+        let mut non_roots: HashSet<String> = HashSet::new();
+        for task in &tasks {
+            collect_child_ids(task, &mut non_roots);
+        }
+        tasks = tasks
+            .into_iter()
+            .filter(|t| !non_roots.contains(&t.id))
+            .collect();
     }
 
     if include_children && !include_ancestors {
