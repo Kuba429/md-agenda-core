@@ -434,21 +434,17 @@ pub fn get_output() -> Value {
                         tasks_with_children.push(task);
                     }
 
-                    fn collect_all_child_ids(task: &Task) -> std::collections::HashSet<String> {
-                        let mut ids = std::collections::HashSet::new();
+                    fn collect_child_ids(task: &Task, ids: &mut std::collections::HashSet<String>) {
                         for child in &task.children {
                             ids.insert(child.id.clone());
-                            let child_ids = collect_all_child_ids(child);
-                            ids.extend(child_ids);
+                            collect_child_ids(child, ids);
                         }
-                        ids
                     }
 
                     let mut non_roots: std::collections::HashSet<String> =
                         std::collections::HashSet::new();
                     for task in &tasks_with_children {
-                        let child_ids = collect_all_child_ids(task);
-                        non_roots.extend(child_ids);
+                        collect_child_ids(task, &mut non_roots);
                     }
 
                     let final_tasks: Vec<Task> = tasks_with_children
