@@ -226,6 +226,17 @@ pub fn get_output() -> Value {
                         break;
                     }
 
+                    if !trimmed.contains("#TODO")
+                        && !trimmed.contains("#IN_PROGRESS")
+                        && !trimmed.contains("#DONE")
+                        && !trimmed.contains("#NEXT")
+                        && !trimmed.contains("#WAIT")
+                        && !trimmed.contains("#LATER")
+                    {
+                        i += 1;
+                        continue;
+                    }
+
                     let child_id = format!("{}:{}", filename, i + 1);
                     let child = Task::from_string(next_line, &child_id);
                     let grandchildren = get_task_children(config, &child_id);
