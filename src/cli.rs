@@ -59,6 +59,8 @@ pub enum Commands {
         sort: Option<Vec<String>>,
         #[arg(long)]
         include_children: bool,
+        #[arg(long)]
+        include_ancestors: bool,
     },
     Set {
         #[arg(short, long)]
@@ -182,6 +184,101 @@ fn collect_child_ids(task: &Task, ids: &mut HashSet<String>) {
     }
 }
 
+fn get_task_ancestors(config: &AgendaConfig, task: &Task) -> Task {
+    let filename = task_filename_get(&task.id);
+    let full_path = config.vault_dir.join(&filename);
+    let lines = file_lines_get(full_path.to_string_lossy().as_ref());
+    let line_nr = task_line_get(&task.id);
+
+    if line_nr == 0 || line_nr > lines.len() {
+        return task.clone();
+    }
+
+    let task_ids = crate::task::tasks_ids_get(config);
+
+    let current_line = &lines[line_nr - 1];
+    let current_indent = current_line.chars().take_while(|c| *c == ' ').count();
+
+    let mut ancestor_stack: Vec<(usize, String, String)> = Vec::new();
+
+    for i in (0..line_nr - 1).rev() {
+        let line = &lines[i];
+        let trimmed = line.trim();
+
+        if trimmed.starts_with('#') {
+            break;
+        }
+
+        let indent = line.chars().take_while(|c| *c == ' ').count();
+
+        if indent >= current_indent {
+            continue;
+        }
+
+        if let Some(&(last_indent, _, _)) = ancestor_stack.last() {
+            if last_indent <= indent {
+                continue;
+            }
+        }
+
+        let is_bullet =
+            trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ");
+        let has_state = trimmed.contains("#TODO")
+            || trimmed.contains("#IN_PROGRESS")
+            || trimmed.contains("#DONE")
+            || trimmed.contains("#NEXT")
+            || trimmed.contains("#WAIT")
+            || trimmed.contains("#LATER");
+
+        if is_bullet && has_state {
+            let ancestor_id = format!("{}:{}", filename, i + 1);
+            if task_ids.contains(&ancestor_id) {
+                ancestor_stack.push((indent, ancestor_id.clone(), line.clone()));
+            }
+        }
+    }
+
+    if ancestor_stack.is_empty() {
+        return task.clone();
+    }
+
+    let mut result = task.clone();
+
+    for (_, ancestor_id, ancestor_line) in ancestor_stack {
+        let mut ancestor = Task::from_string(&ancestor_line, &ancestor_id);
+        ancestor.children = vec![result];
+        result = ancestor;
+    }
+
+    result
+}
+
+fn merge_task_trees(tasks: Vec<Task>) -> Vec<Task> {
+    let mut root_map: std::collections::HashMap<String, Task> = std::collections::HashMap::new();
+
+    for task in tasks {
+        if let Some(existing) = root_map.get_mut(&task.id) {
+            merge_children(existing, task.children);
+        } else {
+            root_map.insert(task.id.clone(), task);
+        }
+    }
+
+    let mut roots: Vec<Task> = root_map.into_values().collect();
+    roots.sort_by(|a, b| a.id.cmp(&b.id));
+    roots
+}
+
+fn merge_children(parent: &mut Task, new_children: Vec<Task>) {
+    for child in new_children {
+        if let Some(existing) = parent.children.iter_mut().find(|c| c.id == child.id) {
+            merge_children(existing, child.children);
+        } else {
+            parent.children.push(child);
+        }
+    }
+}
+
 fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
     json!({ "task": task_get_by_id(config, id) })
 }
@@ -235,6 +332,7 @@ fn handle_get_filtered_tasks(
     property: &Option<Vec<String>>,
     sort: &Option<Vec<String>>,
     include_children: bool,
+    include_ancestors: bool,
 ) -> Value {
     let repo = MarkdownTaskRepository::new(config.clone());
 
@@ -280,27 +378,32 @@ fn handle_get_filtered_tasks(
     }
 
     if include_children {
-        let mut tasks_with_children: Vec<Task> = vec![];
-        for mut task in tasks {
-            let children = get_task_children(config, &task.id);
-            task.children = children;
-            tasks_with_children.push(task);
+        for task in &mut tasks {
+            task.children = get_task_children(config, &task.id);
         }
+    }
 
+    if include_ancestors {
+        let mut tasks_with_ancestors: Vec<Task> = vec![];
+        for task in &tasks {
+            let rooted = get_task_ancestors(config, task);
+            tasks_with_ancestors.push(rooted);
+        }
+        tasks = merge_task_trees(tasks_with_ancestors);
+    }
+
+    if include_children && !include_ancestors {
         let mut non_roots: HashSet<String> = HashSet::new();
-        for task in &tasks_with_children {
+        for task in &tasks {
             collect_child_ids(task, &mut non_roots);
         }
-
-        let final_tasks: Vec<Task> = tasks_with_children
+        tasks = tasks
             .into_iter()
             .filter(|t| !non_roots.contains(&t.id))
             .collect();
-
-        json!(final_tasks)
-    } else {
-        json!(tasks)
     }
+
+    json!(tasks)
 }
 
 fn handle_set(id: &str, line: &str) -> Value {
@@ -380,6 +483,7 @@ pub fn get_output() -> Value {
             state,
             sort,
             include_children,
+            include_ancestors,
         } => {
             if let Some(id) = task_id {
                 handle_get_by_id(&config, id)
@@ -400,6 +504,7 @@ pub fn get_output() -> Value {
                     property,
                     sort,
                     *include_children,
+                    *include_ancestors,
                 )
             }
         }
