@@ -47,6 +47,10 @@ agenda-core get [FLAGS]
 - `--ancestors` - Replace each task with its root ancestor
   - Each task is replaced with the root task of its ancestry tree
   - The root task includes all children in the tree
+- `--include-children` - Include all children of matched tasks in the tree
+  - Children are collected AFTER tasks are filtered by any given filter
+  - All children are included regardless of their state
+  - Builds complete children tree for each task
 
 **Examples:**
 
