@@ -596,3 +596,63 @@ fn test_scenario_15_property_key_value_priority() {
         "should NOT find low priority task"
     );
 }
+
+#[test]
+fn test_property_filter_excludes_non_task_bullets() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = tasks_grep_property(&config, "scheduled").unwrap();
+
+    assert!(
+        !result.contains("prop-test.md:1"),
+        "should NOT find non-task bullet without state tag (line 1)"
+    );
+    assert!(
+        !result.contains("prop-test.md:2"),
+        "should NOT find non-task bullet without state tag (line 2)"
+    );
+    assert!(
+        !result.contains("prop-test.md:3"),
+        "should NOT find non-task bullet without state tag (line 3)"
+    );
+    assert!(
+        !result.contains("prop-test.md:5"),
+        "should NOT find non-task bullet without state tag (line 5)"
+    );
+    assert!(
+        !result.contains("prop-test.md:6"),
+        "should NOT find non-task bullet without state tag (line 6)"
+    );
+}
+
+#[test]
+fn test_property_filter_excludes_non_task_bullets_simple() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = tasks_grep_property(&config, "scheduled").unwrap();
+
+    assert!(
+        !result.contains("prop-test-simple.md:1"),
+        "should NOT find non-task bullet with @scheduled but no state tag"
+    );
+    assert!(
+        !result.contains("prop-test-simple.md:2"),
+        "should NOT find non-task bullet with @scheduled and #foo (non-state tag)"
+    );
+    assert!(
+        !result.contains("prop-test-simple.md:3"),
+        "should NOT find non-task bullet with @scheduled but no state tag"
+    );
+}
+
+#[test]
+fn test_property_filter_includes_real_tasks_with_property() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = tasks_grep_property(&config, "scheduled=2024-01-01").unwrap();
+
+    assert!(
+        result.contains("perf-test-1.md:3"),
+        "should find real task with #TODO and @scheduled"
+    );
+}

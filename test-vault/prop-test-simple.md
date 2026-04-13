@@ -1,3 +1,3 @@
 - A @scheduled(abc)
-- B @scheduled(xyz)
+- B @scheduled(xyz) #foo
 - C @scheduled(abc)

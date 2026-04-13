@@ -432,15 +432,17 @@ pub fn tasks_grep_property(
         .par_iter()
         .map(|(filename, tasks)| {
             let full_path = Path::new(&vault_str).join(filename);
-            let backlink_start_line = if let Ok(content) = std::fs::read_to_string(&full_path) {
-                content
-                    .lines()
-                    .enumerate()
-                    .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
-                    .map(|(i, _)| i + 1)
-            } else {
-                None
-            };
+            let (backlink_start_line, file_content) =
+                if let Ok(content) = std::fs::read_to_string(&full_path) {
+                    let bl_start = content
+                        .lines()
+                        .enumerate()
+                        .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
+                        .map(|(i, _)| i + 1);
+                    (bl_start, Some(content))
+                } else {
+                    (None, None)
+                };
 
             tasks
                 .iter()
@@ -449,11 +451,25 @@ pub fn tasks_grep_property(
                         Some(bl_start) => *line_nr < bl_start,
                         None => true,
                     };
-                    if include {
-                        Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
-                    } else {
-                        None
+                    if !include {
+                        return None;
                     }
+
+                    let line_content = file_content
+                        .as_ref()
+                        .and_then(|c| c.lines().nth(*line_nr - 1));
+
+                    if let Some(line) = line_content {
+                        let has_valid_state = TASK_STATES
+                            .iter()
+                            .any(|s| line.contains(&format!("#{}", s)));
+
+                        if !has_valid_state {
+                            return None;
+                        }
+                    }
+
+                    Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
                 })
                 .collect()
         })
