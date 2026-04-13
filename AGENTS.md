@@ -33,6 +33,10 @@ When add new feature:
    * ALWAYS commit after feature or tests
    * Do not ask user
    * Just commit
+   * Commit message format: `verb: namespace - short description`
+     * Verbs: `added:`, `fixed:`, `removed:`, `changed:`
+     * Namespace: symbolic module area like `cli`, `tasks`, `grep`, `backlinks`, `tests`
+     * Examples: `changed: tasks - property syntax`, `fixed: grep - case sensitivity bug`, `added: cli - include children flag`
 
 ## Important: ALWAYS commit after completing a task
 
