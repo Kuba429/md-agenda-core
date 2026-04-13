@@ -425,9 +425,6 @@ pub fn get_output() -> Value {
                 }
 
                 if *include_children {
-                    let original_ids: std::collections::HashSet<String> =
-                        tasks.iter().map(|t| t.id.clone()).collect();
-
                     let mut tasks_with_children: Vec<Task> = vec![];
 
                     for mut task in tasks {
@@ -437,9 +434,26 @@ pub fn get_output() -> Value {
                         tasks_with_children.push(task);
                     }
 
+                    fn collect_all_child_ids(task: &Task) -> std::collections::HashSet<String> {
+                        let mut ids = std::collections::HashSet::new();
+                        for child in &task.children {
+                            ids.insert(child.id.clone());
+                            let child_ids = collect_all_child_ids(child);
+                            ids.extend(child_ids);
+                        }
+                        ids
+                    }
+
+                    let mut non_roots: std::collections::HashSet<String> =
+                        std::collections::HashSet::new();
+                    for task in &tasks_with_children {
+                        let child_ids = collect_all_child_ids(task);
+                        non_roots.extend(child_ids);
+                    }
+
                     let final_tasks: Vec<Task> = tasks_with_children
                         .into_iter()
-                        .filter(|t| original_ids.contains(&t.id))
+                        .filter(|t| !non_roots.contains(&t.id))
                         .collect();
 
                     json!(final_tasks)
