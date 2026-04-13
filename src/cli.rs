@@ -253,20 +253,30 @@ pub(crate) fn get_task_ancestors(config: &AgendaConfig, task: &Task) -> Task {
     result
 }
 
+fn line_number_from_id(id: &str) -> usize {
+    id.rsplitn(2, ':')
+        .next()
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
 fn merge_task_trees(tasks: Vec<Task>) -> Vec<Task> {
     let mut root_map: std::collections::HashMap<String, Task> = std::collections::HashMap::new();
+    let mut root_order: Vec<String> = Vec::new();
 
     for task in tasks {
         if let Some(existing) = root_map.get_mut(&task.id) {
             merge_children(existing, task.children);
         } else {
+            root_order.push(task.id.clone());
             root_map.insert(task.id.clone(), task);
         }
     }
 
-    let mut roots: Vec<Task> = root_map.into_values().collect();
-    roots.sort_by(|a, b| a.id.cmp(&b.id));
-    roots
+    root_order
+        .into_iter()
+        .filter_map(|id| root_map.remove(&id))
+        .collect()
 }
 
 fn merge_children(parent: &mut Task, new_children: Vec<Task>) {
@@ -274,7 +284,12 @@ fn merge_children(parent: &mut Task, new_children: Vec<Task>) {
         if let Some(existing) = parent.children.iter_mut().find(|c| c.id == child.id) {
             merge_children(existing, child.children);
         } else {
-            parent.children.push(child);
+            let insert_pos = parent
+                .children
+                .iter()
+                .position(|c| line_number_from_id(&c.id) > line_number_from_id(&child.id))
+                .unwrap_or(parent.children.len());
+            parent.children.insert(insert_pos, child);
         }
     }
 }
