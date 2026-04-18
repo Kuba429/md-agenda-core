@@ -98,6 +98,8 @@ agenda-core set --id <ID> [--content <TEXT>] [--state <STATE>] [--property <KEY=
 | `--state <STATE>` | Replace state tag |
 | `--property <KEY=VALUE>` | Add/update property (merge with existing) |
 | `--tag <TAG>` | Replace all non-state tags |
+| `--remove-tags` | Remove all tags from task |
+| `--remove-properties` | Remove all properties from task |
 
 ```bash
 # change content only
@@ -111,6 +113,15 @@ agenda-core set --id "agenda.md:5" --property priority=1 --property scheduled=20
 
 # replace all tags
 agenda-core set --id "agenda.md:5" --tag urgent --tag release
+
+# remove all tags (keep content, state, properties)
+agenda-core set --id "agenda.md:5" --remove-tags
+
+# remove all properties
+agenda-core set --id "agenda.md:5" --remove-properties
+
+# remove both tags and properties
+agenda-core set --id "agenda.md:5" --remove-tags --remove-properties
 
 # combine fields
 agenda-core set --id "agenda.md:5" --content "Done!" --state "DONE" --tag win --property "finished(2024-01-15)"
