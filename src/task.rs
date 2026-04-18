@@ -455,6 +455,8 @@ pub fn task_set_fields(
     state: Option<&str>,
     properties: Option<&std::collections::HashMap<String, String>>,
     tags: Option<&[String]>,
+    clear_tags: bool,
+    clear_properties: bool,
 ) -> Result<Task, String> {
     if state.is_some() && !TASK_STATES.contains(&state.unwrap()) {
         return Err(format!("Invalid state: {}", state.unwrap()));
@@ -495,13 +497,17 @@ pub fn task_set_fields(
         task.state = s.to_string();
     }
 
-    if let Some(props) = properties {
+    if clear_properties {
+        task.properties.clear();
+    } else if let Some(props) = properties {
         for (key, value) in props {
             task.properties.insert(key.clone(), value.clone());
         }
     }
 
-    if let Some(t) = tags {
+    if clear_tags {
+        task.tags.clear();
+    } else if let Some(t) = tags {
         task.tags = t.to_vec();
     }
 

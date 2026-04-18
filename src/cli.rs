@@ -75,6 +75,10 @@ pub enum Commands {
         property: Option<Vec<String>>,
         #[arg(long, num_args = 1..)]
         tag: Option<Vec<String>>,
+        #[arg(long)]
+        remove_tags: bool,
+        #[arg(long)]
+        remove_properties: bool,
     },
     Add {
         #[arg(short, long)]
@@ -442,12 +446,18 @@ fn handle_set(
     state: Option<&str>,
     property: &Option<Vec<String>>,
     tag: &Option<Vec<String>>,
+    remove_tags: bool,
+    remove_properties: bool,
 ) -> Value {
+    let has_property = property.is_some();
+    let has_tag = tag.is_some();
     let has_line = line.is_some();
     let has_fields = content.is_some()
         || state.is_some()
-        || property.is_some()
-        || tag.is_some();
+        || has_property
+        || has_tag
+        || remove_tags
+        || remove_properties;
 
     if has_line && has_fields {
         return json!({"code": 400, "error": "Cannot use --line with field arguments (--content, --state, --property, --tag). They are mutually exclusive."});
@@ -497,12 +507,10 @@ fn handle_set(
         id,
         content,
         state,
-        if properties.is_empty() {
-            None
-        } else {
-            Some(&properties)
-        },
+        if properties.is_empty() { None } else { Some(&properties) },
         tags.as_deref(),
+        remove_tags,
+        remove_properties,
     ) {
         Ok(task) => json!({"code": 200, "message": "task updated", "task": task}),
         Err(e) => json!({"code": 400, "error": e}),
@@ -623,6 +631,8 @@ pub fn get_output() -> Value {
             state,
             property,
             tag,
+            remove_tags,
+            remove_properties,
         } => handle_set(
             &config,
             id.as_deref(),
@@ -631,6 +641,8 @@ pub fn get_output() -> Value {
             state.as_deref(),
             property,
             tag,
+            *remove_tags,
+            *remove_properties,
         ),
         Commands::Add { content, task_id } => handle_add(&config, content, task_id.as_deref()),
         Commands::Change {
