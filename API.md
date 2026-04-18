@@ -72,7 +72,11 @@ agenda-core change --task-id "agenda.md:5" --property "scheduled" "2024-01-15"
 agenda-core change --task-id "agenda.md:5" --property "priority"  # removes property
 ```
 
-## `set` — Replace task line
+## `set` — Modify task line
+
+Two modes: **raw line** (replace entire line) or **field-based** (modify individual fields). They are mutually exclusive.
+
+### Raw line mode
 
 ```bash
 agenda-core set --id <ID> --line <LINE>
@@ -81,6 +85,38 @@ agenda-core set --id <ID> --line <LINE>
 ```bash
 agenda-core set --id "agenda.md:5" --line "- New content #TODO @scheduled(2024-01-15)"
 ```
+
+### Field-based mode
+
+```bash
+agenda-core set --id <ID> [--content <TEXT>] [--state <STATE>] [--property <KEY=VALUE>...] [--tag <TAG>...]
+```
+
+| Flag | Description |
+|------|-------------|
+| `--content <TEXT>` | Replace task content |
+| `--state <STATE>` | Replace state tag |
+| `--property <KEY=VALUE>` | Add/update property (merge with existing) |
+| `--tag <TAG>` | Replace all non-state tags |
+
+```bash
+# change content only
+agenda-core set --id "agenda.md:5" --content "Updated text"
+
+# change state only
+agenda-core set --id "agenda.md:5" --state "DONE"
+
+# add/update properties
+agenda-core set --id "agenda.md:5" --property priority=1 --property scheduled=2024-01-15
+
+# replace all tags
+agenda-core set --id "agenda.md:5" --tag urgent --tag release
+
+# combine fields
+agenda-core set --id "agenda.md:5" --content "Done!" --state "DONE" --tag win --property "finished(2024-01-15)"
+```
+
+If both `--line` and any field args are provided, returns `{"code": 400, "error": "Cannot use --line with field arguments..."}`.
 
 ## `capture` — Append task to file
 
@@ -122,4 +158,8 @@ Task object:
 }
 ```
 
-Mutations return `{"code": 200, "message": "..."}` on success or `{"code": 400, "error": "..."}` on failure.
+Mutations return:
+
+- `set --line`: `{"code": 200, "newLine": "..."}`
+- `set --content/--state/--property/--tag`: `{"code": 200, "task": {...}}`
+- others: `{"code": 200, "message": "..."}` on success or `{"code": 400, "error": "..."}` on failure.
