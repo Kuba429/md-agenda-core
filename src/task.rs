@@ -432,20 +432,108 @@ pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
         .collect()
 }
 
-pub fn task_line_set(id: String, line: String) -> String {
-    let filename = task_filename_get(&id);
+pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> String {
+    let filename = task_filename_get(id);
+    let full_path = config.vault_dir.join(&filename);
+    let line_nr = task_line_get(id);
+    let mut lines = file_lines_get(full_path.to_string_lossy().as_ref());
 
-    let line_nr = task_line_get(&id);
-    let mut lines = file_lines_get(&filename);
+    lines[line_nr - 1] = line.to_string();
 
-    lines[line_nr - 1] = line;
-
-    let mut file = File::create(&filename).unwrap();
-    for line in lines {
-        writeln!(file, "{}", line).unwrap();
+    let mut file = File::create(&full_path).unwrap();
+    for l in &lines {
+        writeln!(file, "{}", l).unwrap();
     }
 
-    "dobre pomaranczowe".to_string()
+    lines[line_nr - 1].clone()
+}
+
+pub fn task_set_fields(
+    config: &AgendaConfig,
+    task_id: &str,
+    content: Option<&str>,
+    state: Option<&str>,
+    properties: Option<&std::collections::HashMap<String, String>>,
+    tags: Option<&[String]>,
+) -> Result<Task, String> {
+    if state.is_some() && !TASK_STATES.contains(&state.unwrap()) {
+        return Err(format!("Invalid state: {}", state.unwrap()));
+    }
+
+    let filename = task_filename_get(task_id);
+    let full_path = config.vault_dir.join(&filename);
+    let line_nr = task_line_get(task_id);
+    let mut lines = file_lines_get(full_path.to_string_lossy().as_ref());
+
+    if line_nr == 0 || line_nr > lines.len() {
+        return Err("Invalid line number".to_string());
+    }
+
+    let original_line = &lines[line_nr - 1];
+
+    let indent: String = original_line
+        .chars()
+        .take_while(|c| *c == ' ')
+        .collect();
+
+    let trimmed = original_line.trim_start();
+    let bullet = if trimmed.starts_with("- ") {
+        "-"
+    } else if trimmed.starts_with("+ ") {
+        "+"
+    } else {
+        "*"
+    };
+
+    let mut task = Task::from_string(original_line, task_id);
+
+    if let Some(c) = content {
+        task.content = c.to_string();
+    }
+
+    if let Some(s) = state {
+        task.state = s.to_string();
+    }
+
+    if let Some(props) = properties {
+        for (key, value) in props {
+            task.properties.insert(key.clone(), value.clone());
+        }
+    }
+
+    if let Some(t) = tags {
+        task.tags = t.to_vec();
+    }
+
+    let mut new_line = if indent.is_empty() {
+        format!("{} #{} {}", bullet, task.state, task.content)
+    } else {
+        format!("{}{} #{} {}", indent, bullet, task.state, task.content)
+    };
+
+    let mut sorted_keys: Vec<&String> = task.properties.keys().collect();
+    sorted_keys.sort();
+    for key in sorted_keys {
+        new_line.push_str(&format!(
+            " @{}({})",
+            key,
+            task.properties.get(key).unwrap()
+        ));
+    }
+
+    for tag in &task.tags {
+        new_line.push_str(&format!(" #{}", tag));
+    }
+
+    lines[line_nr - 1] = new_line.clone();
+
+    let mut file = File::create(&full_path).map_err(|e| e.to_string())?;
+    for l in &lines {
+        writeln!(file, "{}", l).map_err(|e| e.to_string())?;
+    }
+
+    task.body = new_line;
+    Ok(task)
 }
 
 pub fn task_add(config: &AgendaConfig, content: &str, parent: Option<&str>) {

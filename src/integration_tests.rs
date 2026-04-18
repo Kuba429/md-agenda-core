@@ -8,7 +8,7 @@ use crate::backlinks::{
 };
 use crate::config::AgendaConfig;
 use crate::grep::{tasks_grep, tasks_grep_property};
-use crate::task::{task_change_property, task_change_state, task_get_by_id, tasks_ids_get};
+use crate::task::{task_change_property, task_change_state, task_get_by_id, task_set_fields, tasks_ids_get};
 
 #[test]
 fn test_integration_with_context() {
@@ -937,4 +937,157 @@ fn test_property_date_filter_in_memory() {
         "datetime task should match when filtering by date"
     );
     assert!(different.is_none(), "different date should not match");
+}
+
+#[test]
+fn test_set_fields_content_only() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = task_set_fields(
+        &config,
+        "test-set-content.md:1",
+        Some("updated task content"),
+        None,
+        None,
+        None,
+    );
+    assert!(result.is_ok(), "set fields should succeed: {:?}", result);
+
+    let task = task_get_by_id(&config, "test-set-content.md:1");
+    assert_eq!(task.content, "updated task content");
+    assert_eq!(task.state, "TODO");
+    assert_eq!(task.properties.get("scheduled"), Some(&"2024-06-01".to_string()));
+
+    let _ = task_set_fields(
+        &config,
+        "test-set-content.md:1",
+        Some("set content test"),
+        None,
+        None,
+        None,
+    );
+}
+
+#[test]
+fn test_set_fields_state_only() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let result = task_set_fields(
+        &config,
+        "test-set-state.md:1",
+        None,
+        Some("DONE"),
+        None,
+        None,
+    );
+    assert!(result.is_ok(), "set fields state should succeed: {:?}", result);
+
+    let task = task_get_by_id(&config, "test-set-state.md:1");
+    assert_eq!(task.state, "DONE");
+    assert_eq!(task.content, "set state test");
+    assert_eq!(task.properties.get("scheduled"), Some(&"2024-06-01".to_string()));
+
+    let _ = task_set_fields(
+        &config,
+        "test-set-state.md:1",
+        None,
+        Some("TODO"),
+        None,
+        None,
+    );
+}
+
+#[test]
+fn test_set_fields_properties_merge() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let mut props = std::collections::HashMap::new();
+    props.insert("priority".to_string(), "1".to_string());
+    props.insert("scheduled".to_string(), "2025-12-25".to_string());
+
+    let result = task_set_fields(
+        &config,
+        "test-set-props.md:1",
+        None,
+        None,
+        Some(&props),
+        None,
+    );
+    assert!(result.is_ok(), "set fields properties should succeed: {:?}", result);
+
+    let task = task_get_by_id(&config, "test-set-props.md:1");
+    assert_eq!(task.properties.get("priority"), Some(&"1".to_string()));
+    assert_eq!(task.properties.get("scheduled"), Some(&"2025-12-25".to_string()));
+
+    let _ = task_change_property(&config, "test-set-props.md:1", "priority", None);
+    let _ = task_change_property(&config, "test-set-props.md:1", "scheduled", Some("2024-06-01"));
+}
+
+#[test]
+fn test_set_fields_tags_replace() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let tags = vec!["urgent".to_string(), "release".to_string()];
+
+    let result = task_set_fields(
+        &config,
+        "test-set-tags.md:1",
+        None,
+        None,
+        None,
+        Some(&tags),
+    );
+    assert!(result.is_ok(), "set fields tags should succeed: {:?}", result);
+
+    let task = task_get_by_id(&config, "test-set-tags.md:1");
+    assert_eq!(task.tags, vec!["urgent", "release"]);
+    assert_eq!(task.state, "IN_PROGRESS");
+    assert_eq!(task.properties.get("priority"), Some(&"high".to_string()));
+
+    let original_tags = vec!["bug".to_string()];
+    let _ = task_set_fields(
+        &config,
+        "test-set-tags.md:1",
+        None,
+        None,
+        None,
+        Some(&original_tags),
+    );
+}
+
+#[test]
+fn test_set_fields_multiple_fields() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let mut props = std::collections::HashMap::new();
+    props.insert("due".to_string(), "2025-01-01".to_string());
+
+    let tags = vec!["important".to_string()];
+
+    let result = task_set_fields(
+        &config,
+        "test-set-multi.md:1",
+        Some("completely new content"),
+        Some("IN_PROGRESS"),
+        Some(&props),
+        Some(&tags),
+    );
+    assert!(result.is_ok(), "set fields multiple should succeed: {:?}", result);
+
+    let task = task_get_by_id(&config, "test-set-multi.md:1");
+    assert_eq!(task.content, "completely new content");
+    assert_eq!(task.state, "IN_PROGRESS");
+    assert_eq!(task.properties.get("scheduled"), Some(&"2024-06-01".to_string()));
+    assert_eq!(task.properties.get("due"), Some(&"2025-01-01".to_string()));
+    assert!(task.tags.contains(&"important".to_string()));
+
+    let _ = task_set_fields(
+        &config,
+        "test-set-multi.md:1",
+        Some("set multi test"),
+        Some("TODO"),
+        None,
+        None,
+    );
+    let _ = task_change_property(&config, "test-set-multi.md:1", "due", None);
 }

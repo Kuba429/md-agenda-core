@@ -14,7 +14,7 @@ use crate::task::tasks_filter_by_states;
 use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
 use crate::task::{
-    task_filename_get, task_get_by_id, task_line_get, task_line_set, tasks_get,
+    task_filename_get, task_get_by_id, task_line_get, task_line_set, task_set_fields, tasks_get,
     tasks_group_by_property, Task,
 };
 use crate::task::{tasks_sort, tasks_sort_by};
@@ -67,6 +67,14 @@ pub enum Commands {
         id: Option<String>,
         #[arg(short, long)]
         line: Option<String>,
+        #[arg(short, long)]
+        content: Option<String>,
+        #[arg(short, long)]
+        state: Option<String>,
+        #[arg(long, num_args = 1..)]
+        property: Option<Vec<String>>,
+        #[arg(long, num_args = 1..)]
+        tag: Option<Vec<String>>,
     },
     Add {
         #[arg(short, long)]
@@ -426,9 +434,79 @@ fn handle_get_filtered_tasks(
     json!(tasks)
 }
 
-fn handle_set(id: &str, line: &str) -> Value {
-    let res = task_line_set(id.to_string(), line.to_string());
-    json!({"code": 200, "newLine": res})
+fn handle_set(
+    config: &AgendaConfig,
+    id: Option<&str>,
+    line: Option<&str>,
+    content: Option<&str>,
+    state: Option<&str>,
+    property: &Option<Vec<String>>,
+    tag: &Option<Vec<String>>,
+) -> Value {
+    let has_line = line.is_some();
+    let has_fields = content.is_some()
+        || state.is_some()
+        || property.is_some()
+        || tag.is_some();
+
+    if has_line && has_fields {
+        return json!({"code": 400, "error": "Cannot use --line with field arguments (--content, --state, --property, --tag). They are mutually exclusive."});
+    }
+
+    let id = match id {
+        Some(id) => id,
+        None => return json!({"code": 400, "error": "Missing required argument: --id"}),
+    };
+
+    if has_line {
+        let res = task_line_set(config, id, line.unwrap());
+        return json!({"code": 200, "newLine": res});
+    }
+
+    if !has_fields {
+        return json!({"code": 400, "error": "Either --line or at least one field argument (--content, --state, --property, --tag) is required."});
+    }
+
+    let properties: std::collections::HashMap<String, String> = property
+        .as_ref()
+        .map(|props| {
+            props
+                .iter()
+                .filter_map(|p| {
+                    if p.contains('=') {
+                        let kv: Vec<&str> = p.splitn(2, '=').collect();
+                        if kv.len() == 2 {
+                            return Some((kv[0].to_string(), kv[1].to_string()));
+                        }
+                    } else if p.contains('(') && p.contains(')') {
+                        let re = regex::Regex::new(r"(\w+)\(([^)]+)\)").unwrap();
+                        if let Some(caps) = re.captures(p) {
+                            return Some((caps[1].to_string(), caps[2].to_string()));
+                        }
+                    }
+                    None
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let tags: Option<Vec<String>> = tag.as_ref().map(|t| t.to_vec());
+
+    match task_set_fields(
+        config,
+        id,
+        content,
+        state,
+        if properties.is_empty() {
+            None
+        } else {
+            Some(&properties)
+        },
+        tags.as_deref(),
+    ) {
+        Ok(task) => json!({"code": 200, "task": task}),
+        Err(e) => json!({"code": 400, "error": e}),
+    }
 }
 
 fn handle_add(config: &AgendaConfig, content: &str, task_id: Option<&str>) -> Value {
@@ -538,7 +616,22 @@ pub fn get_output() -> Value {
                 )
             }
         }
-        Commands::Set { id, line } => handle_set(id.as_ref().unwrap(), line.as_ref().unwrap()),
+        Commands::Set {
+            id,
+            line,
+            content,
+            state,
+            property,
+            tag,
+        } => handle_set(
+            &config,
+            id.as_deref(),
+            line.as_deref(),
+            content.as_deref(),
+            state.as_deref(),
+            property,
+            tag,
+        ),
         Commands::Add { content, task_id } => handle_add(&config, content, task_id.as_deref()),
         Commands::Change {
             task_id,
