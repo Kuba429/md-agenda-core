@@ -504,7 +504,7 @@ fn handle_set(
         },
         tags.as_deref(),
     ) {
-        Ok(task) => json!({"code": 200, "task": task}),
+        Ok(task) => json!({"code": 200, "message": "task updated", "task": task}),
         Err(e) => json!({"code": 400, "error": e}),
     }
 }
