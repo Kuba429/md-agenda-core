@@ -132,15 +132,18 @@ agenda-core set --id "agenda.md:5" --content "Done!" --state "DONE" --tag win --
 
 If both `--line` and any field args are provided, returns `{"code": 400, "error": "Cannot use --line with field arguments..."}`.
 
-## `capture` — Append task to file
+## `capture` — Add task to file or as subtask
+
+`--target` can be either a filename (appends to file) or a task ID (adds as subtask).
 
 ```bash
 agenda-core capture --content <TEXT> --target <TARGET> [--state <STATE>] [--property <PROP>...] [--tag <TAG>...]
 ```
 
 ```bash
-agenda-core capture --content "New task" --target "agenda.md"
+agenda-core capture --content "New task" --target "agenda.md"        # append to file
 agenda-core capture --content "Bug" --target "agenda.md" --state "TODO" --tag "bug" --property "priority(high)"
+agenda-core capture --content "Buy milk" --target "agenda.md:5"  # as subtask of task at line 5
 ```
 
 ## `backlinks` — Generate backlinks
