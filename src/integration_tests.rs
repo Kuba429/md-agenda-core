@@ -8,7 +8,7 @@ use crate::backlinks::{
 };
 use crate::config::AgendaConfig;
 use crate::grep::{tasks_grep, tasks_grep_property};
-use crate::task::{task_change_property, task_change_state, task_get_by_id, task_set_fields, tasks_ids_get};
+use crate::task::{task_capture, task_change_property, task_change_state, task_get_by_id, task_set_fields, tasks_ids_get};
 
 #[test]
 fn test_integration_with_context() {
@@ -1090,4 +1090,69 @@ fn test_set_fields_multiple_fields() {
         None,
     );
     let _ = task_change_property(&config, "test-set-multi.md:1", "due", None);
+}
+
+#[test]
+fn test_capture_to_file() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    let result = task_capture(
+        &config,
+        "integration test task",
+        "test-capture-integration.md",
+        None,
+        &std::collections::HashMap::new(),
+        &["test".to_string()],
+    );
+    assert!(result.is_ok(), "capture to file should succeed: {:?}", result);
+    let task_id = result.unwrap();
+    assert!(task_id.starts_with("test-capture-integration.md:"));
+
+    let _ = std::fs::remove_file("test-vault/test-capture-integration.md");
+}
+
+#[test]
+fn test_capture_to_task_id() {
+    use std::fs;
+
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    fs::write(
+        "test-vault/test-capture-parent.md",
+        "* #TODO parent task",
+    ).unwrap();
+
+    let result = task_capture(
+        &config,
+        "subtask from integration test",
+        "test-capture-parent.md:1",
+        Some("IN_PROGRESS"),
+        &std::collections::HashMap::new(),
+        &[],
+    );
+    assert!(result.is_ok(), "capture to task ID should succeed: {:?}", result);
+    let task_id = result.unwrap();
+    assert!(task_id.starts_with("test-capture-parent.md:2"));
+
+    fs::write(
+        "test-vault/test-capture-parent.md",
+        "* #TODO parent task\n  * #TODO subtask from integration test",
+    ).unwrap();
+    let content = fs::read_to_string("test-vault/test-capture-parent.md").unwrap();
+    assert!(content.contains("subtask from integration test"));
+    assert!(content.contains("IN_PROGRESS"));
+
+    let _ = std::fs::remove_file("test-vault/test-capture-parent.md");
+}
+
+#[test]
+fn test_capture_invalid_task_id() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+    let result = task_capture(
+        &config,
+        "should fail",
+        "nonexistent.md:99",
+        None,
+        &std::collections::HashMap::new(),
+        &[],
+    );
+    assert!(result.is_err());
 }
