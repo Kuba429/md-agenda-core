@@ -105,7 +105,7 @@ pub enum Commands {
         #[arg(short, long)]
         content: String,
         #[arg(short, long)]
-        target: String,
+        target: Option<String>,
         #[arg(short, long)]
         state: Option<String>,
         #[arg(long, num_args = 1..)]
@@ -545,11 +545,13 @@ fn handle_change(
 fn handle_capture(
     config: &AgendaConfig,
     content: &str,
-    target: &str,
+    target: Option<&str>,
     state: Option<&str>,
     property: &Option<Vec<String>>,
     tag: &Option<Vec<String>>,
 ) -> Value {
+    let target = target.unwrap_or("capture.md");
+
     let tags: Vec<String> = tag.as_ref().map(|t| t.to_vec()).unwrap_or_default();
     let properties: std::collections::HashMap<String, String> = property
         .as_ref()
@@ -660,6 +662,6 @@ pub fn get_output() -> Value {
             state,
             property,
             tag,
-        } => handle_capture(&config, content, target, state.as_deref(), property, tag),
+        } => handle_capture(&config, content, target.as_deref(), state.as_deref(), property, tag),
     }
 }
