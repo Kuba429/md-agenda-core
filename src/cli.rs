@@ -382,28 +382,25 @@ fn handle_get_filtered_tasks(
     let mut tasks = tasks;
     sort_or_default(&mut tasks, sort);
 
-    if filter_tag.is_none() && filter_property.is_none() {
-        if let Some(states) = exclude_state {
-            tasks = tasks_filter_by_states(&tasks, states);
-        }
-        if let Some(states) = state {
-            tasks = tasks_filter_by_states_included(&tasks, states);
-        }
-        if let Some(t) = tag {
-            tasks = tasks_filter_by_tag(&tasks, t);
-        }
-        if let Some(prop) = property {
-            let prop_parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
-            let key = prop_parts.first().map(|s| *s);
-            let value = if prop_parts.len() > 1 {
-                Some(prop_parts[1])
-            } else {
-                None
-            };
-            tasks = tasks_filter_by_property(&tasks, key.unwrap(), value);
-        }
+    if let Some(states) = exclude_state {
+        tasks = tasks_filter_by_states(&tasks, states);
     }
-
+    if let Some(states) = state {
+        tasks = tasks_filter_by_states_included(&tasks, states);
+    }
+    if let Some(t) = tag {
+        tasks = tasks_filter_by_tag(&tasks, t);
+    }
+    if let Some(prop) = property {
+        let prop_parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
+        let key = prop_parts.first().map(|s| *s);
+        let value = if prop_parts.len() > 1 {
+            Some(prop_parts[1])
+        } else {
+            None
+        };
+        tasks = tasks_filter_by_property(&tasks, key.unwrap(), value);
+    }
     if let Some(c) = content {
         tasks = tasks_filter_by_content(&tasks, c);
     }
