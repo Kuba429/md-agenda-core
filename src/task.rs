@@ -706,13 +706,6 @@ pub fn task_capture(
     use std::fs::File;
     use std::io::Write;
 
-    let parts: Vec<&str> = target.split("::").collect();
-    if parts.is_empty() {
-        return Err("Invalid target path".to_string());
-    }
-
-    let file_path = parts[0];
-
     let resolved_state = if let Some(s) = state {
         if !TASK_STATES.contains(&s) {
             return Err(format!("Invalid state: {}", s));
@@ -720,23 +713,6 @@ pub fn task_capture(
         s.to_string()
     } else {
         "TODO".to_string()
-    };
-
-    let full_file_path = std::path::Path::new(&config.vault_dir_string())
-        .join(file_path)
-        .to_string_lossy()
-        .to_string();
-
-    let file_content = if std::path::Path::new(&full_file_path).exists() {
-        std::fs::read_to_string(&full_file_path).unwrap_or_default()
-    } else {
-        String::new()
-    };
-
-    let mut lines: Vec<String> = if file_content.is_empty() {
-        vec![]
-    } else {
-        file_content.lines().map(|s| s.to_string()).collect()
     };
 
     let mut task_line = format!("* #{} {}", resolved_state, task_content);
@@ -751,15 +727,91 @@ pub fn task_capture(
         task_line.push_str(&format!(" #{}", tag));
     }
 
-    lines.push(task_line);
+    if target.contains(':') {
+        let filename = task_filename_get(target);
+        let full_path = config.vault_dir.join(&filename);
+        let full_path_str = full_path.to_string_lossy().to_string();
 
-    let mut file = File::create(&full_file_path).map_err(|e| e.to_string())?;
-    for line in &lines {
-        writeln!(file, "{}", line).map_err(|e| e.to_string())?;
+        let parent_line_nr = task_line_get(target);
+        if parent_line_nr == 0 {
+            return Err(format!("Invalid task ID: {}", target));
+        }
+
+        let lines = file_lines_get(&full_path_str);
+        if parent_line_nr > lines.len() {
+            return Err(format!("Parent task not found: {}", target));
+        }
+
+        let parent_idx = parent_line_nr - 1;
+        let parent_line = &lines[parent_idx];
+        if !has_state(parent_line) {
+            return Err(format!("Target is not a task: {}", target));
+        }
+
+        let parent_indent = parent_line.chars().take_while(|c| *c == ' ').count();
+        let subtask_indent = parent_indent + 2;
+
+        let indented_line = format!("{}{}", " ".repeat(subtask_indent), task_line);
+
+        let mut insert_idx = lines.len();
+        for i in (parent_idx + 1)..lines.len() {
+            let line = &lines[i];
+
+            if line.trim_start().starts_with('#') {
+                insert_idx = i;
+                break;
+            }
+
+            if (line.trim_start().starts_with("* ")
+                || line.trim_start().starts_with("- ")
+                || line.trim_start().starts_with("+ "))
+                && line.chars().take_while(|c| *c == ' ').count() <= parent_indent
+            {
+                insert_idx = i;
+                break;
+            }
+        }
+
+        let mut lines = lines;
+        lines.insert(insert_idx, indented_line);
+
+        let mut file = File::create(&full_path_str).map_err(|e| e.to_string())?;
+        for line in &lines {
+            writeln!(file, "{}", line).map_err(|e| e.to_string())?;
+        }
+
+        let task_id = format!("{}:{}", filename, insert_idx + 1);
+        Ok(task_id)
+    } else {
+        let file_path = target;
+
+        let full_file_path = std::path::Path::new(&config.vault_dir_string())
+            .join(file_path)
+            .to_string_lossy()
+            .to_string();
+
+        let file_content = if std::path::Path::new(&full_file_path).exists() {
+            std::fs::read_to_string(&full_file_path).unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let mut lines: Vec<String> = if file_content.is_empty() {
+            vec![]
+        } else {
+            file_content.lines().map(|s| s.to_string()).collect()
+        };
+
+        lines.push(task_line);
+
+        let mut file = File::create(&full_file_path).map_err(|e| e.to_string())?;
+        for line in &lines {
+            writeln!(file, "{}", line).map_err(|e| e.to_string())?;
+        }
+
+        let task_id = format!("{}:{}", file_path, lines.len());
+        Ok(task_id)
     }
-
-    let task_id = format!("{}:{}", file_path, lines.len());
-    Ok(task_id)
 }
 
 #[cfg(test)]
