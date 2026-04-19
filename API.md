@@ -25,6 +25,7 @@ agenda-core get [FLAGS]
 | `--parent-of <ID>` | Parent task of given ID |
 | `--tag <TAG>` | Filter by tag |
 | `--property <KEY[=VALUE]>` | Filter by property (optionally with value) |
+| `--content <TEXT>` | Filter by content (case-insensitive substring match) |
 | `--state <STATE>...` | Include only these states |
 | `--exclude-state <STATE>...` | Exclude these states |
 | `--sort <CRITERIA>...` | Sort by criteria (`state`, `scheduled`, `priority`, etc.) |
@@ -42,8 +43,10 @@ agenda-core get                                    # all tasks
 agenda-core get --group scheduled                  # grouped by date
 agenda-core get --tag bug                          # filtered by tag
 agenda-core get --property scheduled=2024-01-15    # filtered by property
+agenda-core get --content "meeting"                # filtered by content
 agenda-core get --exclude-state DONE               # exclude done tasks
 agenda-core get --state TODO --tag urgent           # combine filters
+agenda-core get --content "review" --tag urgent       # combine filters
 agenda-core get --tag bug --include-children       # bug tasks with full subtrees
 agenda-core get --tag bug --include-ancestors       # bug tasks with ancestor paths
 agenda-core get --tag bug --include-children --include-ancestors  # both

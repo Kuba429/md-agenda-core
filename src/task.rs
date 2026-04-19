@@ -410,6 +410,15 @@ pub fn tasks_filter_by_states_included(tasks: &[Task], include_states: &[String]
         .collect()
 }
 
+pub fn tasks_filter_by_content(tasks: &[Task], query: &str) -> Vec<Task> {
+    let query_lower = query.to_lowercase();
+    tasks
+        .iter()
+        .filter(|t| t.content.to_lowercase().contains(&query_lower))
+        .cloned()
+        .collect()
+}
+
 pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
     let mut exclude_set = HashSet::new();
     exclude_set.insert("DONE".to_string());

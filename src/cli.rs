@@ -13,6 +13,7 @@ use crate::task::tasks_filter_by_property;
 use crate::task::tasks_filter_by_states;
 use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
+use crate::task::tasks_filter_by_content;
 use crate::task::{
     task_filename_get, task_get_by_id, task_line_get, task_line_set, task_set_fields, tasks_get,
     tasks_group_by_property, Task,
@@ -57,6 +58,8 @@ pub enum Commands {
         state: Option<Vec<String>>,
         #[arg(long, num_args = 1..)]
         sort: Option<Vec<String>>,
+        #[arg(long)]
+        content: Option<String>,
         #[arg(long)]
         include_children: bool,
         #[arg(long)]
@@ -354,6 +357,7 @@ fn handle_get_filtered_tasks(
     tag: &Option<String>,
     property: &Option<Vec<String>>,
     sort: &Option<Vec<String>>,
+    content: &Option<String>,
     include_children: bool,
     include_ancestors: bool,
 ) -> Value {
@@ -398,6 +402,10 @@ fn handle_get_filtered_tasks(
             };
             tasks = tasks_filter_by_property(&tasks, key.unwrap(), value);
         }
+    }
+
+    if let Some(c) = content {
+        tasks = tasks_filter_by_content(&tasks, c);
     }
 
     if include_children {
@@ -598,6 +606,7 @@ pub fn get_output() -> Value {
             exclude_state,
             state,
             sort,
+            content,
             include_children,
             include_ancestors,
         } => {
@@ -619,6 +628,7 @@ pub fn get_output() -> Value {
                     tag,
                     property,
                     sort,
+                    content,
                     *include_children,
                     *include_ancestors,
                 )
