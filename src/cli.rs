@@ -391,15 +391,8 @@ fn handle_get_filtered_tasks(
     if let Some(t) = tag {
         tasks = tasks_filter_by_tag(&tasks, t);
     }
-    if let Some(prop) = property {
-        let prop_parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
-        let key = prop_parts.first().map(|s| *s);
-        let value = if prop_parts.len() > 1 {
-            Some(prop_parts[1])
-        } else {
-            None
-        };
-        tasks = tasks_filter_by_property(&tasks, key.unwrap(), value);
+    if let Some((key, value)) = filter_property {
+        tasks = tasks_filter_by_property(&tasks, key, value);
     }
     if let Some(c) = content {
         tasks = tasks_filter_by_content(&tasks, c);

@@ -1600,4 +1600,114 @@ mod tests {
         assert_eq!(tasks[0].content, "Task B");
         assert_eq!(tasks[1].content, "Task A");
     }
+
+    #[test]
+    fn test_tasks_filter_by_content() {
+        let tasks = vec![
+            Task {
+                content: "Buy groceries".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["shopping".to_string()],
+                body: "* Buy groceries #TODO #shopping".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Call mom".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Call mom #TODO".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Buy milk".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["shopping".to_string()],
+                body: "* Buy milk #TODO #shopping".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let filtered = tasks_filter_by_content(&tasks, "buy");
+        assert_eq!(filtered.len(), 2);
+        assert!(filtered.iter().all(|t| t.content.to_lowercase().contains("buy")));
+
+        let filtered_case = tasks_filter_by_content(&tasks, "BUY");
+        assert_eq!(filtered_case.len(), 2);
+
+        let filtered_none = tasks_filter_by_content(&tasks, "xyz");
+        assert!(filtered_none.is_empty());
+    }
+
+    #[test]
+    fn test_tasks_filter_multiple_criteria_and_logic() {
+        let tasks = vec![
+            Task {
+                content: "Task with bug and priority".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["bug".to_string()],
+                body: "* Task with bug and priority #TODO #bug @priority(high)".to_string(),
+                id: "test.md:1".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "high".to_string())]),
+            },
+            Task {
+                content: "Task with bug only".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec!["bug".to_string()],
+                body: "* Task with bug only #TODO #bug".to_string(),
+                id: "test.md:2".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+            Task {
+                content: "Task with priority only".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Task with priority only #TODO @priority(high)".to_string(),
+                id: "test.md:3".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::from([("priority".to_string(), "high".to_string())]),
+            },
+            Task {
+                content: "Regular task".to_string(),
+                state: "TODO".to_string(),
+                nest_level: 0,
+                tags: vec![],
+                body: "* Regular task #TODO".to_string(),
+                id: "test.md:4".to_string(),
+                parent: None,
+                children: vec![],
+                properties: IndexMap::new(),
+            },
+        ];
+
+        let filtered_tag = tasks_filter_by_tag(&tasks, "bug");
+        assert_eq!(filtered_tag.len(), 2);
+
+        let filtered_prop = tasks_filter_by_property(&tasks, "priority", Some("high"));
+        assert_eq!(filtered_prop.len(), 2);
+
+        let filtered_and = tasks_filter_by_tag(&tasks, "bug");
+        let filtered_and = tasks_filter_by_property(&filtered_and, "priority", Some("high"));
+        assert_eq!(filtered_and.len(), 1);
+        assert_eq!(filtered_and[0].content, "Task with bug and priority");
+    }
 }
