@@ -8,7 +8,7 @@ use crate::backlinks::{
 };
 use crate::config::AgendaConfig;
 use crate::grep::{tasks_grep, tasks_grep_property};
-use crate::task::{task_capture, task_change_property, task_change_state, task_get_by_id, task_set_fields, tasks_ids_get};
+use crate::task::{task_capture, task_change_property, task_change_state, task_get_by_id, task_parent_get, task_set_fields, tasks_ids_get};
 
 #[test]
 fn test_integration_with_context() {
@@ -950,6 +950,8 @@ fn test_set_fields_content_only() {
         None,
         None,
         None,
+        false,
+        false,
     );
     assert!(result.is_ok(), "set fields should succeed: {:?}", result);
 
@@ -965,6 +967,8 @@ fn test_set_fields_content_only() {
         None,
         None,
         None,
+        false,
+        false,
     );
 }
 
@@ -979,6 +983,8 @@ fn test_set_fields_state_only() {
         Some("DONE"),
         None,
         None,
+        false,
+        false,
     );
     assert!(result.is_ok(), "set fields state should succeed: {:?}", result);
 
@@ -994,6 +1000,8 @@ fn test_set_fields_state_only() {
         Some("TODO"),
         None,
         None,
+        false,
+        false,
     );
 }
 
@@ -1012,6 +1020,8 @@ fn test_set_fields_properties_merge() {
         None,
         Some(&props),
         None,
+        false,
+        false,
     );
     assert!(result.is_ok(), "set fields properties should succeed: {:?}", result);
 
@@ -1036,6 +1046,8 @@ fn test_set_fields_tags_replace() {
         None,
         None,
         Some(&tags),
+        false,
+        false,
     );
     assert!(result.is_ok(), "set fields tags should succeed: {:?}", result);
 
@@ -1052,6 +1064,8 @@ fn test_set_fields_tags_replace() {
         None,
         None,
         Some(&original_tags),
+        false,
+        false,
     );
 }
 
@@ -1071,6 +1085,8 @@ fn test_set_fields_multiple_fields() {
         Some("IN_PROGRESS"),
         Some(&props),
         Some(&tags),
+        false,
+        false,
     );
     assert!(result.is_ok(), "set fields multiple should succeed: {:?}", result);
 
@@ -1088,6 +1104,8 @@ fn test_set_fields_multiple_fields() {
         Some("TODO"),
         None,
         None,
+        false,
+        false,
     );
     let _ = task_change_property(&config, "test-set-multi.md:1", "due", None);
 }
@@ -1155,4 +1173,24 @@ fn test_capture_invalid_task_id() {
         &[],
     );
     assert!(result.is_err());
+}
+
+#[test]
+fn test_parent_of_child_task() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let parent = task_parent_get(&config, "test-parent-of.md:2".to_string());
+    assert!(parent.is_some(), "child task should have a parent");
+    assert_eq!(parent.unwrap().id, "test-parent-of.md:1");
+
+    let grandparent = task_parent_get(&config, "test-parent-of.md:3".to_string());
+    assert!(grandparent.is_some(), "grandchild task should have a parent");
+    assert_eq!(grandparent.unwrap().id, "test-parent-of.md:2");
+
+    let root_parent = task_parent_get(&config, "test-parent-of.md:4".to_string());
+    assert!(root_parent.is_some(), "second child should have a parent");
+    assert_eq!(root_parent.unwrap().id, "test-parent-of.md:1");
+
+    let no_parent = task_parent_get(&config, "test-parent-of.md:1".to_string());
+    assert!(no_parent.is_none(), "root task should have no parent");
 }

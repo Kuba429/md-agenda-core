@@ -125,7 +125,8 @@ pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
 pub fn task_parent_get(config: &AgendaConfig, child_id: String) -> Option<Task> {
     let filename = task_filename_get(&child_id);
     let line_nr = task_line_get(&child_id);
-    let lines = file_lines_get(&filename);
+    let full_path = config.vault_dir.join(&filename);
+    let lines = file_lines_get(full_path.to_string_lossy().as_ref());
     let task_ids = tasks_ids_get(config);
 
     let current_line = &lines[line_nr - 1];
