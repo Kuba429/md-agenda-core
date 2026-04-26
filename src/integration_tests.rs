@@ -1194,3 +1194,29 @@ fn test_parent_of_child_task() {
     let no_parent = task_parent_get(&config, "test-parent-of.md:1".to_string());
     assert!(no_parent.is_none(), "root task should have no parent");
 }
+
+#[test]
+fn test_parent_of_done_parent() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let parent = task_parent_get(&config, "test-parent-done.md:2".to_string());
+    assert!(parent.is_some(), "child of DONE parent should find parent");
+    assert_eq!(parent.unwrap().id, "test-parent-done.md:1");
+
+    let grandparent = task_parent_get(&config, "test-parent-done.md:3".to_string());
+    assert!(grandparent.is_some(), "grandchild should find parent even if grandparent is DONE");
+    assert_eq!(grandparent.unwrap().id, "test-parent-done.md:2");
+}
+
+#[test]
+fn test_parent_of_ancestor_dedup() {
+    let config = AgendaConfig::new(PathBuf::from("test-vault"));
+
+    let parent = task_parent_get(&config, "test-ancestor-dedup.md:2".to_string());
+    assert!(parent.is_some(), "child of DONE parent should find parent");
+    assert_eq!(parent.unwrap().id, "test-ancestor-dedup.md:1");
+
+    let parent_of_child = task_parent_get(&config, "test-ancestor-dedup.md:5".to_string());
+    assert!(parent_of_child.is_some(), "child of DONE sibling should find DONE parent");
+    assert_eq!(parent_of_child.unwrap().id, "test-ancestor-dedup.md:4");
+}

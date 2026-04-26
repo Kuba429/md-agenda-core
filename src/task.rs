@@ -127,7 +127,6 @@ pub fn task_parent_get(config: &AgendaConfig, child_id: String) -> Option<Task> 
     let line_nr = task_line_get(&child_id);
     let full_path = config.vault_dir.join(&filename);
     let lines = file_lines_get(full_path.to_string_lossy().as_ref());
-    let task_ids = tasks_ids_get(config);
 
     let current_line = &lines[line_nr - 1];
     if !is_line_bullet(&current_line) {
@@ -152,9 +151,8 @@ pub fn task_parent_get(config: &AgendaConfig, child_id: String) -> Option<Task> 
         let indent = line.chars().take_while(|c| *c == ' ').count();
 
         if indent < search_indent {
-            let potential_parent_id = format!("{}:{}", filename, i + 1);
-
-            if task_ids.contains(&potential_parent_id) {
+            if has_state(&line) {
+                let potential_parent_id = format!("{}:{}", filename, i + 1);
                 return Some(task_get_by_id(config, &potential_parent_id));
             } else {
                 search_indent = indent;
