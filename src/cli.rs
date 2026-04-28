@@ -64,6 +64,8 @@ pub enum Commands {
         include_children: bool,
         #[arg(long)]
         include_ancestors: bool,
+        #[arg(long)]
+        query: Option<String>,
     },
     Set {
         #[arg(short, long)]
@@ -350,6 +352,7 @@ fn parse_property_filter(property: &Option<Vec<String>>) -> Option<(&str, Option
     })
 }
 
+#[allow(deprecated)]
 fn handle_get_filtered_tasks(
     config: &AgendaConfig,
     state: &Option<Vec<String>>,
@@ -360,6 +363,7 @@ fn handle_get_filtered_tasks(
     content: &Option<String>,
     include_children: bool,
     include_ancestors: bool,
+    query: &Option<String>,
 ) -> Value {
     let repo = MarkdownTaskRepository::new(config.clone());
 
@@ -370,14 +374,17 @@ fn handle_get_filtered_tasks(
     let filter_tag = tag.as_deref();
     let filter_property = parse_property_filter(property);
 
-    let tasks = repo
-        .load_tasks_with_filter(
+    let tasks = if query.is_some() {
+        repo.load_all_tasks().unwrap_or_default()
+    } else {
+        repo.load_tasks_with_filter(
             include_states.as_ref(),
             exclude_states.as_ref(),
             filter_tag,
             filter_property,
         )
-        .unwrap_or_default();
+        .unwrap_or_default()
+    };
 
     let mut tasks = tasks;
     sort_or_default(&mut tasks, sort);
@@ -396,6 +403,14 @@ fn handle_get_filtered_tasks(
     }
     if let Some(c) = content {
         tasks = tasks_filter_by_content(&tasks, c);
+    }
+    if let Some(q) = query.as_ref() {
+        match crate::query::parse_and_filter(q, &tasks) {
+            Ok(filtered) => tasks = filtered,
+            Err(e) => {
+                return json!({"code": 400, "error": e.to_string()});
+            }
+        }
     }
 
     if include_children {
@@ -601,6 +616,7 @@ pub fn get_output() -> Value {
             content,
             include_children,
             include_ancestors,
+            query,
         } => {
             if let Some(id) = task_id {
                 handle_get_by_id(&config, id)
@@ -623,6 +639,7 @@ pub fn get_output() -> Value {
                     content,
                     *include_children,
                     *include_ancestors,
+                    query,
                 )
             }
         }

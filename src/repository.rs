@@ -21,6 +21,7 @@ impl MarkdownTaskRepository {
         &self.config
     }
 
+    #[deprecated(note = "use load_all_tasks() and apply filters explicitly instead")]
     pub fn load_tasks_with_filter(
         &self,
         include_states: Option<&HashSet<String>>,
@@ -28,9 +29,7 @@ impl MarkdownTaskRepository {
         filter_tag: Option<&str>,
         filter_property: Option<(&str, Option<&str>)>,
     ) -> Result<Vec<Task>, String> {
-        use crate::fs_utils::file_lines_get_result;
         use crate::grep::{tasks_grep, tasks_grep_include, tasks_grep_property, tasks_grep_tag};
-        use crate::task::{task_get_from_lines, task_line_get, tasks_group_by_filename};
 
         let rg_result = match (include_states, filter_tag, filter_property) {
             (Some(states), None, None) => {
@@ -57,6 +56,21 @@ impl MarkdownTaskRepository {
                 tasks_grep(&self.config, Some(&exclude)).map_err(|e| e.to_string())?
             }
         };
+
+        self.parse_task_ids(rg_result)
+    }
+
+    pub fn load_all_tasks(&self) -> Result<Vec<Task>, String> {
+        use crate::grep::tasks_grep;
+
+        let excluded: HashSet<String> = HashSet::new();
+        let rg_result = tasks_grep(&self.config, Some(&excluded)).map_err(|e| e.to_string())?;
+        self.parse_task_ids(rg_result)
+    }
+
+    fn parse_task_ids(&self, rg_result: String) -> Result<Vec<Task>, String> {
+        use crate::fs_utils::file_lines_get_result;
+        use crate::task::{task_get_from_lines, task_line_get, tasks_group_by_filename};
 
         let task_ids: HashSet<String> = rg_result
             .lines()
@@ -115,6 +129,7 @@ impl MarkdownTaskRepository {
 }
 
 impl TaskRepository for MarkdownTaskRepository {
+    #[allow(deprecated)]
     fn load_tasks(&self) -> Result<Vec<Task>, String> {
         self.load_tasks_with_filter(None, None, None, None)
     }

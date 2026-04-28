@@ -90,3 +90,179 @@ mod task_grep_property {
         assert_eq!(tasks.len(), 0, "should return 0 tasks");
     }
 }
+
+#[cfg(test)]
+mod query_dsl {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::query::parse_and_filter;
+    use crate::repository::MarkdownTaskRepository;
+
+    fn load_tasks() -> Vec<crate::task::Task> {
+        let config = AgendaConfig::new(vault_path("query"));
+        let repo = MarkdownTaskRepository::new(config);
+        repo.load_all_tasks().unwrap()
+    }
+
+    fn count_by_content(tasks: &[crate::task::Task], content: &str) -> usize {
+        tasks
+            .iter()
+            .filter(|t| t.content.contains(content))
+            .count()
+    }
+
+    #[test]
+    fn query_tag_foo() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("tag:foo", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_tag_foo"), 1);
+        assert_eq!(count_by_content(&result, "task_with_both_tags"), 1);
+        assert_eq!(count_by_content(&result, "task_with_tag_and_property"), 1);
+        assert_eq!(count_by_content(&result, "task_in_progress"), 1);
+        assert_eq!(count_by_content(&result, "done_task"), 1);
+        assert_eq!(result.len(), 5);
+    }
+
+    #[test]
+    fn query_tag_bar() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("tag:bar", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_tag_bar"), 1);
+        assert_eq!(count_by_content(&result, "task_with_both_tags"), 1);
+        assert_eq!(result.len(), 2);
+    }
+
+    #[test]
+    fn query_property_priority_equals_high() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("property:priority=high", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_property_prio"), 1);
+        assert_eq!(count_by_content(&result, "task_with_tag_and_property"), 1);
+        assert_eq!(result.len(), 2);
+    }
+
+    #[test]
+    fn query_tag_foo_and_property_priority_equals_high() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("tag:foo AND property:priority=high", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_tag_and_property"), 1);
+        assert_eq!(result.len(), 1);
+    }
+
+    #[test]
+    fn query_tag_foo_or_tag_bar() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("tag:foo OR tag:bar", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_tag_foo"), 1);
+        assert_eq!(count_by_content(&result, "task_with_tag_bar"), 1);
+        assert_eq!(count_by_content(&result, "task_with_both_tags"), 1);
+        assert_eq!(count_by_content(&result, "task_with_tag_and_property"), 1);
+        assert_eq!(count_by_content(&result, "task_in_progress"), 1);
+        assert_eq!(count_by_content(&result, "done_task"), 1);
+        assert_eq!(result.len(), 6);
+    }
+
+    #[test]
+    fn query_tag_foo_and_not_tag_bar() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("tag:foo AND -tag:bar", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_tag_foo"), 1);
+        assert_eq!(count_by_content(&result, "task_with_tag_and_property"), 1);
+        assert_eq!(count_by_content(&result, "task_in_progress"), 1);
+        assert_eq!(count_by_content(&result, "done_task"), 1);
+        assert_eq!(result.len(), 4);
+        assert_eq!(count_by_content(&result, "task_with_both_tags"), 0);
+    }
+
+    #[test]
+    fn query_tag_foo_and_property_priority_high_and_not_tag_foo_bar() {
+        let tasks = load_tasks();
+        let result =
+            parse_and_filter("tag:foo AND property:priority=high AND -tag:foo_bar", &tasks)
+                .unwrap();
+        assert_eq!(count_by_content(&result, "task_with_tag_and_property"), 1);
+        assert_eq!(result.len(), 1);
+    }
+
+    #[test]
+    fn query_state_todo() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("state:TODO", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_tag_foo"), 1);
+        assert_eq!(count_by_content(&result, "task_with_tag_bar"), 1);
+        assert_eq!(count_by_content(&result, "task_with_both_tags"), 1);
+        assert_eq!(count_by_content(&result, "task_with_foo_bar_tag"), 1);
+        assert_eq!(count_by_content(&result, "task_with_property_prio"), 1);
+        assert_eq!(count_by_content(&result, "task_with_tag_and_property"), 1);
+        assert_eq!(count_by_content(&result, "task_with_property_scheduled"), 1);
+        assert_eq!(count_by_content(&result, "meeting_notes_task"), 1);
+        assert_eq!(result.len(), 8);
+    }
+
+    #[test]
+    fn query_nested_and_or() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("(tag:foo OR tag:bar) AND state:TODO", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_tag_foo"), 1);
+        assert_eq!(count_by_content(&result, "task_with_tag_bar"), 1);
+        assert_eq!(count_by_content(&result, "task_with_both_tags"), 1);
+        assert_eq!(count_by_content(&result, "task_with_tag_and_property"), 1);
+        assert_eq!(result.len(), 4);
+        assert_eq!(count_by_content(&result, "task_in_progress"), 0);
+        assert_eq!(count_by_content(&result, "done_task"), 0);
+    }
+
+    #[test]
+    fn query_content_meeting() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("content:meeting", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "meeting_notes_task"), 1);
+        assert_eq!(result.len(), 1);
+    }
+
+    #[test]
+    fn query_not_state_done() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("-state:DONE", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "done_task"), 0);
+        assert_eq!(result.len(), 9);
+    }
+
+    #[test]
+    fn query_property_scheduled_exists() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("property:scheduled", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_property_scheduled"), 1);
+        assert_eq!(result.len(), 1);
+    }
+
+    #[test]
+    fn query_property_not_exists() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("-property:scheduled", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_property_scheduled"), 0);
+        assert_eq!(result.len(), 9);
+    }
+
+    #[test]
+    fn query_negated_group() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("-(tag:foo AND tag:bar)", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_both_tags"), 0);
+        assert_eq!(result.len(), 9);
+    }
+
+    #[test]
+    fn query_empty_result() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("tag:nonexistent", &tasks).unwrap();
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn query_invalid_returns_error() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("tag:", &tasks);
+        assert!(result.is_err());
+    }
+}
