@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::task::Task;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -401,10 +403,171 @@ pub fn parse_and_filter(query: &str, tasks: &[Task]) -> Result<Vec<Task>, QueryE
     Ok(filter_tasks(&expr, tasks))
 }
 
+#[derive(Debug, PartialEq, Clone)]
+pub enum GrepStrategy {
+    All,
+    Tag { tag: String },
+    MultiTag { tags: Vec<String> },
+    IncludeState { states: HashSet<String> },
+    ExcludeState { exclude: HashSet<String> },
+    Property { property: String },
+}
+
+pub fn analyze_query(expr: &FilterExpr) -> GrepStrategy {
+    match expr {
+        FilterExpr::Tag(tag) => GrepStrategy::Tag {
+            tag: tag.clone(),
+        },
+        FilterExpr::State(state) => GrepStrategy::IncludeState {
+            states: {
+                let mut s = HashSet::new();
+                s.insert(state.clone());
+                s
+            },
+        },
+        FilterExpr::Not(inner) => {
+            if let FilterExpr::State(st) = inner.as_ref() {
+                GrepStrategy::ExcludeState {
+                    exclude: {
+                        let mut s = HashSet::new();
+                        s.insert(st.clone());
+                        s
+                    },
+                }
+            } else {
+                best_and_leaf(expr)
+            }
+        }
+        FilterExpr::Property(key, value) => GrepStrategy::Property {
+            property: match value {
+                Some(v) => format!("{}={}", key, v),
+                None => key.clone(),
+            },
+        },
+        FilterExpr::Content(_) => GrepStrategy::All,
+        FilterExpr::Or(left, right) => {
+            let tags = collect_or_tags(expr);
+            if !tags.is_empty() {
+                return GrepStrategy::MultiTag { tags };
+            }
+            let states = collect_or_states(expr);
+            if !states.is_empty() {
+                return GrepStrategy::IncludeState {
+                    states: states.into_iter().collect(),
+                };
+            }
+            let left_strategy = best_and_leaf(left);
+            let right_strategy = best_and_leaf(right);
+            pick_better(left_strategy, right_strategy)
+        }
+        FilterExpr::And(_, _) => best_and_leaf(expr),
+    }
+}
+
+fn collect_or_tags(expr: &FilterExpr) -> Vec<String> {
+    match expr {
+        FilterExpr::Tag(tag) => vec![tag.clone()],
+        FilterExpr::Or(left, right) => {
+            let mut tags = collect_or_tags(left);
+            tags.extend(collect_or_tags(right));
+            tags
+        }
+        _ => vec![],
+    }
+}
+
+fn collect_or_states(expr: &FilterExpr) -> Vec<String> {
+    match expr {
+        FilterExpr::State(state) => vec![state.clone()],
+        FilterExpr::Or(left, right) => {
+            let mut states = collect_or_states(left);
+            states.extend(collect_or_states(right));
+            states
+        }
+        _ => vec![],
+    }
+}
+
+fn best_and_leaf(expr: &FilterExpr) -> GrepStrategy {
+    match expr {
+        FilterExpr::Tag(tag) => GrepStrategy::Tag {
+            tag: tag.clone(),
+        },
+        FilterExpr::State(state) => GrepStrategy::IncludeState {
+            states: {
+                let mut s = HashSet::new();
+                s.insert(state.clone());
+                s
+            },
+        },
+        FilterExpr::Property(key, value) => GrepStrategy::Property {
+            property: match value {
+                Some(v) => format!("{}={}", key, v),
+                None => key.clone(),
+            },
+        },
+        FilterExpr::Not(inner) => {
+            if let FilterExpr::State(st) = inner.as_ref() {
+                GrepStrategy::ExcludeState {
+                    exclude: {
+                        let mut s = HashSet::new();
+                        s.insert(st.clone());
+                        s
+                    },
+                }
+            } else {
+                GrepStrategy::All
+            }
+        }
+        FilterExpr::Or(left, right) => {
+            let tags = collect_or_tags(expr);
+            if !tags.is_empty() {
+                return GrepStrategy::MultiTag { tags };
+            }
+            let states = collect_or_states(expr);
+            if !states.is_empty() {
+                return GrepStrategy::IncludeState {
+                    states: states.into_iter().collect(),
+                };
+            }
+            let left_strategy = best_and_leaf(left);
+            let right_strategy = best_and_leaf(right);
+            pick_better(left_strategy, right_strategy)
+        }
+        FilterExpr::And(left, right) => {
+            let left_strategy = best_and_leaf(left);
+            let right_strategy = best_and_leaf(right);
+            pick_better(left_strategy, right_strategy)
+        }
+        _ => GrepStrategy::All,
+    }
+}
+
+fn strategy_priority(s: &GrepStrategy) -> u8 {
+    match s {
+        GrepStrategy::All => 0,
+        GrepStrategy::ExcludeState { .. } => 1,
+        GrepStrategy::IncludeState { .. } => 2,
+        GrepStrategy::Property { .. } => 3,
+        GrepStrategy::Tag { .. } => 4,
+        GrepStrategy::MultiTag { .. } => 5,
+    }
+}
+
+fn pick_better(a: GrepStrategy, b: GrepStrategy) -> GrepStrategy {
+    if strategy_priority(&a) >= strategy_priority(&b) {
+        a
+    } else {
+        b
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::Task;
+use std::collections::HashSet;
+
+use crate::task::Task;
     use indexmap::IndexMap;
 
     fn make_task(id: &str, content: &str, state: &str, tags: Vec<&str>, properties: Vec<(&str, &str)>) -> Task {
@@ -984,5 +1147,96 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert!(result.contains(&t2));
         assert!(result.contains(&t3));
+    }
+
+    #[test]
+    fn test_analyze_simple_tag() {
+        let expr = parse_query("tag:foo").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(strategy, GrepStrategy::Tag { tag: "foo".to_string() });
+    }
+
+    #[test]
+    fn test_analyze_simple_state() {
+        let expr = parse_query("state:TODO").unwrap();
+        let strategy = analyze_query(&expr);
+        let mut expected = HashSet::new();
+        expected.insert("TODO".to_string());
+        assert_eq!(strategy, GrepStrategy::IncludeState { states: expected });
+    }
+
+    #[test]
+    fn test_analyze_negated_state() {
+        let expr = parse_query("-state:DONE").unwrap();
+        let strategy = analyze_query(&expr);
+        let mut expected = HashSet::new();
+        expected.insert("DONE".to_string());
+        assert_eq!(strategy, GrepStrategy::ExcludeState { exclude: expected });
+    }
+
+    #[test]
+    fn test_analyze_simple_property() {
+        let expr = parse_query("property:prio").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(strategy, GrepStrategy::Property { property: "prio".to_string() });
+    }
+
+    #[test]
+    fn test_analyze_property_with_value() {
+        let expr = parse_query("property:prio=high").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(strategy, GrepStrategy::Property { property: "prio=high".to_string() });
+    }
+
+    #[test]
+    fn test_analyze_or_tags() {
+        let expr = parse_query("tag:foo OR tag:bar").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(strategy, GrepStrategy::MultiTag { tags: vec!["foo".to_string(), "bar".to_string()] });
+    }
+
+    #[test]
+    fn test_analyze_or_states() {
+        let expr = parse_query("state:TODO OR state:DONE").unwrap();
+        let strategy = analyze_query(&expr);
+        let mut expected = HashSet::new();
+        expected.insert("TODO".to_string());
+        expected.insert("DONE".to_string());
+        assert_eq!(strategy, GrepStrategy::IncludeState { states: expected });
+    }
+
+    #[test]
+    fn test_analyze_and_picks_tag_over_property() {
+        let expr = parse_query("tag:foo AND property:prio=high").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(strategy, GrepStrategy::Tag { tag: "foo".to_string() });
+    }
+
+    #[test]
+    fn test_analyze_content_returns_all() {
+        let expr = parse_query("content:meeting").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(strategy, GrepStrategy::All);
+    }
+
+    #[test]
+    fn test_analyze_negated_tag_returns_all() {
+        let expr = parse_query("-tag:foo").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(strategy, GrepStrategy::All);
+    }
+
+    #[test]
+    fn test_analyze_mixed_or_returns_tag() {
+        let expr = parse_query("tag:foo OR state:TODO").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(strategy, GrepStrategy::MultiTag { tags: vec!["foo".to_string()] });
+    }
+
+    #[test]
+    fn test_analyze_complex_and_or() {
+        let expr = parse_query("(tag:foo OR tag:bar) AND property:prio=high").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(strategy, GrepStrategy::MultiTag { tags: vec!["foo".to_string(), "bar".to_string()] });
     }
 }

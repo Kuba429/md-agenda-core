@@ -266,3 +266,104 @@ mod query_dsl {
         assert!(result.is_err());
     }
 }
+
+#[cfg(test)]
+mod query_grep_strategy {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::query::{analyze_query, parse_query, filter_tasks, GrepStrategy};
+    use crate::repository::MarkdownTaskRepository;
+    use std::collections::HashSet;
+
+    fn load_via_strategy(strategy: &GrepStrategy) -> Vec<crate::task::Task> {
+        let config = AgendaConfig::new(vault_path("query"));
+        let repo = MarkdownTaskRepository::new(config);
+        repo.load_tasks_for_query(strategy).unwrap()
+    }
+
+    fn count_by_content(tasks: &[crate::task::Task], content: &str) -> usize {
+        tasks
+            .iter()
+            .filter(|t| t.content.contains(content))
+            .count()
+    }
+
+    #[test]
+    fn strategy_tag_returns_tagged_tasks() {
+        let strategy = GrepStrategy::Tag { tag: "foo".to_string() };
+        let tasks = load_via_strategy(&strategy);
+        let filtered = {
+            let expr = parse_query("tag:foo").unwrap();
+            filter_tasks(&expr, &tasks)
+        };
+        assert_eq!(filtered.len(), 5);
+        assert_eq!(count_by_content(&filtered, "task_with_tag_foo"), 1);
+    }
+
+    #[test]
+    fn strategy_multitag_returns_or_tagged_tasks() {
+        let strategy = GrepStrategy::MultiTag { tags: vec!["foo".to_string(), "bar".to_string()] };
+        let tasks = load_via_strategy(&strategy);
+        let filtered = {
+            let expr = parse_query("tag:foo OR tag:bar").unwrap();
+            filter_tasks(&expr, &tasks)
+        };
+        assert_eq!(filtered.len(), 6);
+    }
+
+    #[test]
+    fn strategy_include_state_returns_state_tasks() {
+        let mut states = HashSet::new();
+        states.insert("TODO".to_string());
+        let strategy = GrepStrategy::IncludeState { states };
+        let tasks = load_via_strategy(&strategy);
+        let all_todo = tasks.iter().all(|t| t.state == "TODO");
+        assert!(all_todo);
+        assert!(tasks.len() >= 8);
+    }
+
+    #[test]
+    fn strategy_exclude_state_excludes() {
+        let mut exclude = HashSet::new();
+        exclude.insert("DONE".to_string());
+        let strategy = GrepStrategy::ExcludeState { exclude };
+        let tasks = load_via_strategy(&strategy);
+        assert!(tasks.iter().all(|t| t.state != "DONE"));
+        assert!(tasks.iter().all(|t| t.state != "CANCELLED"));
+    }
+
+    #[test]
+    fn strategy_property_returns_matching_tasks() {
+        let strategy = GrepStrategy::Property { property: "priority=high".to_string() };
+        let tasks = load_via_strategy(&strategy);
+        assert!(tasks.len() >= 2);
+        assert!(tasks.iter().any(|t| t.content.contains("task_with_property_prio")));
+        assert!(tasks.iter().any(|t| t.content.contains("task_with_tag_and_property")));
+    }
+
+    #[test]
+    fn strategy_all_returns_everything() {
+        let strategy = GrepStrategy::All;
+        let tasks = load_via_strategy(&strategy);
+        assert_eq!(tasks.len(), 10);
+    }
+
+    #[test]
+    fn analyze_end_to_end_tag_and_property() {
+        let expr = parse_query("tag:foo AND property:priority=high").unwrap();
+        let strategy = analyze_query(&expr);
+        let tasks = load_via_strategy(&strategy);
+        let result = filter_tasks(&expr, &tasks);
+        assert_eq!(result.len(), 1);
+        assert!(result[0].content.contains("task_with_tag_and_property"));
+    }
+
+    #[test]
+    fn analyze_end_to_end_or_tags() {
+        let expr = parse_query("tag:foo OR tag:bar").unwrap();
+        let strategy = analyze_query(&expr);
+        let tasks = load_via_strategy(&strategy);
+        let result = filter_tasks(&expr, &tasks);
+        assert_eq!(result.len(), 6);
+    }
+}

@@ -374,8 +374,17 @@ fn handle_get_filtered_tasks(
     let filter_tag = tag.as_deref();
     let filter_property = parse_property_filter(property);
 
-    let tasks = if query.is_some() {
-        repo.load_all_tasks().unwrap_or_default()
+    let tasks = if let Some(q) = query.as_ref() {
+        match crate::query::parse_query(q) {
+            Ok(expr) => {
+                let strategy = crate::query::analyze_query(&expr);
+                match repo.load_tasks_for_query(&strategy) {
+                    Ok(tasks) => tasks,
+                    Err(_) => repo.load_all_tasks().unwrap_or_default(),
+                }
+            }
+            Err(_) => repo.load_all_tasks().unwrap_or_default(),
+        }
     } else {
         repo.load_tasks_with_filter(
             include_states.as_ref(),
