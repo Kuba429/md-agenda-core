@@ -376,7 +376,13 @@ pub fn evaluate(expr: &FilterExpr, task: &Task) -> bool {
         FilterExpr::Property(key, Some(value)) => task
             .properties
             .get(key)
-            .map(|pv| pv.split('T').next().unwrap_or(pv.as_str()) == value.as_str())
+            .map(|pv| {
+                if value.contains('T') {
+                    pv == value
+                } else {
+                    pv.split('T').next().unwrap_or(pv.as_str()) == value.as_str()
+                }
+            })
             .unwrap_or(false),
         FilterExpr::Property(key, None) => task.properties.contains_key(key),
         FilterExpr::Content(query) => task
@@ -1238,5 +1244,43 @@ use crate::task::Task;
         let expr = parse_query("(tag:foo OR tag:bar) AND property:prio=high").unwrap();
         let strategy = analyze_query(&expr);
         assert_eq!(strategy, GrepStrategy::MultiTag { tags: vec!["foo".to_string(), "bar".to_string()] });
+    }
+
+    #[test]
+    fn test_evaluate_property_datetime_strips_time() {
+        let task = make_task(
+            "t:1",
+            "task",
+            "TODO",
+            vec![],
+            vec![("scheduled", "2024-01-15T10:30")],
+        );
+        let expr = parse_query("property:scheduled=2024-01-15").unwrap();
+        let result = filter_tasks(&expr, &[task.clone()]);
+        assert_eq!(result.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_property_datetime_value() {
+        let expr = parse_query("property:scheduled=2024-01-15T10:30").unwrap();
+        assert_eq!(
+            expr,
+            FilterExpr::Property(
+                "scheduled".to_string(),
+                Some("2024-01-15T10:30".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn test_parse_property_date_value() {
+        let expr = parse_query("property:scheduled=2024-01-15").unwrap();
+        assert_eq!(
+            expr,
+            FilterExpr::Property(
+                "scheduled".to_string(),
+                Some("2024-01-15".to_string())
+            )
+        );
     }
 }

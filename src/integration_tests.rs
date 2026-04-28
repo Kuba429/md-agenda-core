@@ -196,7 +196,8 @@ mod query_dsl {
         assert_eq!(count_by_content(&result, "task_with_tag_and_property"), 1);
         assert_eq!(count_by_content(&result, "task_with_property_scheduled"), 1);
         assert_eq!(count_by_content(&result, "meeting_notes_task"), 1);
-        assert_eq!(result.len(), 8);
+        assert_eq!(count_by_content(&result, "task_with_scheduled_time"), 1);
+        assert_eq!(result.len(), 9);
     }
 
     #[test]
@@ -225,7 +226,7 @@ mod query_dsl {
         let tasks = load_tasks();
         let result = parse_and_filter("-state:DONE", &tasks).unwrap();
         assert_eq!(count_by_content(&result, "done_task"), 0);
-        assert_eq!(result.len(), 9);
+        assert_eq!(result.len(), 10);
     }
 
     #[test]
@@ -233,6 +234,24 @@ mod query_dsl {
         let tasks = load_tasks();
         let result = parse_and_filter("property:scheduled", &tasks).unwrap();
         assert_eq!(count_by_content(&result, "task_with_property_scheduled"), 1);
+        assert_eq!(count_by_content(&result, "task_with_scheduled_time"), 1);
+        assert_eq!(result.len(), 2);
+    }
+
+    #[test]
+    fn query_property_date_matches_datetime() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("property:scheduled=2024-01-15", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_property_scheduled"), 1);
+        assert_eq!(count_by_content(&result, "task_with_scheduled_time"), 1);
+        assert_eq!(result.len(), 2);
+    }
+
+    #[test]
+    fn query_property_datetime_exact_match() {
+        let tasks = load_tasks();
+        let result = parse_and_filter("property:scheduled=2024-01-15T10:30", &tasks).unwrap();
+        assert_eq!(count_by_content(&result, "task_with_scheduled_time"), 1);
         assert_eq!(result.len(), 1);
     }
 
@@ -249,7 +268,7 @@ mod query_dsl {
         let tasks = load_tasks();
         let result = parse_and_filter("-(tag:foo AND tag:bar)", &tasks).unwrap();
         assert_eq!(count_by_content(&result, "task_with_both_tags"), 0);
-        assert_eq!(result.len(), 9);
+        assert_eq!(result.len(), 10);
     }
 
     #[test]
@@ -345,7 +364,7 @@ mod query_grep_strategy {
     fn strategy_all_returns_everything() {
         let strategy = GrepStrategy::All;
         let tasks = load_via_strategy(&strategy);
-        assert_eq!(tasks.len(), 10);
+        assert_eq!(tasks.len(), 11);
     }
 
     #[test]

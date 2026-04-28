@@ -8,6 +8,7 @@
 * #TODO meeting_notes_task
 * #IN_PROGRESS task_in_progress #foo
 * #DONE done_task #foo
+* #TODO task_with_scheduled_time @scheduled(2024-01-15T10:30)
 
 # Test Cases
 
