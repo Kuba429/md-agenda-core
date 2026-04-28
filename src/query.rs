@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
+use crate::grep::{pattern_get, pattern_get_include};
 use crate::task::Task;
+use serde::Serialize;
 
 #[derive(Debug, PartialEq, Clone)]
 enum Token {
@@ -18,7 +20,7 @@ enum Token {
     QuotedString(String),
 }
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Serialize)]
 pub enum FilterExpr {
     Tag(String),
     Property(String, Option<String>),
@@ -409,7 +411,7 @@ pub fn parse_and_filter(query: &str, tasks: &[Task]) -> Result<Vec<Task>, QueryE
     Ok(filter_tasks(&expr, tasks))
 }
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Serialize)]
 pub enum GrepStrategy {
     All,
     Tag { tag: String },
@@ -565,6 +567,43 @@ fn pick_better(a: GrepStrategy, b: GrepStrategy) -> GrepStrategy {
         a
     } else {
         b
+    }
+}
+
+pub fn strategy_regex(strategy: &GrepStrategy) -> String {
+    match strategy {
+        GrepStrategy::All => {
+            let excluded: HashSet<String> = HashSet::new();
+            pattern_get(Some(&excluded))
+        }
+        GrepStrategy::Tag { tag } => {
+            let excluded: HashSet<String> = HashSet::new();
+            let state_pattern = pattern_get(Some(&excluded));
+            let tag_pattern = format!("#{}", tag);
+            format!("{}|{}", state_pattern, tag_pattern)
+        }
+        GrepStrategy::MultiTag { tags } => {
+            let excluded: HashSet<String> = HashSet::new();
+            let state_pattern = pattern_get(Some(&excluded));
+            let tag_patterns: Vec<String> = tags.iter().map(|t| format!("#{}", t)).collect();
+            format!("{}|{}", state_pattern, tag_patterns.join("|"))
+        }
+        GrepStrategy::IncludeState { states } => pattern_get_include(states),
+        GrepStrategy::ExcludeState { exclude } => pattern_get(Some(exclude)),
+        GrepStrategy::Property { property } => {
+            if property.contains('=') {
+                let parts: Vec<&str> = property.splitn(2, '=').collect();
+                let key = parts[0];
+                let value = parts[1];
+                format!(
+                    r"@{}\({}(?:T[^)]*)?\)",
+                    regex::escape(key),
+                    regex::escape(value)
+                )
+            } else {
+                format!("@{}\\([^)]+\\)", regex::escape(property))
+            }
+        }
     }
 }
 

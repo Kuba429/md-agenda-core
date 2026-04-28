@@ -31,7 +31,7 @@ pub fn task_state_prev(current: &str) -> String {
     }
 }
 
-fn pattern_get(excluded: Option<&HashSet<String>>) -> String {
+pub fn pattern_get(excluded: Option<&HashSet<String>>) -> String {
     TASK_STATES
         .iter()
         .filter(|state| {
@@ -46,7 +46,7 @@ fn pattern_get(excluded: Option<&HashSet<String>>) -> String {
         .join("|")
 }
 
-fn pattern_get_include(included: &HashSet<String>) -> String {
+pub fn pattern_get_include(included: &HashSet<String>) -> String {
     TASK_STATES
         .iter()
         .filter(|state| included.contains(**state))

@@ -32,6 +32,7 @@ agenda-core get [FLAGS]
 | `--include-children` | Include all children of matched tasks |
 | `--include-ancestors` | Build ancestor path from matched task to root |
 | `--query <QUERY>` | Complex filter expression (see below) |
+| `--query-debug <QUERY>` | Debug query: returns AST, strategy, and regex as JSON |
 
 **`--include-children`** — Each matched task gets its full subtree of children. Duplicate roots are deduped.
 

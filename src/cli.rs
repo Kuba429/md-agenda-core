@@ -66,6 +66,8 @@ pub enum Commands {
         include_ancestors: bool,
         #[arg(long, allow_hyphen_values = true)]
         query: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        query_debug: Option<String>,
     },
     Set {
         #[arg(short, long)]
@@ -338,6 +340,23 @@ fn sort_or_default(tasks: &mut Vec<Task>, sort: &Option<Vec<String>>) {
         tasks_sort_by(tasks, sort_criteria);
     } else {
         tasks_sort(tasks);
+    }
+}
+
+fn handle_query_debug(query: &str) -> Value {
+    use crate::query::{analyze_query, parse_query, strategy_regex};
+
+    match parse_query(query) {
+        Ok(expr) => {
+            let strategy = analyze_query(&expr);
+            let regex = strategy_regex(&strategy);
+            json!({
+                "ast": expr,
+                "strategy": strategy,
+                "regex": regex,
+            })
+        }
+        Err(e) => json!({"code": 400, "error": e.to_string()}),
     }
 }
 
@@ -626,8 +645,11 @@ pub fn get_output() -> Value {
             include_children,
             include_ancestors,
             query,
+            query_debug,
         } => {
-            if let Some(id) = task_id {
+            if let Some(q) = query_debug {
+                handle_query_debug(q)
+            } else if let Some(id) = task_id {
                 handle_get_by_id(&config, id)
             } else if let Some(group) = group {
                 handle_get_grouped(&config, group, sort)
