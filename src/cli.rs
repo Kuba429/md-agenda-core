@@ -64,7 +64,7 @@ pub enum Commands {
         include_children: bool,
         #[arg(long)]
         include_ancestors: bool,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         query: Option<String>,
     },
     Set {
