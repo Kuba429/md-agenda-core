@@ -160,7 +160,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, QueryError> {
                 tokens.push(Token::QuotedString(s));
                 pos += 1;
             }
-            _ if ch == '-' || ch.is_alphabetic() || ch == '_' => {
+            _ if ch == '-' || ch.is_alphabetic() || ch == '_' || ch.is_ascii_digit() => {
                 if ch == '-' && pos + 1 < chars.len() && chars[pos + 1] == '(' {
                     tokens.push(Token::Minus);
                     pos += 1;
