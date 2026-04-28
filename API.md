@@ -31,6 +31,7 @@ agenda-core get [FLAGS]
 | `--sort <CRITERIA>...` | Sort by criteria (`state`, `scheduled`, `priority`, etc.) |
 | `--include-children` | Include all children of matched tasks |
 | `--include-ancestors` | Build ancestor path from matched task to root |
+| `--query <QUERY>` | Complex filter expression (see below) |
 
 **`--include-children`** — Each matched task gets its full subtree of children. Duplicate roots are deduped.
 
@@ -50,7 +51,37 @@ agenda-core get --content "review" --tag urgent       # combine filters
 agenda-core get --tag bug --include-children       # bug tasks with full subtrees
 agenda-core get --tag bug --include-ancestors       # bug tasks with ancestor paths
 agenda-core get --tag bug --include-children --include-ancestors  # both
+agenda-core get --query "tag:foo AND property:priority=high"                           # complex query
+agenda-core get --query "(tag:foo OR tag:bar) AND -state:DONE"                         # nested with negation
+agenda-core get --query "tag:bug AND -tag:resolved" --include-children                 # query + existing flags
 ```
+
+### `--query` DSL Syntax
+
+The `--query` flag accepts composable filter expressions with `AND`, `OR`, and `NOT` (`-` prefix):
+
+| Expression | Description |
+|-----------|-------------|
+| `tag:foo` | Has tag "foo" |
+| `-tag:foo` | Does NOT have tag "foo" |
+| `property:key` | Has property "key" |
+| `property:key=val` | Property "key" equals "val" |
+| `-property:key=val` | Property "key" does NOT equal "val" |
+| `content:"text"` | Content contains "text" (case-insensitive) |
+| `content:text` | Content contains "text" |
+| `state:TODO` | State is TODO |
+| `-state:DONE` | State is NOT DONE |
+
+Use `AND`/`OR` and parentheses `()` for composition:
+
+```bash
+agenda-core get --query "tag:foo AND property:priority=high"
+agenda-core get --query "tag:foo OR tag:bar"
+agenda-core get --query "(tag:foo OR tag:bar) AND -state:DONE"
+agenda-core get --query "tag:foo AND property:bar=baz AND -tag:foo_bar"
+```
+
+When `--query` is used, tasks are loaded without default state exclusions (DONE/CANCELLED are included). Combine with existing flags for additional AND filtering.
 
 ## `add` — Add a task
 
