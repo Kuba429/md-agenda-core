@@ -27,112 +27,27 @@ tag:foo OR tag:bug
 - `--query` and existing flags combine with AND logic
 - If backward-incompatible changes are needed, copy the function/struct and rename the old one with `_dep` suffix - never modify old logic
 
-## Implementation Steps
+## Grep Optimization
 
-### 1. Create `src/query.rs` - Tokenizer/Lexer
+When `--query` is used, the system analyzes the query AST to determine the best ripgrep pattern, reducing the number of tasks loaded and parsed.
 
-Define token types:
+| Query shape | Strategy | rg pattern |
+|---|---|---|
+| `tag:X` | `Tag { tag }` | `tasks_grep_tag(config, tag, None)` |
+| `tag:X OR tag:Y` | `MultiTag { tags }` | `tasks_grep_multi_tag` |
+| `state:X` | `IncludeState { states }` | `tasks_grep_include` |
+| `state:X OR state:Y` | `IncludeState { states }` | `tasks_grep_include` |
+| `-state:X` | `ExcludeState { exclude }` | `tasks_grep` with exclude |
+| `property:X` / `property:X=Y` | `Property { property }` | `tasks_grep_property` |
+| `tag:X AND <rest>` | Best leaf from AND → use that for rg, filter `<rest>` in memory |
+| Everything else | `All` | `load_all_tasks()` + filter in memory |
 
-- `TAG` - `tag:` prefix
-- `PROPERTY` - `property:` prefix
-- `CONTENT` - `content:` prefix
-- `STATE` - `state:` prefix
-- `AND` - `AND` keyword
-- `OR` - `OR` keyword
-- `LPAREN` - `(`
-- `RPAREN` - `)`
-- `MINUS` - `-` (negation prefix)
-- `EQUALS` - `=`
-- `IDENT` - unquoted string value
-- `QUOTED_STRING` - `"..."` quoted string value
+## Implementation (~DONE)
 
-Implement `tokenize(input: &str) -> Result<Vec<Token>, QueryError>`
-
-### 2. Create `src/query.rs` - AST
-
-```rust
-pub enum FilterExpr {
-    Tag { negate: bool, value: String },
-    Property { negate: bool, key: String, value: Option<String> },
-    Content { negate: bool, query: String },
-    State { state: String },
-    And(Box<FilterExpr>, Box<FilterExpr>),
-    Or(Box<FilterExpr>, Box<FilterExpr>),
-}
-```
-
-### 3. Create `src/query.rs` - Parser
-
-Implement `parse(tokens: Vec<Token>) -> Result<FilterExpr, QueryError>`
-
-Grammar (precedence: AND > OR, like boolean logic):
-
-```
-expr       := or_expr
-or_expr    := and_expr (OR and_expr)*
-and_expr   := unary (AND unary)*
-unary      := MINUS? atom
-atom       := LPAREN expr RPAREN | tag_expr | property_expr | content_expr | state_expr
-tag_expr        := TAG (IDENT | QUOTED_STRING)
-property_expr   := PROPERTY IDENT (EQUALS (IDENT | QUOTED_STRING))?
-content_expr     := CONTENT (IDENT | QUOTED_STRING)
-state_expr       := STATE (IDENT | QUOTED_STRING)
-```
-
-### 4. Create `src/query.rs` - Evaluator
-
-Implement `evaluate(expr: &FilterExpr, task: &Task) -> bool`
-
-Each variant checks the task:
-- `Tag`: check `task.tags.contains(value)`, apply negate
-- `Property`: check `task.properties.get(key)`, apply negate
-- `Content`: case-insensitive substring match on `task.content`, apply negate
-- `State`: check `task.state == state`
-- `And`: evaluate both sides, return lhs && rhs
-- `Or`: evaluate both sides, return lhs || rhs
-
-### 5. Create `src/query.rs` - Public API
-
-```rust
-pub fn parse_and_evaluate(query: &str, tasks: &[Task]) -> Result<Vec<Task>, QueryError>
-```
-
-Parses query, evaluates against each task, returns matching tasks.
-
-### 6. Add `--query` Flag to CLI (`src/cli.rs`)
-
-Add to `Get` command:
-```rust
-#[arg(long)]
-query: Option<String>,
-```
-
-### 7. Integrate in `handle_get_filtered_tasks` (`src/cli.rs`)
-
-Add after existing filter chain:
-```rust
-if let Some(ref q) = query {
-    let expr = query::parse(q)?;
-    tasks = tasks.into_iter().filter(|t| query::evaluate(&expr, t)).collect();
-}
-```
-
-### 8. Unit Tests (`src/query.rs`)
-
-Test each component:
-- Tokenizer: valid/invalid inputs
-- Parser: all expression types, nesting, precedence
-- Evaluator: each filter type against sample tasks
-- Integration: `parse_and_evaluate` end-to-end
-
-### 9. Integration Tests (`src/integration_tests.rs`)
-
-- Create `test-vault/query_dsl/` scenario with tasks having various tags, properties, states, content
-- Write test cases for:
-  - Simple: `tag:foo`
-  - Negation: `-tag:foo`
-  - Property: `property:bar=baz`
-  - AND: `tag:foo AND property:bar=baz`
-  - OR: `tag:foo OR tag:bug`
-  - Nested: `(tag:foo OR tag:bug) AND -state:DONE`
-  - Combined with existing flags
+- [x] `src/query.rs` - Tokenizer, AST, Parser, Evaluator
+- [x] `src/query.rs` - `GrepStrategy` enum and `analyze_query()`
+- [x] `src/grep.rs` - `tasks_grep_multi_tag()`
+- [x] `src/repository.rs` - `load_tasks_for_query()` dispatch
+- [x] `src/cli.rs` - `--query` flag with strategy dispatch
+- [x] Unit tests (46 in query.rs)
+- [x] Integration tests (16 query_dsl + 8 query_grep_strategy)
