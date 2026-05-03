@@ -267,6 +267,7 @@ pub fn resolve_task_tree(config: &AgendaConfig, task_id: &str) -> Task {
     let task_line = &lines[line_nr - 1];
     let mut task = Task::from_string(task_line, task_id);
     task.body = parse_task_body(task_id, &lines);
+    task.parent = compute_parent(task_id, &lines);
 
     let task_indent = compute_line_indent(task_line);
     let mut children = Vec::new();
