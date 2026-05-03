@@ -469,3 +469,108 @@ mod parent_children {
         assert!(children.iter().all(|c| c.state == "TODO" || c.state == "DONE"));
     }
 }
+
+#[cfg(test)]
+mod include_children {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::repository::MarkdownTaskRepository;
+    use crate::task::{resolve_task_tree, tasks_filter_by_tag};
+
+    fn load_all(scenario: &str) -> Vec<crate::task::Task> {
+        let config = AgendaConfig::new(vault_path(scenario));
+        let repo = MarkdownTaskRepository::new(config);
+        repo.load_all_tasks().unwrap()
+    }
+
+    #[test]
+    fn basic_includes_direct_children() {
+        let tasks = load_all("include-children-basic");
+        let mut matched: Vec<_> = tasks.into_iter().filter(|t| t.title == "parent").collect();
+        for task in &mut matched {
+            *task = resolve_task_tree(&AgendaConfig::new(vault_path("include-children-basic")), &task.id);
+        }
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].children.len(), 2);
+        assert!(matched[0].children.iter().any(|c| c.title == "child1"));
+        assert!(matched[0].children.iter().any(|c| c.title == "child2"));
+    }
+
+    #[test]
+    fn basic_done_children_included() {
+        let tasks = load_all("include-children-basic");
+        let mut matched: Vec<_> = tasks.into_iter().filter(|t| t.title == "parent").collect();
+        for task in &mut matched {
+            *task = resolve_task_tree(&AgendaConfig::new(vault_path("include-children-basic")), &task.id);
+        }
+        assert!(matched[0].children.iter().any(|c| c.state == "DONE"));
+    }
+
+    #[test]
+    fn nested_preserves_hierarchy() {
+        let mut matched = load_all("include-children-nested");
+        for task in &mut matched {
+            *task = resolve_task_tree(&AgendaConfig::new(vault_path("include-children-nested")), &task.id);
+        }
+        let gp = matched.iter().find(|t| t.title == "grandparent").unwrap();
+        assert_eq!(gp.children.len(), 1);
+        assert_eq!(gp.children[0].title, "parent");
+        assert_eq!(gp.children[0].children.len(), 1);
+        assert_eq!(gp.children[0].children[0].title, "child");
+    }
+
+    #[test]
+    fn nested_dedup_removes_children_from_root() {
+        let tasks = load_all("include-children-nested");
+        // simulate filtering — no filter, all tasks matched
+        let mut matched: Vec<_> = tasks;
+        for task in &mut matched {
+            *task = resolve_task_tree(&AgendaConfig::new(vault_path("include-children-nested")), &task.id);
+        }
+
+        // collect child IDs
+        let mut child_ids = std::collections::HashSet::new();
+        fn collect(c: &crate::task::Task, ids: &mut std::collections::HashSet<String>) {
+            for child in &c.children {
+                ids.insert(child.id.clone());
+                collect(child, ids);
+            }
+        }
+        for t in &matched {
+            collect(t, &mut child_ids);
+        }
+
+        // dedup
+        matched.retain(|t| !child_ids.contains(&t.id));
+        assert_eq!(matched.len(), 2); // grandparent and other remain
+        assert!(matched.iter().any(|t| t.title == "grandparent"));
+        assert!(matched.iter().any(|t| t.title == "other"));
+    }
+
+    #[test]
+    fn filtered_only_matched_tasks_get_children() {
+        let config = AgendaConfig::new(vault_path("include-children-filtered"));
+        let tasks = load_all("include-children-filtered");
+        let mut matched = tasks_filter_by_tag(&tasks, "bug");
+        for task in &mut matched {
+            *task = resolve_task_tree(&config, &task.id);
+        }
+        // only tasks with #bug get children
+        assert!(matched.iter().any(|t| t.title == "parent" && t.children.len() == 2));
+        assert!(matched.iter().any(|t| t.title == "other" && t.children.len() == 1));
+        assert!(matched.iter().all(|t| t.title != "unrelated"));
+    }
+
+    #[test]
+    fn filtered_children_include_all_states() {
+        let config = AgendaConfig::new(vault_path("include-children-filtered"));
+        let tasks = load_all("include-children-filtered");
+        let mut matched = tasks_filter_by_tag(&tasks, "bug");
+        for task in &mut matched {
+            *task = resolve_task_tree(&config, &task.id);
+        }
+        let parent = matched.iter().find(|t| t.title == "parent").unwrap();
+        // children include DONE tasks even though filter affected parent matching
+        assert!(parent.children.iter().any(|c| c.state == "DONE"));
+    }
+}

@@ -13,7 +13,7 @@ use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
 use crate::task::tasks_filter_by_title;
 use crate::task::{
-    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields, Task,
+    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields, resolve_task_tree, Task,
 };
 use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
@@ -141,6 +141,13 @@ fn handle_get_previous_state(state: &str) -> Value {
 fn handle_get_parent() -> Value {
     // TODO: Temporarily neutered during parsing refactor. Needs reimplementation using resolve_task_tree.
     json!({ "task": null })
+}
+
+fn collect_child_ids(task: &Task, ids: &mut HashSet<String>) {
+    for child in &task.children {
+        ids.insert(child.id.clone());
+        collect_child_ids(child, ids);
+    }
 }
 
 fn handle_get_parent_children(
@@ -289,8 +296,18 @@ fn handle_get_filtered_tasks(
     }
 
     if include_children {
-        // TODO: Temporarily neutered during parsing refactor. Needs reimplementation using resolve_task_tree.
-        // Children are now resolved only via --task-id.
+        for task in &mut tasks {
+            *task = resolve_task_tree(config, &task.id);
+        }
+
+        let mut non_roots: HashSet<String> = HashSet::new();
+        for task in &tasks {
+            collect_child_ids(task, &mut non_roots);
+        }
+        tasks = tasks
+            .into_iter()
+            .filter(|t| !non_roots.contains(&t.id))
+            .collect();
     }
 
     if include_ancestors {

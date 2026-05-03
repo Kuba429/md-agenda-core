@@ -29,7 +29,7 @@ agenda-core get [FLAGS]
 | `--state <STATE>...` | Include only these states |
 | `--exclude-state <STATE>...` | Exclude these states |
 | `--sort <CRITERIA>...` | Sort by criteria (`state`, `scheduled`, `priority`, etc.) |
-| `--include-children` | Include all children of matched tasks (currently no-op, children always empty in lists) |
+| `--include-children` | Include all children of matched tasks (full recursive subtree, deduplicated) |
 | `--include-ancestors` | Build ancestor path from matched task to root (currently no-op) |
 | `--query <QUERY>` | Complex filter expression (see below) |
 | `--query-debug <QUERY>` | Debug query: returns AST, strategy, and regex as JSON |
@@ -42,7 +42,7 @@ agenda-core get --title "meeting"                  # filtered by title
 agenda-core get --exclude-state DONE               # exclude done tasks
 agenda-core get --state TODO --tag urgent          # combine filters
 agenda-core get --title "review" --tag urgent      # combine filters
-agenda-core get --tag bug --include-children       # bug tasks (children currently no-op)
+agenda-core get --tag bug --include-children       # bug tasks with full subtrees
 agenda-core get --tag bug --include-ancestors      # bug tasks (ancestors currently no-op)
 agenda-core get --query "tag:foo AND property:priority=high"  # complex query
 agenda-core get --parent "agenda.md:5"                        # direct children of task
@@ -244,7 +244,8 @@ Mutations return:
 - **New `raw` field**: Contains the original task line verbatim (e.g., `- Buy groceries #TODO @scheduled(2024-01-15) #bug`).
 - **`nest_level` removed**: This dead field has been removed entirely.
 - **`--group` removed**: Grouping is no longer server-side. Clients handle grouping themselves.
-- **`--include-children` and `--include-ancestors` temporarily no-op**: These flags are currently non-functional. They will be reimplemented using the new body-based parser. Children are resolved only via `--task-id`.
+- **`--include-children` reimplemented**: Uses new body-based parser (`resolve_task_tree`). Full recursive subtree, deduplicated (child tasks removed from root level). Children not affected by filters (all children included regardless of state/tags).
+- **`--include-ancestors` temporarily no-op**: To be reimplemented.
 - **`--parent-of` temporarily returns null**: Will be reimplemented.
 - **`--task-id` resolves full recursive subtree**: Using `--task-id` now returns the complete child tree via the new body-based parser.
 - **New `--parent <ID>` flag**: Returns direct children of a task (partial parse, no grandchildren). Supports further filtering via `--tag`, `--state`, `--property`, `--title`, and `--query`.
