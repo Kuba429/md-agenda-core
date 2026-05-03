@@ -526,9 +526,7 @@ pub fn tasks_filter_by_title(tasks: &[Task], query: &str) -> Vec<Task> {
 }
 
 pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
-    let mut exclude_set = HashSet::new();
-    exclude_set.insert("DONE".to_string());
-    exclude_set.insert("CANCELLED".to_string());
+    let exclude_set: HashSet<String> = HashSet::new();
 
     let rg_result = tasks_grep(config, Some(&exclude_set));
     let rg_result = match rg_result {

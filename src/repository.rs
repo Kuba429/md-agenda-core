@@ -48,13 +48,7 @@ impl MarkdownTaskRepository {
                 }
             }
             _ => {
-                let exclude = exclude_states.map(|e| e.clone()).unwrap_or_else(|| {
-                    let mut s = HashSet::new();
-                    s.insert("DONE".to_string());
-                    s.insert("CANCELLED".to_string());
-                    s
-                });
-                tasks_grep(&self.config, Some(&exclude)).map_err(|e| e.to_string())?
+                tasks_grep(&self.config, exclude_states).map_err(|e| e.to_string())?
             }
         };
 
