@@ -22,6 +22,7 @@ agenda-core get [FLAGS]
 | `--next-state <STATE>` | Next state in cycle |
 | `--previous-state <STATE>` | Previous state in cycle |
 | `--parent-of <ID>` | Parent task of given ID |
+| `--parent <ID>` | Get direct children of a task (returns partial tasks, no grandchildren) |
 | `--tag <TAG>` | Filter by tag |
 | `--property <KEY[=VALUE]>` | Filter by property (optionally with value) |
 | `--title <TEXT>` | Filter by title (case-insensitive substring match) |
@@ -44,6 +45,8 @@ agenda-core get --title "review" --tag urgent      # combine filters
 agenda-core get --tag bug --include-children       # bug tasks (children currently no-op)
 agenda-core get --tag bug --include-ancestors      # bug tasks (ancestors currently no-op)
 agenda-core get --query "tag:foo AND property:priority=high"  # complex query
+agenda-core get --parent "agenda.md:5"                        # direct children of task
+agenda-core get --parent "agenda.md:5" --tag bug             # children with tag bug
 ```
 
 ### `--query` DSL Syntax
@@ -244,5 +247,6 @@ Mutations return:
 - **`--include-children` and `--include-ancestors` temporarily no-op**: These flags are currently non-functional. They will be reimplemented using the new body-based parser. Children are resolved only via `--task-id`.
 - **`--parent-of` temporarily returns null**: Will be reimplemented.
 - **`--task-id` resolves full recursive subtree**: Using `--task-id` now returns the complete child tree via the new body-based parser.
+- **New `--parent <ID>` flag**: Returns direct children of a task (partial parse, no grandchildren). Supports further filtering via `--tag`, `--state`, `--property`, `--title`, and `--query`.
 - **`parent` field populated in lists**: Bulk list output now sets `parent` by scanning backward for less-indented task bullets.
 - **Tab handling**: Tabs are treated as 2 spaces for indentation (configurable in the future).
