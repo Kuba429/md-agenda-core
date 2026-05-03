@@ -956,7 +956,7 @@ fn test_set_fields_content_only() {
     assert!(result.is_ok(), "set fields should succeed: {:?}", result);
 
     let task = task_get_by_id(&config, "test-set-content.md:1");
-    assert_eq!(task.content, "updated task content");
+    assert_eq!(task.title, "updated task content");
     assert_eq!(task.state, "TODO");
     assert_eq!(task.properties.get("scheduled"), Some(&"2024-06-01".to_string()));
 
@@ -990,7 +990,7 @@ fn test_set_fields_state_only() {
 
     let task = task_get_by_id(&config, "test-set-state.md:1");
     assert_eq!(task.state, "DONE");
-    assert_eq!(task.content, "set state test");
+    assert_eq!(task.title, "set state test");
     assert_eq!(task.properties.get("scheduled"), Some(&"2024-06-01".to_string()));
 
     let _ = task_set_fields(
@@ -1091,7 +1091,7 @@ fn test_set_fields_multiple_fields() {
     assert!(result.is_ok(), "set fields multiple should succeed: {:?}", result);
 
     let task = task_get_by_id(&config, "test-set-multi.md:1");
-    assert_eq!(task.content, "completely new content");
+    assert_eq!(task.title, "completely new content");
     assert_eq!(task.state, "IN_PROGRESS");
     assert_eq!(task.properties.get("scheduled"), Some(&"2024-06-01".to_string()));
     assert_eq!(task.properties.get("due"), Some(&"2025-01-01".to_string()));

@@ -1,6 +1,6 @@
 use crate::config::AgendaConfig;
 use crate::query::GrepStrategy;
-use crate::task::Task;
+use crate::task::{compute_parent, task_get_from_lines, task_line_get, tasks_group_by_filename, Task};
 use rayon::prelude::*;
 use std::collections::HashSet;
 
@@ -99,7 +99,6 @@ impl MarkdownTaskRepository {
 
     fn parse_task_ids(&self, rg_result: String) -> Result<Vec<Task>, String> {
         use crate::fs_utils::file_lines_get_result;
-        use crate::task::{task_get_from_lines, task_line_get, tasks_group_by_filename};
 
         let task_ids: HashSet<String> = rg_result
             .lines()
@@ -135,7 +134,11 @@ impl MarkdownTaskRepository {
 
                 let parsed_tasks: Vec<Task> = sorted_tasks
                     .iter()
-                    .filter_map(|t_id| task_get_from_lines(t_id, &lines, &task_ids))
+                    .filter_map(|t_id| {
+                        let mut task = task_get_from_lines(t_id, &lines, &task_ids)?;
+                        task.parent = compute_parent(t_id, &lines);
+                        Some(task)
+                    })
                     .collect();
 
                 if parsed_tasks.is_empty() {

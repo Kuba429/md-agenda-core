@@ -18,43 +18,32 @@ agenda-core get [FLAGS]
 
 | Flag | Description |
 |------|-------------|
-| `--group <PROPERTY>` | Group by property (`scheduled`, `priority`, `tag`, or custom) |
-| `--task-id <ID>` | Get single task by ID |
+| `--task-id <ID>` | Get single task by ID (with full child tree and body) |
 | `--next-state <STATE>` | Next state in cycle |
 | `--previous-state <STATE>` | Previous state in cycle |
 | `--parent-of <ID>` | Parent task of given ID |
 | `--tag <TAG>` | Filter by tag |
 | `--property <KEY[=VALUE]>` | Filter by property (optionally with value) |
-| `--content <TEXT>` | Filter by content (case-insensitive substring match) |
+| `--title <TEXT>` | Filter by title (case-insensitive substring match) |
 | `--state <STATE>...` | Include only these states |
 | `--exclude-state <STATE>...` | Exclude these states |
 | `--sort <CRITERIA>...` | Sort by criteria (`state`, `scheduled`, `priority`, etc.) |
-| `--include-children` | Include all children of matched tasks |
-| `--include-ancestors` | Build ancestor path from matched task to root |
+| `--include-children` | Include all children of matched tasks (currently no-op, children always empty in lists) |
+| `--include-ancestors` | Build ancestor path from matched task to root (currently no-op) |
 | `--query <QUERY>` | Complex filter expression (see below) |
 | `--query-debug <QUERY>` | Debug query: returns AST, strategy, and regex as JSON |
 
-**`--include-children`** — Each matched task gets its full subtree of children. Duplicate roots are deduped.
-
-**`--include-ancestors`** — Each matched task is wrapped in its ancestor chain up to the root (only the direct path, no siblings). If multiple tasks share a root, trees are merged.
-
-**Both flags** — Children are collected first, then ancestors. Merged at the root level to eliminate duplicates.
-
 ```bash
 agenda-core get                                    # all tasks
-agenda-core get --group scheduled                  # grouped by date
 agenda-core get --tag bug                          # filtered by tag
 agenda-core get --property scheduled=2024-01-15    # filtered by property
-agenda-core get --content "meeting"                # filtered by content
+agenda-core get --title "meeting"                  # filtered by title
 agenda-core get --exclude-state DONE               # exclude done tasks
-agenda-core get --state TODO --tag urgent           # combine filters
-agenda-core get --content "review" --tag urgent       # combine filters
-agenda-core get --tag bug --include-children       # bug tasks with full subtrees
-agenda-core get --tag bug --include-ancestors       # bug tasks with ancestor paths
-agenda-core get --tag bug --include-children --include-ancestors  # both
-agenda-core get --query "tag:foo AND property:priority=high"                           # complex query
-agenda-core get --query "(tag:foo OR tag:bar) AND -state:DONE"                         # nested with negation
-agenda-core get --query "tag:bug AND -tag:resolved" --include-children                 # query + existing flags
+agenda-core get --state TODO --tag urgent          # combine filters
+agenda-core get --title "review" --tag urgent      # combine filters
+agenda-core get --tag bug --include-children       # bug tasks (children currently no-op)
+agenda-core get --tag bug --include-ancestors      # bug tasks (ancestors currently no-op)
+agenda-core get --query "tag:foo AND property:priority=high"  # complex query
 ```
 
 ### `--query` DSL Syntax
@@ -68,8 +57,8 @@ The `--query` flag accepts composable filter expressions with `AND`, `OR`, and `
 | `property:key` | Has property "key" |
 | `property:key=val` | Property "key" equals "val" |
 | `-property:key=val` | Property "key" does NOT equal "val" |
-| `content:"text"` | Content contains "text" (case-insensitive) |
-| `content:text` | Content contains "text" |
+| `title:"text"` | Title contains "text" (case-insensitive) |
+| `title:text` | Title contains "text" |
 | `state:TODO` | State is TODO |
 | `-state:DONE` | State is NOT DONE |
 
@@ -87,12 +76,12 @@ When `--query` is used, tasks are loaded without default state exclusions (DONE/
 ## `add` — Add a task
 
 ```bash
-agenda-core add --content <TEXT> [--task-id <PARENT_ID>]
+agenda-core add --title <TEXT> [--task-id <PARENT_ID>]
 ```
 
 ```bash
-agenda-core add --content "Buy groceries"
-agenda-core add --content "Buy milk" --task-id "agenda.md:5"  # as subtask
+agenda-core add --title "Buy groceries"
+agenda-core add --title "Buy milk" --task-id "agenda.md:5"  # as subtask
 ```
 
 ## `change` — Modify a task
@@ -124,12 +113,12 @@ agenda-core set --id "agenda.md:5" --line "- New content #TODO @scheduled(2024-0
 ### Field-based mode
 
 ```bash
-agenda-core set --id <ID> [--content <TEXT>] [--state <STATE>] [--property <KEY=VALUE>...] [--tag <TAG>...]
+agenda-core set --id <ID> [--title <TEXT>] [--state <STATE>] [--property <KEY=VALUE>...] [--tag <TAG>...]
 ```
 
 | Flag | Description |
 |------|-------------|
-| `--content <TEXT>` | Replace task content |
+| `--title <TEXT>` | Replace task title |
 | `--state <STATE>` | Replace state tag |
 | `--property <KEY=VALUE>` | Add/update property (merge with existing) |
 | `--tag <TAG>` | Replace all non-state tags |
@@ -137,8 +126,8 @@ agenda-core set --id <ID> [--content <TEXT>] [--state <STATE>] [--property <KEY=
 | `--remove-properties` | Remove all properties from task |
 
 ```bash
-# change content only
-agenda-core set --id "agenda.md:5" --content "Updated text"
+# change title only
+agenda-core set --id "agenda.md:5" --title "Updated text"
 
 # change state only
 agenda-core set --id "agenda.md:5" --state "DONE"
@@ -149,7 +138,7 @@ agenda-core set --id "agenda.md:5" --property priority=1 --property scheduled=20
 # replace all tags
 agenda-core set --id "agenda.md:5" --tag urgent --tag release
 
-# remove all tags (keep content, state, properties)
+# remove all tags (keep title, state, properties)
 agenda-core set --id "agenda.md:5" --remove-tags
 
 # remove all properties
@@ -159,7 +148,7 @@ agenda-core set --id "agenda.md:5" --remove-properties
 agenda-core set --id "agenda.md:5" --remove-tags --remove-properties
 
 # combine fields
-agenda-core set --id "agenda.md:5" --content "Done!" --state "DONE" --tag win --property "finished(2024-01-15)"
+agenda-core set --id "agenda.md:5" --title "Done!" --state "DONE" --tag win --property "finished(2024-01-15)"
 ```
 
 If both `--line` and any field args are provided, returns `{"code": 400, "error": "Cannot use --line with field arguments..."}`.
@@ -169,14 +158,14 @@ If both `--line` and any field args are provided, returns `{"code": 400, "error"
 `--target` is optional. If not provided, defaults to `capture.md`. Can be a filename (appends to file) or a task ID (adds as subtask).
 
 ```bash
-agenda-core capture --content <TEXT> [--target <TARGET>] [--state <STATE>] [--property <PROP>...] [--tag <TAG>...]
+agenda-core capture --title <TEXT> [--target <TARGET>] [--state <STATE>] [--property <PROP>...] [--tag <TAG>...]
 ```
 
 ```bash
-agenda-core capture --content "New task"                           # to capture.md (default)
-agenda-core capture --content "New task" --target "agenda.md"      # append to file
-agenda-core capture --content "Bug" --target "agenda.md" --state "TODO" --tag "bug" --property "priority(high)"
-agenda-core capture --content "Buy milk" --target "agenda.md:5"      # as subtask of task at line 5
+agenda-core capture --title "New task"                           # to capture.md (default)
+agenda-core capture --title "New task" --target "agenda.md"      # append to file
+agenda-core capture --title "Bug" --target "agenda.md" --state "TODO" --tag "bug" --property "priority(high)"
+agenda-core capture --title "Buy milk" --target "agenda.md:5"    # as subtask of task at line 5
 ```
 
 ## `backlinks` — Generate backlinks
@@ -192,24 +181,68 @@ agenda-core backlinks "target.md"  # specific file
 
 ## Output format
 
-Task object:
+Task object (in list/filtered output — no children, no body):
 
 ```json
 {
   "id": "agenda.md:5",
-  "content": "Buy groceries",
+  "title": "Buy groceries",
+  "raw": "- Buy groceries #TODO @scheduled(2024-01-15) #bug",
   "state": "TODO",
   "tags": ["bug"],
   "properties": {"scheduled": "2024-01-15"},
-  "body": "- Buy groceries #TODO @scheduled(2024-01-15) #bug",
+  "body": "",
   "parent": null,
-  "children": [],
-  "nest_level": 0
+  "children": []
+}
+```
+
+Task object (via `--task-id` — with full child tree and body):
+
+```json
+{
+  "id": "agenda.md:5",
+  "title": "Buy groceries",
+  "raw": "- Buy groceries #TODO @scheduled(2024-01-15) #bug",
+  "state": "TODO",
+  "tags": ["bug"],
+  "properties": {"scheduled": "2024-01-15"},
+  "body": "- Subtask #DONE\nSome note text",
+  "parent": null,
+  "children": [
+    {
+      "id": "agenda.md:6",
+      "title": "Subtask",
+      "raw": "  - Subtask #DONE",
+      "state": "DONE",
+      "tags": [],
+      "properties": {},
+      "body": "",
+      "parent": "agenda.md:5",
+      "children": []
+    }
+  ]
 }
 ```
 
 Mutations return:
 
 - `set --line`: `{"code": 200, "newLine": "..."}`
-- `set --content/--state/--property/--tag`: `{"code": 200, "task": {...}}`
+- `set --title/--state/--property/--tag`: `{"code": 200, "message": "task updated", "task": {...}}`
 - others: `{"code": 200, "message": "..."}` on success or `{"code": 400, "error": "..."}` on failure.
+
+## Recent Changes
+
+### Parsing refactor
+
+- **`content` field renamed to `title`**: The `content` field has been renamed to `title` in both the Task JSON output and CLI flags (`--content` → `--title`). The query DSL also changed: `content:` → `title:`.
+- **`--title` filter replaces `--content`**: The `--content` CLI flag is now `--title`.
+- **`body` field change**: `body` now contains the multiline text below the task line (only populated in `--task-id` output). Indentation is relative to the task (minimum body indent is stripped so direct children have 0 indent). In list output, `body` is an empty string.
+- **New `raw` field**: Contains the original task line verbatim (e.g., `- Buy groceries #TODO @scheduled(2024-01-15) #bug`).
+- **`nest_level` removed**: This dead field has been removed entirely.
+- **`--group` removed**: Grouping is no longer server-side. Clients handle grouping themselves.
+- **`--include-children` and `--include-ancestors` temporarily no-op**: These flags are currently non-functional. They will be reimplemented using the new body-based parser. Children are resolved only via `--task-id`.
+- **`--parent-of` temporarily returns null**: Will be reimplemented.
+- **`--task-id` resolves full recursive subtree**: Using `--task-id` now returns the complete child tree via the new body-based parser.
+- **`parent` field populated in lists**: Bulk list output now sets `parent` by scanning backward for less-indented task bullets.
+- **Tab handling**: Tabs are treated as 2 spaces for indentation (configurable in the future).

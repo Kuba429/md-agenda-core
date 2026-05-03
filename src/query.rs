@@ -8,7 +8,7 @@ use serde::Serialize;
 enum Token {
     TagPrefix,
     PropertyPrefix,
-    ContentPrefix,
+    TitlePrefix,
     StatePrefix,
     And,
     Or,
@@ -24,7 +24,7 @@ enum Token {
 pub enum FilterExpr {
     Tag(String),
     Property(String, Option<String>),
-    Content(String),
+    Title(String),
     State(String),
     And(Box<FilterExpr>, Box<FilterExpr>),
     Or(Box<FilterExpr>, Box<FilterExpr>),
@@ -45,18 +45,18 @@ impl std::fmt::Display for QueryError {
 
 const PREFIX_TAG: &str = "tag";
 const PREFIX_PROPERTY: &str = "property";
-const PREFIX_CONTENT: &str = "content";
+const PREFIX_TITLE: &str = "title";
 const PREFIX_STATE: &str = "state";
 
 fn is_known_prefix(s: &str) -> bool {
-    s == PREFIX_TAG || s == PREFIX_PROPERTY || s == PREFIX_CONTENT || s == PREFIX_STATE
+    s == PREFIX_TAG || s == PREFIX_PROPERTY || s == PREFIX_TITLE || s == PREFIX_STATE
 }
 
 fn prefix_token(prefix: &str) -> Token {
     match prefix {
         PREFIX_TAG => Token::TagPrefix,
         PREFIX_PROPERTY => Token::PropertyPrefix,
-        PREFIX_CONTENT => Token::ContentPrefix,
+        PREFIX_TITLE => Token::TitlePrefix,
         PREFIX_STATE => Token::StatePrefix,
         _ => unreachable!(),
     }
@@ -318,10 +318,10 @@ impl<'a> ParserState<'a> {
                     Ok(FilterExpr::Property(key, None))
                 }
             }
-            Some(Token::ContentPrefix) => {
+            Some(Token::TitlePrefix) => {
                 self.advance();
-                let query = self.expect_ident("content query")?;
-                Ok(FilterExpr::Content(query))
+                let query = self.expect_ident("title query")?;
+                Ok(FilterExpr::Title(query))
             }
             Some(Token::StatePrefix) => {
                 self.advance();
@@ -344,7 +344,7 @@ fn token_name(tok: &Token) -> &'static str {
     match tok {
         Token::TagPrefix => "tag:",
         Token::PropertyPrefix => "property:",
-        Token::ContentPrefix => "content:",
+        Token::TitlePrefix => "title:",
         Token::StatePrefix => "state:",
         Token::And => "AND",
         Token::Or => "OR",
@@ -387,8 +387,8 @@ pub fn evaluate(expr: &FilterExpr, task: &Task) -> bool {
             })
             .unwrap_or(false),
         FilterExpr::Property(key, None) => task.properties.contains_key(key),
-        FilterExpr::Content(query) => task
-            .content
+        FilterExpr::Title(query) => task
+            .title
             .to_lowercase()
             .contains(&query.to_lowercase()),
         FilterExpr::State(state) => task.state == *state,
@@ -452,7 +452,7 @@ pub fn analyze_query(expr: &FilterExpr) -> GrepStrategy {
                 None => key.clone(),
             },
         },
-        FilterExpr::Content(_) => GrepStrategy::All,
+        FilterExpr::Title(_) => GrepStrategy::All,
         FilterExpr::Or(left, right) => {
             let tags = collect_or_tags(expr);
             if !tags.is_empty() {
@@ -615,12 +615,12 @@ use std::collections::HashSet;
 use crate::task::Task;
     use indexmap::IndexMap;
 
-    fn make_task(id: &str, content: &str, state: &str, tags: Vec<&str>, properties: Vec<(&str, &str)>) -> Task {
+    fn make_task(id: &str, title: &str, state: &str, tags: Vec<&str>, properties: Vec<(&str, &str)>) -> Task {
         Task {
-            content: content.to_string(),
+            title: title.to_string(),
             state: state.to_string(),
-            nest_level: 0,
             tags: tags.iter().map(|s| s.to_string()).collect(),
+            raw: String::new(),
             body: String::new(),
             id: id.to_string(),
             parent: None,
@@ -703,21 +703,21 @@ use crate::task::Task;
     }
 
     #[test]
-    fn test_tokenize_content() {
-        let tokens = tokenize("content:meeting").unwrap();
+    fn test_tokenize_title() {
+        let tokens = tokenize("title:meeting").unwrap();
         assert_eq!(
             tokens,
-            vec![Token::ContentPrefix, Token::Ident("meeting".to_string())]
+            vec![Token::TitlePrefix, Token::Ident("meeting".to_string())]
         );
     }
 
     #[test]
-    fn test_tokenize_content_quoted() {
-        let tokens = tokenize(r#"content:"hello world""#).unwrap();
+    fn test_tokenize_title_quoted() {
+        let tokens = tokenize(r#"title:"hello world""#).unwrap();
         assert_eq!(
             tokens,
             vec![
-                Token::ContentPrefix,
+                Token::TitlePrefix,
                 Token::QuotedString("hello world".to_string())
             ]
         );
@@ -839,9 +839,9 @@ use crate::task::Task;
     }
 
     #[test]
-    fn test_parse_content() {
-        let expr = parse_query("content:meeting").unwrap();
-        assert_eq!(expr, FilterExpr::Content("meeting".to_string()));
+    fn test_parse_title() {
+        let expr = parse_query("title:meeting").unwrap();
+        assert_eq!(expr, FilterExpr::Title("meeting".to_string()));
     }
 
     #[test]
@@ -920,11 +920,11 @@ use crate::task::Task;
     }
 
     #[test]
-    fn test_parse_negated_content() {
-        let expr = parse_query("-content:meeting").unwrap();
+    fn test_parse_negated_title() {
+        let expr = parse_query("-title:meeting").unwrap();
         assert_eq!(
             expr,
-            FilterExpr::Not(Box::new(FilterExpr::Content("meeting".to_string())))
+            FilterExpr::Not(Box::new(FilterExpr::Title("meeting".to_string())))
         );
     }
 
@@ -1036,18 +1036,18 @@ use crate::task::Task;
     }
 
     #[test]
-    fn test_evaluate_content() {
+    fn test_evaluate_title() {
         let task = make_task("t:1", "buy milk", "TODO", vec![], vec![]);
         assert!(evaluate(
-            &FilterExpr::Content("milk".to_string()),
+            &FilterExpr::Title("milk".to_string()),
             &task
         ));
         assert!(evaluate(
-            &FilterExpr::Content("MILK".to_string()),
+            &FilterExpr::Title("MILK".to_string()),
             &task
         ));
         assert!(!evaluate(
-            &FilterExpr::Content("eggs".to_string()),
+            &FilterExpr::Title("eggs".to_string()),
             &task
         ));
     }
@@ -1167,13 +1167,13 @@ use crate::task::Task;
     }
 
     #[test]
-    fn test_parse_and_filter_quoted_content() {
+    fn test_parse_and_filter_quoted_title() {
         let t1 = make_task("t:1", "buy milk", "TODO", vec![], vec![]);
         let t2 = make_task("t:2", "buy eggs", "TODO", vec![], vec![]);
 
         let tasks = vec![t1.clone(), t2.clone()];
 
-        let result = parse_and_filter(r#"content:"buy milk""#, &tasks).unwrap();
+        let result = parse_and_filter(r#"title:"buy milk""#, &tasks).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.contains(&t1));
     }
@@ -1258,8 +1258,8 @@ use crate::task::Task;
     }
 
     #[test]
-    fn test_analyze_content_returns_all() {
-        let expr = parse_query("content:meeting").unwrap();
+    fn test_analyze_title_returns_all() {
+        let expr = parse_query("title:meeting").unwrap();
         let strategy = analyze_query(&expr);
         assert_eq!(strategy, GrepStrategy::All);
     }
