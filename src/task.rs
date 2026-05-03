@@ -310,6 +310,58 @@ pub fn resolve_task_tree(config: &AgendaConfig, task_id: &str) -> Task {
     task
 }
 
+pub fn task_get_direct_children(config: &AgendaConfig, parent_id: &str) -> Vec<Task> {
+    let filename = task_filename_get(parent_id);
+    let full_path = config.vault_dir.join(&filename);
+    let line_nr = task_line_get(parent_id);
+    let lines = file_lines_get(full_path.to_string_lossy().as_ref());
+
+    if line_nr == 0 || line_nr > lines.len() {
+        return vec![];
+    }
+
+    let parent_line = &lines[line_nr - 1];
+    let parent_indent = compute_line_indent(parent_line);
+
+    let mut children = Vec::new();
+    let mut i = line_nr;
+
+    while i < lines.len() {
+        let line = &lines[i];
+        let line_indent = compute_line_indent(line);
+
+        if line_indent <= parent_indent {
+            break;
+        }
+
+        let trimmed = line.trim();
+        let is_bullet = trimmed.starts_with("- ")
+            || trimmed.starts_with("* ")
+            || trimmed.starts_with("+ ");
+
+        if is_bullet && has_state(line) {
+            let child_id = format!("{}:{}", filename, i + 1);
+            let mut child = Task::from_string(line, &child_id);
+            child.parent = Some(parent_id.to_string());
+            children.push(child);
+
+            let child_indent = line_indent;
+            i += 1;
+            while i < lines.len() {
+                let next_indent = compute_line_indent(&lines[i]);
+                if next_indent <= child_indent {
+                    break;
+                }
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+
+    children
+}
+
 pub fn flatten_and_collect<'a>(tasks: &'a [Task]) -> (Vec<&'a Task>, HashSet<&'a str>) {
     let mut flat: Vec<&Task> = Vec::with_capacity(tasks.len());
     let mut child_ids: HashSet<&str> = HashSet::new();

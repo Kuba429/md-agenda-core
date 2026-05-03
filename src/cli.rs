@@ -13,7 +13,7 @@ use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
 use crate::task::tasks_filter_by_title;
 use crate::task::{
-    task_get_by_id, task_line_set, task_set_fields, Task,
+    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields, Task,
 };
 use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
@@ -43,6 +43,8 @@ pub enum Commands {
         previous_state: Option<String>,
         #[arg(long)]
         parent_of: Option<String>,
+        #[arg(long)]
+        parent: Option<String>,
         #[arg(long)]
         tag: Option<String>,
         #[arg(long, num_args = 1..)]
@@ -139,6 +141,45 @@ fn handle_get_previous_state(state: &str) -> Value {
 fn handle_get_parent() -> Value {
     // TODO: Temporarily neutered during parsing refactor. Needs reimplementation using resolve_task_tree.
     json!({ "task": null })
+}
+
+fn handle_get_parent_children(
+    config: &AgendaConfig,
+    parent_id: &str,
+    state: &Option<Vec<String>>,
+    exclude_state: &Option<Vec<String>>,
+    tag: &Option<String>,
+    property: &Option<Vec<String>>,
+    title: &Option<String>,
+    query: &Option<String>,
+) -> Value {
+    let mut tasks = task_get_direct_children(config, &parent_id);
+
+    if let Some(states) = exclude_state {
+        tasks = tasks_filter_by_states(&tasks, states);
+    }
+    if let Some(states) = state {
+        tasks = tasks_filter_by_states_included(&tasks, states);
+    }
+    if let Some(t) = tag {
+        tasks = tasks_filter_by_tag(&tasks, t);
+    }
+    if let Some((key, value)) = parse_property_filter(property) {
+        tasks = tasks_filter_by_property(&tasks, key, value);
+    }
+    if let Some(t) = title {
+        tasks = tasks_filter_by_title(&tasks, t);
+    }
+    if let Some(q) = query.as_ref() {
+        match crate::query::parse_and_filter(q, &tasks) {
+            Ok(filtered) => tasks = filtered,
+            Err(e) => {
+                return json!({"code": 400, "error": e.to_string()});
+            }
+        }
+    }
+
+    json!(tasks)
 }
 
 fn sort_or_default(tasks: &mut Vec<Task>, sort: &Option<Vec<String>>) {
@@ -416,6 +457,7 @@ pub fn get_output() -> Value {
             next_state,
             previous_state,
             parent_of,
+            parent,
             tag,
             property,
             exclude_state,
@@ -437,6 +479,17 @@ pub fn get_output() -> Value {
                 handle_get_previous_state(ps)
             } else if let Some(_cid) = parent_of {
                 handle_get_parent()
+            } else if let Some(parent_id) = parent {
+                handle_get_parent_children(
+                    &config,
+                    parent_id.as_str(),
+                    state,
+                    exclude_state,
+                    tag,
+                    property,
+                    title,
+                    query,
+                )
             } else {
                 handle_get_filtered_tasks(
                     &config,

@@ -386,3 +386,86 @@ mod query_grep_strategy {
         assert_eq!(result.len(), 6);
     }
 }
+
+#[cfg(test)]
+mod parent_children {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::task::task_get_direct_children;
+
+    #[test]
+    fn returns_direct_children() {
+        let config = AgendaConfig::new(vault_path("parent-basic"));
+        let children = task_get_direct_children(&config, "file.md:1");
+        assert_eq!(children.len(), 2, "should return 2 direct children");
+        assert!(children.iter().any(|c| c.title == "child1"));
+        assert!(children.iter().any(|c| c.title == "child2"));
+        assert!(children.iter().all(|c| c.parent == Some("file.md:1".to_string())));
+    }
+
+    #[test]
+    fn does_not_include_parent_or_siblings() {
+        let config = AgendaConfig::new(vault_path("parent-basic"));
+        let children = task_get_direct_children(&config, "file.md:1");
+        assert!(children.iter().all(|c| c.title != "parent_task"));
+        assert!(children.iter().all(|c| c.title != "other_task"));
+    }
+
+    #[test]
+    fn parent_filter_state_done() {
+        let config = AgendaConfig::new(vault_path("parent-basic"));
+        let children = task_get_direct_children(&config, "file.md:1");
+        let done: Vec<_> = children.into_iter().filter(|c| c.state == "DONE").collect();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].title, "child2");
+    }
+
+    #[test]
+    fn returns_all_children_with_tags() {
+        let config = AgendaConfig::new(vault_path("parent-filtered"));
+        let children = task_get_direct_children(&config, "file.md:1");
+        assert_eq!(children.len(), 4, "should return 4 children");
+    }
+
+    #[test]
+    fn parent_filter_tag() {
+        let config = AgendaConfig::new(vault_path("parent-filtered"));
+        let children = task_get_direct_children(&config, "file.md:1");
+        let bug: Vec<_> = children.into_iter().filter(|c| c.tags.contains(&"bug".to_string())).collect();
+        assert_eq!(bug.len(), 1);
+        assert_eq!(bug[0].title, "child_bug");
+    }
+
+    #[test]
+    fn parent_nested_returns_only_direct_children() {
+        let config = AgendaConfig::new(vault_path("parent-nested"));
+        let children = task_get_direct_children(&config, "file.md:2");
+        assert_eq!(children.len(), 2, "should return 2 direct children");
+        assert!(children.iter().all(|c| c.title == "child1" || c.title == "child2"));
+    }
+
+    #[test]
+    fn parent_nested_does_not_include_siblings() {
+        let config = AgendaConfig::new(vault_path("parent-nested"));
+        let children = task_get_direct_children(&config, "file.md:2");
+        assert!(children.iter().all(|c| c.title != "parent_sibling"));
+        assert!(children.iter().all(|c| c.title != "grandparent"));
+    }
+
+    #[test]
+    fn parent_no_children_returns_empty() {
+        let config = AgendaConfig::new(vault_path("parent-no-children"));
+        let children = task_get_direct_children(&config, "file.md:1");
+        assert!(children.is_empty());
+    }
+
+    #[test]
+    fn parent_mixed_ignores_non_task_lines() {
+        let config = AgendaConfig::new(vault_path("parent-mixed"));
+        let children = task_get_direct_children(&config, "file.md:1");
+        assert_eq!(children.len(), 2, "should return 2 children, not non-task lines");
+        assert!(children.iter().any(|c| c.title == "child1"));
+        assert!(children.iter().any(|c| c.title == "child2"));
+        assert!(children.iter().all(|c| c.state == "TODO" || c.state == "DONE"));
+    }
+}
