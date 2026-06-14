@@ -344,7 +344,7 @@ fn handle_set(
         || body.is_some();
 
     if has_line && has_fields {
-        return json!({"code": 400, "error": "Cannot use --line with field arguments (--title, --state, --property, --tag). They are mutually exclusive."});
+        return json!({"code": 400, "error": "Cannot use --line with field arguments (--title, --state, --property, --tag, --body). They are mutually exclusive."});
     }
 
     let id = match id {
@@ -358,7 +358,7 @@ fn handle_set(
     }
 
     if !has_fields {
-        return json!({"code": 400, "error": "Either --line or at least one field argument (--title, --state, --property, --tag) is required."});
+        return json!({"code": 400, "error": "Either --line or at least one field argument (--title, --state, --property, --tag, --body) is required."});
     }
 
     let properties: std::collections::HashMap<String, String> = property

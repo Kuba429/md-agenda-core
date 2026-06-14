@@ -116,7 +116,7 @@ agenda-core set --id "agenda.md:5" --line "- New content #TODO @scheduled(2024-0
 ### Field-based mode
 
 ```bash
-agenda-core set --id <ID> [--title <TEXT>] [--state <STATE>] [--property <KEY=VALUE>...] [--tag <TAG>...]
+agenda-core set --id <ID> [--title <TEXT>] [--state <STATE>] [--property <KEY=VALUE>...] [--tag <TAG>...] [--body <BODY>]
 ```
 
 | Flag | Description |
@@ -125,8 +125,10 @@ agenda-core set --id <ID> [--title <TEXT>] [--state <STATE>] [--property <KEY=VA
 | `--state <STATE>` | Replace state tag |
 | `--property <KEY=VALUE>` | Add/update property (merge with existing) |
 | `--tag <TAG>` | Replace all non-state tags |
+| `--body <BODY>` | Replace body content (indented lines below the task) |
 | `--remove-tags` | Remove all tags from task |
 | `--remove-properties` | Remove all properties from task |
+
 
 ```bash
 # change title only
@@ -147,11 +149,20 @@ agenda-core set --id "agenda.md:5" --remove-tags
 # remove all properties
 agenda-core set --id "agenda.md:5" --remove-properties
 
+# replace body content
+agenda-core set --id "agenda.md:5" --body "Updated notes"
+
+# multi-line body (use $'...' for newlines in bash)
+agenda-core set --id "agenda.md:5" --body $'line one\nline two'
+
+# clear body
+agenda-core set --id "agenda.md:5" --body ""
+
 # remove both tags and properties
 agenda-core set --id "agenda.md:5" --remove-tags --remove-properties
 
 # combine fields
-agenda-core set --id "agenda.md:5" --title "Done!" --state "DONE" --tag win --property "finished(2024-01-15)"
+agenda-core set --id "agenda.md:5" --title "Done!" --state "DONE" --tag win --property "finished(2024-01-15)" --body "Completed with new approach"
 ```
 
 If both `--line` and any field args are provided, returns `{"code": 400, "error": "Cannot use --line with field arguments..."}`.
@@ -231,7 +242,7 @@ Task object (via `--task-id` — with full child tree and body):
 Mutations return:
 
 - `set --line`: `{"code": 200, "newLine": "..."}`
-- `set --title/--state/--property/--tag`: `{"code": 200, "message": "task updated", "task": {...}}`
+- `set --title/--state/--property/--tag/--body`: `{"code": 200, "message": "task updated", "task": {...}}`
 - others: `{"code": 200, "message": "..."}` on success or `{"code": 400, "error": "..."}` on failure.
 
 ## Recent Changes
@@ -251,3 +262,4 @@ Mutations return:
 - **New `--parent <ID>` flag**: Returns direct children of a task (partial parse, no grandchildren). Supports further filtering via `--tag`, `--state`, `--property`, `--title`, and `--query`.
 - **`parent` field populated in lists**: Bulk list output now sets `parent` by scanning backward for less-indented task bullets.
 - **Tab handling**: Tabs are treated as 2 spaces for indentation (configurable in the future).
+- **`--body` in `set`**: The `set` command now supports `--body` to replace the indented content below a task line. Body lines are indented by `task_indent + tab_width` (default 4). Empty `--body ""` clears body content.
