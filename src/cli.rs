@@ -83,6 +83,8 @@ pub enum Commands {
         remove_tags: bool,
         #[arg(long)]
         remove_properties: bool,
+        #[arg(short, long)]
+        body: Option<String>,
     },
     Add {
         #[arg(short, long)]
@@ -328,6 +330,7 @@ fn handle_set(
     tag: &Option<Vec<String>>,
     remove_tags: bool,
     remove_properties: bool,
+    body: Option<&str>,
 ) -> Value {
     let has_property = property.is_some();
     let has_tag = tag.is_some();
@@ -337,7 +340,8 @@ fn handle_set(
         || has_property
         || has_tag
         || remove_tags
-        || remove_properties;
+        || remove_properties
+        || body.is_some();
 
     if has_line && has_fields {
         return json!({"code": 400, "error": "Cannot use --line with field arguments (--title, --state, --property, --tag). They are mutually exclusive."});
@@ -391,6 +395,7 @@ fn handle_set(
         tags.as_deref(),
         remove_tags,
         remove_properties,
+        body,
     ) {
         Ok(task) => json!({"code": 200, "message": "task updated", "task": task}),
         Err(e) => json!({"code": 400, "error": e}),
@@ -531,6 +536,7 @@ pub fn get_output() -> Value {
             tag,
             remove_tags,
             remove_properties,
+            body,
         } => handle_set(
             &config,
             id.as_deref(),
@@ -541,6 +547,7 @@ pub fn get_output() -> Value {
             tag,
             *remove_tags,
             *remove_properties,
+            body.as_deref(),
         ),
         Commands::Add { title, task_id } => handle_add(&config, title, task_id.as_deref()),
         Commands::Change {

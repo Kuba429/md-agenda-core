@@ -4,6 +4,7 @@ use std::path::PathBuf;
 pub struct AgendaConfig {
     pub vault_dir: PathBuf,
     pub default_file: PathBuf,
+    pub tab_width: u8,
 }
 
 impl AgendaConfig {
@@ -12,6 +13,7 @@ impl AgendaConfig {
         AgendaConfig {
             vault_dir,
             default_file,
+            tab_width: 4,
         }
     }
 

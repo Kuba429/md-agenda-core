@@ -574,3 +574,71 @@ mod include_children {
         assert!(parent.children.iter().any(|c| c.state == "DONE"));
     }
 }
+
+#[cfg(test)]
+mod task_set_body {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::task::task_set_fields;
+
+    #[test]
+    fn test_set_body_replaces_existing_body() {
+        let vault = vault_path("set-body");
+        let tasks_file = vault.join("tasks.md");
+        let original = std::fs::read_to_string(&tasks_file).unwrap();
+
+        let config = AgendaConfig::new(vault);
+        let task_id = "tasks.md:1";
+
+        let result = task_set_fields(
+            &config, task_id, None, None, None, None, false, false,
+            Some("replaced body"),
+        )
+        .unwrap();
+
+        assert_eq!(result.body, "replaced body");
+
+        std::fs::write(&tasks_file, original).unwrap();
+    }
+
+    #[test]
+    fn test_set_body_on_task_without_body() {
+        let vault = vault_path("set-body");
+        let tasks_file = vault.join("tasks.md");
+        let original = std::fs::read_to_string(&tasks_file).unwrap();
+
+        let config = AgendaConfig::new(vault.clone());
+        let task_id = "tasks.md:5";
+
+        let result = task_set_fields(
+            &config, task_id, None, None, None, None, false, false,
+            Some("added body"),
+        )
+        .unwrap();
+
+        assert_eq!(result.body, "added body");
+        assert_eq!(result.title, "task without body");
+
+        std::fs::write(&tasks_file, original).unwrap();
+    }
+
+    #[test]
+    fn test_set_body_multi_line() {
+        let vault = vault_path("set-body");
+        let tasks_file = vault.join("tasks.md");
+        let original = std::fs::read_to_string(&tasks_file).unwrap();
+
+        let config = AgendaConfig::new(vault.clone());
+        let task_id = "tasks.md:1";
+
+        let result = task_set_fields(
+            &config, task_id, None, None, None, None, false, false,
+            Some("line one\nline two"),
+        )
+        .unwrap();
+
+        assert_eq!(result.body, "line one\nline two");
+
+        std::fs::write(&tasks_file, original).unwrap();
+    }
+}

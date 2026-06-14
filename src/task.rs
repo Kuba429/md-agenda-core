@@ -570,6 +570,7 @@ pub fn task_set_fields(
     tags: Option<&[String]>,
     clear_tags: bool,
     clear_properties: bool,
+    body: Option<&str>,
 ) -> Result<Task, String> {
     if state.is_some() && !TASK_STATES.contains(&state.unwrap()) {
         return Err(format!("Invalid state: {}", state.unwrap()));
@@ -585,6 +586,7 @@ pub fn task_set_fields(
     }
 
     let original_line = &lines[line_nr - 1];
+    let task_indent = compute_line_indent(original_line);
 
     let indent: String = original_line
         .chars()
@@ -645,6 +647,38 @@ pub fn task_set_fields(
     }
 
     lines[line_nr - 1] = new_line.clone();
+
+    if let Some(body_content) = body {
+        let body_indent_base = task_indent + config.tab_width as usize;
+        let body_start = line_nr;
+        let mut body_end = body_start;
+        while body_end < lines.len() {
+            let line_indent = compute_line_indent(&lines[body_end]);
+            if line_indent <= task_indent {
+                break;
+            }
+            body_end += 1;
+        }
+        if body_end > body_start {
+            lines.drain(body_start..body_end);
+        }
+        if !body_content.is_empty() {
+            let new_body_lines: Vec<String> = body_content
+                .split('\n')
+                .map(|line| {
+                    if line.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}{}", " ".repeat(body_indent_base), line)
+                    }
+                })
+                .collect();
+            for (i, new_line) in new_body_lines.iter().enumerate() {
+                lines.insert(body_start + i, new_line.clone());
+            }
+        }
+        task.body = body_content.to_string();
+    }
 
     let mut file = File::create(&full_path).map_err(|e| e.to_string())?;
     for l in &lines {
