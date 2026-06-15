@@ -719,7 +719,7 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
             let new_path = Path::new(vault_path).join(format!("{}.md", &slug));
             fs::write(&new_path, format!("# {}", target_filename))
                 .map_err(|e| format!("Failed to create file: {}", e))?;
-            println!("Created new file: {}.md", slug);
+            eprintln!("Created new file: {}.md", slug);
             let new_files = scan_vault_files(vault);
             (new_path, slug, new_files)
         }
@@ -745,22 +745,16 @@ pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(),
 
     rewrite_file_with_backlinks(&target_path, all_backlinks)?;
 
-    println!("Generated backlinks for {} ({} sources)", slug, count);
+    eprintln!("Generated backlinks for {} ({} sources)", slug, count);
     Ok(())
 }
 
-pub fn run(config: &AgendaConfig, target_filename: Option<&str>) {
+pub fn run(config: &AgendaConfig, target_filename: Option<&str>) -> Result<(), String> {
     let vault_path = config.vault_dir_string();
     let vault = Path::new(&vault_path);
 
     if let Some(target) = target_filename {
-        match generate_backlinks(&vault_path, target) {
-            Ok(()) => {}
-            Err(e) => {
-                eprintln!("Error: {}", e);
-                std::process::exit(1);
-            }
-        }
+        generate_backlinks(&vault_path, target)
     } else {
         let files = scan_vault_files(vault);
         let index = LinkIndex::build(&files);
@@ -772,19 +766,21 @@ pub fn run(config: &AgendaConfig, target_filename: Option<&str>) {
             .cloned()
             .collect();
 
+        let mut errors: Vec<String> = Vec::new();
+
         for target in &all_targets {
             let slug = target.replace(' ', "-").to_lowercase();
             let new_path = vault.join(format!("{}.md", &slug));
             if let Err(e) = fs::write(&new_path, format!("# {}", target)) {
-                eprintln!("Failed to create file: {}", e);
+                errors.push(format!("Failed to create file: {}", e));
                 continue;
             }
-            println!("Created new file: {}.md", slug);
+            eprintln!("Created new file: {}.md", slug);
         }
 
         if !all_targets.is_empty() {
             let files = scan_vault_files(vault);
-            println!("Processing {} files in vault", files.len());
+            eprintln!("Processing {} files in vault", files.len());
             let index = LinkIndex::build(&files);
             for (filename, file_path) in &files {
                 let backlinks =
@@ -794,11 +790,11 @@ pub fn run(config: &AgendaConfig, target_filename: Option<&str>) {
                 match rewrite_file_with_backlinks(file_path, backlinks) {
                     Ok(()) => {
                         if count > 0 {
-                            println!("Generated backlinks for {} ({} sources)", filename, count);
+                            eprintln!("Generated backlinks for {} ({} sources)", filename, count);
                         }
                     }
                     Err(e) => {
-                        eprintln!("Error generating backlinks for {}: {}", filename, e);
+                        errors.push(format!("Error generating backlinks for {}: {}", filename, e));
                     }
                 }
             }
@@ -811,14 +807,20 @@ pub fn run(config: &AgendaConfig, target_filename: Option<&str>) {
                 match rewrite_file_with_backlinks(file_path, backlinks) {
                     Ok(()) => {
                         if count > 0 {
-                            println!("Generated backlinks for {} ({} sources)", filename, count);
+                            eprintln!("Generated backlinks for {} ({} sources)", filename, count);
                         }
                     }
                     Err(e) => {
-                        eprintln!("Error generating backlinks for {}: {}", filename, e);
+                        errors.push(format!("Error generating backlinks for {}: {}", filename, e));
                     }
                 }
             }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
         }
     }
 }
@@ -843,7 +845,7 @@ pub fn generate_backlinks_for_file(
 
     rewrite_file_with_backlinks(target_file_path, backlinks)?;
 
-    println!(
+    eprintln!(
         "Generated backlinks for {} ({} sources)",
         target_filename, count
     );

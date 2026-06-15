@@ -47,10 +47,11 @@ impl Task {
 
         let mut props = IndexMap::new();
         PROP_RE.find_iter(&self.raw).for_each(|m| {
-            let captures = PROP_RE.captures(m.as_str()).unwrap();
-            let key = captures.get(1).unwrap().as_str().to_string();
-            let value = captures.get(2).unwrap().as_str().to_string();
-            props.insert(key, value);
+            if let Some(captures) = PROP_RE.captures(m.as_str()) {
+                let key = captures.get(1).map(|c| c.as_str().to_string()).unwrap_or_default();
+                let value = captures.get(2).map(|c| c.as_str().to_string()).unwrap_or_default();
+                props.insert(key, value);
+            }
         });
         self.properties = props;
     }
@@ -384,7 +385,7 @@ pub fn task_filename_get(task_id: &str) -> String {
 }
 
 pub fn task_line_get(task_id: &str) -> usize {
-    task_id.split(':').nth(1).unwrap().parse().unwrap()
+    task_id.split(':').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
 pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, Vec<&str>> {
@@ -545,20 +546,23 @@ pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
         .collect()
 }
 
-pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> String {
+pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> Result<String, String> {
     let filename = task_filename_get(id);
     let full_path = config.vault_dir.join(&filename);
     let line_nr = task_line_get(id);
+    if line_nr == 0 {
+        return Err(format!("Invalid task ID: {}", id));
+    }
     let mut lines = file_lines_get(full_path.to_string_lossy().as_ref());
 
     lines[line_nr - 1] = line.to_string();
 
-    let mut file = File::create(&full_path).unwrap();
+    let mut file = File::create(&full_path).map_err(|e| e.to_string())?;
     for l in &lines {
-        writeln!(file, "{}", l).unwrap();
+        writeln!(file, "{}", l).map_err(|e| e.to_string())?;
     }
 
-    lines[line_nr - 1].clone()
+    Ok(lines[line_nr - 1].clone())
 }
 
 pub fn task_set_fields(
@@ -572,8 +576,10 @@ pub fn task_set_fields(
     clear_properties: bool,
     body: Option<&str>,
 ) -> Result<Task, String> {
-    if state.is_some() && !TASK_STATES.contains(&state.unwrap()) {
-        return Err(format!("Invalid state: {}", state.unwrap()));
+    if let Some(s) = state {
+        if !TASK_STATES.contains(&s) {
+            return Err(format!("Invalid state: {}", s));
+        }
     }
 
     let filename = task_filename_get(task_id);
@@ -638,7 +644,7 @@ pub fn task_set_fields(
         new_line.push_str(&format!(
             " @{}({})",
             key,
-            task.properties.get(key).unwrap()
+            task.properties.get(key).map(|s| s.as_str()).unwrap_or("")
         ));
     }
 
@@ -689,7 +695,7 @@ pub fn task_set_fields(
     Ok(task)
 }
 
-pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) {
+pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Result<(), String> {
     if let Some(parent_id) = parent {
         let filename = task_filename_get(parent_id);
         let lines = file_lines_get(&filename);
@@ -722,11 +728,12 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) {
         }
 
         file_line_insert(&filename, Some(insert_idx + 1), &line_to_insert)
-            .expect("failed to add subtask");
+            .map_err(|e| format!("failed to add subtask: {}", e))
     } else {
         let line_to_insert = format!("* #TODO {}", title);
         let agenda_file = config.default_file_string();
-        file_line_insert(&agenda_file, None, &line_to_insert).expect("failed to add task");
+        file_line_insert(&agenda_file, None, &line_to_insert)
+            .map_err(|e| format!("failed to add task: {}", e))
     }
 }
 
@@ -858,7 +865,7 @@ pub fn task_capture(
     let mut sorted_keys: Vec<&String> = properties.keys().collect();
     sorted_keys.sort();
     for key in sorted_keys {
-        task_line.push_str(&format!(" @{}({})", key, properties.get(key).unwrap()));
+        task_line.push_str(&format!(" @{}({})", key, properties.get(key).map(|s| s.as_str()).unwrap_or("")));
     }
 
     for tag in tags {

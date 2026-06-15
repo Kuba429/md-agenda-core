@@ -353,8 +353,10 @@ fn handle_set(
     };
 
     if has_line {
-        let res = task_line_set(config, id, line.unwrap());
-        return json!({"code": 200, "newLine": res});
+        match task_line_set(config, id, line.unwrap()) {
+            Ok(res) => return json!({"code": 200, "newLine": res}),
+            Err(e) => return json!({"code": 400, "error": e}),
+        }
     }
 
     if !has_fields {
@@ -403,8 +405,10 @@ fn handle_set(
 }
 
 fn handle_add(config: &AgendaConfig, title: &str, task_id: Option<&str>) -> Value {
-    task_add(config, title, task_id);
-    json!({"code": 200, "message": "task added"})
+    match task_add(config, title, task_id) {
+        Ok(()) => json!({"code": 200, "message": "task added"}),
+        Err(e) => json!({"code": 400, "error": e}),
+    }
 }
 
 fn handle_change(
@@ -556,8 +560,10 @@ pub fn get_output() -> Value {
             property,
         } => handle_change(&config, task_id, state.as_deref(), property.as_ref()),
         Commands::Backlinks { target } => {
-            run_backlinks(&config, target.as_deref());
-            json!({"code": 200, "message": "backlinks generated"})
+            match run_backlinks(&config, target.as_deref()) {
+                Ok(()) => json!({"code": 200, "message": "backlinks generated"}),
+                Err(e) => json!({"code": 400, "error": e}),
+            }
         }
         Commands::Capture {
             title,
