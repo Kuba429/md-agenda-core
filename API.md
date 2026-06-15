@@ -193,6 +193,22 @@ agenda-core backlinks              # all files
 agenda-core backlinks "target.md"  # specific file
 ```
 
+## Error handling
+
+All errors are returned as JSON to stdout — nothing is written to stderr and the process never exits with a non-zero code or panic.
+
+Error response format:
+
+```json
+{"code": 400, "error": "description of what went wrong"}
+```
+
+Every command returns exactly one JSON object (success or error). Clients should check the `code` field:
+- `200` — success (additional fields vary by command)
+- `400` — error (the `error` field describes the problem)
+
+This applies to all commands: `get`, `add`, `change`, `set`, `capture`, and `backlinks`.
+
 ## Output format
 
 Task object (in list/filtered output — no children, no body):
@@ -239,11 +255,12 @@ Task object (via `--task-id` — with full child tree and body):
 }
 ```
 
-Mutations return:
+Mutations return a `code` field:
 
-- `set --line`: `{"code": 200, "newLine": "..."}`
-- `set --title/--state/--property/--tag/--body`: `{"code": 200, "message": "task updated", "task": {...}}`
-- others: `{"code": 200, "message": "..."}` on success or `{"code": 400, "error": "..."}` on failure.
+- `200` on success, with command-specific fields (e.g., `"message"`, `"task"`, `"taskId"`, `"newLine"`)
+- `400` on failure, e.g.: `{"code": 400, "error": "Invalid state: XYZ"}`
+
+All errors — including backlink generation failures and I/O errors — use this JSON format. No panics, no stderr-only messages, no non-zero exit codes.
 
 ## Recent Changes
 
