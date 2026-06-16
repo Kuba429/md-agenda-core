@@ -13,7 +13,8 @@ use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
 use crate::task::tasks_filter_by_title;
 use crate::task::{
-    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields, resolve_task_tree, Task,
+    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields, resolve_task_tree,
+    task_get_flat, Task,
 };
 use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
@@ -105,11 +106,11 @@ pub enum Commands {
         target: Option<String>,
     },
     Capture {
-        #[arg(short, long)]
+        #[arg(long)]
         title: String,
-        #[arg(short, long)]
+        #[arg(long)]
         target: Option<String>,
-        #[arg(short, long)]
+        #[arg(long)]
         state: Option<String>,
         #[arg(long, num_args = 1..)]
         property: Option<Vec<String>>,
@@ -228,7 +229,7 @@ fn parse_property_filter(property: &Option<Vec<String>>) -> Option<(&str, Option
 }
 
 #[allow(deprecated)]
-fn handle_get_filtered_tasks(
+pub(crate) fn handle_get_filtered_tasks(
     config: &AgendaConfig,
     state: &Option<Vec<String>>,
     exclude_state: &Option<Vec<String>>,
@@ -313,8 +314,64 @@ fn handle_get_filtered_tasks(
     }
 
     if include_ancestors {
-        // TODO: Temporarily neutered during parsing refactor. Needs reimplementation.
-        // Parent/ancestor chain resolution will be rebuilt using resolve_task_tree.
+        let matched_ids: std::collections::HashSet<String> = tasks.iter().map(|t| t.id.clone()).collect();
+
+        let mut all_tasks: std::collections::HashMap<String, Task> = tasks
+            .drain(..)
+            .map(|t| (t.id.clone(), t))
+            .collect();
+
+        let mut to_walk: Vec<String> = all_tasks.keys().cloned().collect();
+        while let Some(id) = to_walk.pop() {
+            if let Some(task) = all_tasks.get(&id) {
+                if let Some(ref parent_id) = task.parent {
+                    if !all_tasks.contains_key(parent_id) {
+                        if let Some(mut parent) = task_get_flat(config, parent_id) {
+                            parent._ancestor = true;
+                            to_walk.push(parent.id.clone());
+                            all_tasks.insert(parent.id.clone(), parent);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut children_map: std::collections::HashMap<String, Vec<Task>> = std::collections::HashMap::new();
+        let mut roots: Vec<Task> = Vec::new();
+
+        let all_ids: std::collections::HashSet<String> = all_tasks.keys().cloned().collect();
+
+        for (_, mut task) in all_tasks {
+            task.children = Vec::new();
+            if let Some(ref parent_id) = task.parent {
+                if all_ids.contains(parent_id) {
+                    children_map.entry(parent_id.clone()).or_default().push(task);
+                    continue;
+                }
+            }
+            roots.push(task);
+        }
+
+        fn attach_children(task: &mut Task, children_map: &std::collections::HashMap<String, Vec<Task>>, matched_ids: &std::collections::HashSet<String>) {
+            if let Some(children) = children_map.get(&task.id) {
+                task.children = children.clone();
+                for child in &mut task.children {
+                    if !matched_ids.contains(&child.id) && !child._ancestor {
+                        child._ancestor = true;
+                    }
+                    attach_children(child, children_map, matched_ids);
+                }
+            }
+        }
+
+        for root in &mut roots {
+            if !matched_ids.contains(&root.id) && !root._ancestor {
+                root._ancestor = true;
+            }
+            attach_children(root, &children_map, &matched_ids);
+        }
+
+        tasks = roots;
     }
 
     json!(tasks)

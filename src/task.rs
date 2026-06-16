@@ -5,7 +5,7 @@ use crate::repository::TaskRepository;
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::Write;
@@ -21,7 +21,11 @@ pub fn is_state_tag(tag: &str) -> bool {
     tag.chars().all(|c| c == '_' || c.is_uppercase())
 }
 
-#[derive(Serialize, Clone, Debug)]
+pub fn is_false(v: &bool) -> bool {
+    !v
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Task {
     pub title: String,
     pub state: String,
@@ -32,6 +36,8 @@ pub struct Task {
     pub parent: Option<String>,
     pub children: Vec<Task>,
     pub properties: IndexMap<String, String>,
+    #[serde(skip_serializing_if = "is_false", default)]
+    pub _ancestor: bool,
 }
 
 impl Task {
@@ -68,6 +74,7 @@ impl Task {
             parent: None,
             children: vec![],
             properties: IndexMap::new(),
+            _ancestor: false,
         };
         t.tags_populate();
 
@@ -113,6 +120,20 @@ pub fn is_only_meta(line: &str) -> bool {
 
 pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
     resolve_task_tree(config, task_id)
+}
+
+pub fn task_get_flat(config: &AgendaConfig, task_id: &str) -> Option<Task> {
+    let filename = task_filename_get(task_id);
+    let full_path = config.vault_dir.join(&filename);
+    let lines = file_lines_get(full_path.to_string_lossy().as_ref());
+    let line_nr = task_line_get(task_id);
+    if line_nr == 0 || line_nr > lines.len() {
+        return None;
+    }
+    let mut task = Task::from_string(&lines[line_nr - 1], task_id);
+    task.body = parse_task_body(task_id, &lines);
+    task.parent = compute_parent(task_id, &lines);
+    Some(task)
 }
 
 pub fn compute_parent(task_id: &str, file_lines: &[String]) -> Option<String> {
@@ -1191,6 +1212,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Task 2".to_string(),
@@ -1202,6 +1224,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Task 3".to_string(),
@@ -1213,6 +1236,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
         ];
 
@@ -1241,6 +1265,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+                _ancestor: false,
             },
             Task {
                 title: "Task 2".to_string(),
@@ -1252,6 +1277,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+                _ancestor: false,
             },
             Task {
                 title: "Task 3 with datetime".to_string(),
@@ -1266,6 +1292,7 @@ mod tests {
                     "scheduled".to_string(),
                     "2026-04-09T14:00".to_string(),
                 )]),
+                _ancestor: false,
             },
             Task {
                 title: "Task 4 with date only".to_string(),
@@ -1277,6 +1304,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("scheduled".to_string(), "2026-04-09".to_string())]),
+                _ancestor: false,
             },
         ];
 
@@ -1327,6 +1355,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Task 2".to_string(),
@@ -1338,6 +1367,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Task 3".to_string(),
@@ -1349,6 +1379,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Task 4".to_string(),
@@ -1360,6 +1391,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
         ];
 
@@ -1389,6 +1421,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+                _ancestor: false,
             },
             Task {
                 title: "Feature task".to_string(),
@@ -1400,6 +1433,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "2".to_string())]),
+                _ancestor: false,
             },
             Task {
                 title: "Another bug".to_string(),
@@ -1411,6 +1445,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
         ];
 
@@ -1435,6 +1470,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Task B".to_string(),
@@ -1446,6 +1482,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Task C".to_string(),
@@ -1457,6 +1494,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
         ];
 
@@ -1480,6 +1518,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "2".to_string())]),
+                _ancestor: false,
             },
             Task {
                 title: "Task B".to_string(),
@@ -1491,6 +1530,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+                _ancestor: false,
             },
             Task {
                 title: "Task C".to_string(),
@@ -1502,6 +1542,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+                _ancestor: false,
             },
         ];
 
@@ -1525,6 +1566,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("scheduled".to_string(), "2024-02-01".to_string())]),
+                _ancestor: false,
             },
             Task {
                 title: "Task B".to_string(),
@@ -1536,6 +1578,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+                _ancestor: false,
             },
         ];
 
@@ -1558,6 +1601,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Call mom".to_string(),
@@ -1569,6 +1613,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Buy milk".to_string(),
@@ -1580,6 +1625,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
         ];
 
@@ -1607,6 +1653,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "high".to_string())]),
+                _ancestor: false,
             },
             Task {
                 title: "Task with bug only".to_string(),
@@ -1618,6 +1665,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
             Task {
                 title: "Task with priority only".to_string(),
@@ -1629,6 +1677,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "high".to_string())]),
+                _ancestor: false,
             },
             Task {
                 title: "Regular task".to_string(),
@@ -1640,6 +1689,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            _ancestor: false,
             },
         ];
 

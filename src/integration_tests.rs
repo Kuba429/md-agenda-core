@@ -642,3 +642,237 @@ mod task_set_body {
         std::fs::write(&tasks_file, original).unwrap();
     }
 }
+
+#[cfg(test)]
+mod include_ancestors {
+    use super::scenarios::*;
+    use crate::cli::handle_get_filtered_tasks;
+    use crate::config::AgendaConfig;
+    use crate::task::Task;
+
+    fn get_ancestors(
+        scenario: &str,
+        title: Option<&str>,
+        tag: Option<&str>,
+        property: Option<(&str, &str)>,
+        query: Option<&str>,
+        include_children: bool,
+    ) -> Vec<Task> {
+        let config = AgendaConfig::new(vault_path(scenario));
+        let result = handle_get_filtered_tasks(
+            &config,
+            &None,
+            &None,
+            &tag.map(|s| s.to_string()),
+            &property.map(|(k, v)| vec![format!("{}={}", k, v)]),
+            &None,
+            &title.map(|s| s.to_string()),
+            include_children,
+            true,
+            &query.map(|s| s.to_string()),
+        );
+        serde_json::from_value(result).unwrap()
+    }
+
+    #[test]
+    fn basic_child_includes_parent_as_root() {
+        let parsed = get_ancestors("include-ancestors-basic", Some("child"), None, None, None, false);
+
+        assert_eq!(parsed.len(), 1, "should have exactly 1 root (the parent)");
+        assert_eq!(parsed[0].title, "parent", "root should be the parent");
+        assert_eq!(parsed[0].children.len(), 1, "parent should have 1 child");
+        assert_eq!(parsed[0].children[0].title, "child");
+        assert!(parsed[0].parent.is_none(), "parent should have no parent (root)");
+        assert_eq!(
+            parsed[0].children[0].parent.as_deref(),
+            Some("file.md:1"),
+            "child should reference parent id"
+        );
+    }
+
+    #[test]
+    fn nested_child_includes_full_ancestor_tree() {
+        let parsed = get_ancestors("include-ancestors-nested", Some("child"), None, None, None, false);
+
+        assert_eq!(parsed.len(), 1, "should have exactly 1 root (the grandparent)");
+        assert_eq!(parsed[0].title, "grandparent");
+        assert!(parsed[0].parent.is_none(), "grandparent is root");
+        assert_eq!(parsed[0].children.len(), 1);
+        let parent = &parsed[0].children[0];
+        assert_eq!(parent.title, "parent");
+        assert_eq!(parent.children.len(), 1);
+        assert_eq!(parent.children[0].title, "child");
+        assert!(parent.children[0].children.is_empty(), "leaf child has no children");
+    }
+
+    #[test]
+    fn root_task_unchanged() {
+        let parsed = get_ancestors("include-ancestors-nested", Some("grandparent"), None, None, None, false);
+
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].title, "grandparent");
+        assert!(parsed[0].children.is_empty(), "grandparent has no ancestors so no tree built");
+    }
+
+    #[test]
+    fn parent_matched_directly_is_root() {
+        let parsed = get_ancestors("include-ancestors-basic", Some("parent"), None, None, None, false);
+
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].title, "parent");
+        assert!(parsed[0].children.is_empty(), "no children resolved without --include-children");
+    }
+
+    #[test]
+    fn intermediate_task_has_parent_as_ancestor() {
+        let parsed = get_ancestors("include-ancestors-nested", Some("parent"), None, None, None, false);
+
+        assert_eq!(parsed.len(), 1, "should have 1 root (grandparent)");
+        assert_eq!(parsed[0].title, "grandparent");
+        assert_eq!(parsed[0].children.len(), 1, "grandparent should have parent as child");
+        assert_eq!(parsed[0].children[0].title, "parent");
+        assert!(parsed[0].children[0].children.is_empty(), "parent has no descendants matched");
+    }
+
+    #[test]
+    fn siblings_only_matched_child_under_parent() {
+        let parsed = get_ancestors("include-ancestors-siblings", Some("child_a"), None, None, None, false);
+
+        assert_eq!(parsed.len(), 1, "should have exactly 1 root (parent)");
+        assert_eq!(parsed[0].title, "parent");
+        assert_eq!(parsed[0].children.len(), 1, "parent should have only matched child");
+        assert_eq!(parsed[0].children[0].title, "child_a");
+    }
+
+    #[test]
+    fn multiple_matches_under_same_parent() {
+        let parsed = get_ancestors("include-ancestors-siblings", None, None, None, None, false);
+
+        let children_found: Vec<&str> = parsed
+            .iter()
+            .flat_map(|t| t.children.iter().map(|c| c.title.as_str()))
+            .collect();
+        assert!(
+            children_found.contains(&"child_a"),
+            "child_a should appear as child of root"
+        );
+        assert!(
+            children_found.contains(&"child_b"),
+            "child_b should appear as child of root"
+        );
+    }
+
+    #[test]
+    fn property_filter_brings_ancestor_into_root() {
+        let parsed = get_ancestors(
+            "include-ancestors-with-properties",
+            None,
+            None,
+            Some(("doneAt", "2026-06-10")),
+            None,
+            false,
+        );
+
+        let root_titles: Vec<&str> = parsed.iter().map(|t| t.title.as_str()).collect();
+        assert!(root_titles.contains(&"project"), "project should be a root");
+        assert!(root_titles.contains(&"standalone"), "standalone should be a root");
+
+        let project = parsed.iter().find(|t| t.title == "project").unwrap();
+        assert_eq!(project.children.len(), 2, "project should have 2 done children");
+        let child_titles: std::collections::HashSet<&str> =
+            project.children.iter().map(|c| c.title.as_str()).collect();
+        assert!(child_titles.contains("task_a"));
+        assert!(child_titles.contains("task_b"));
+    }
+
+    #[test]
+    fn standalone_task_no_ancestors_unchanged() {
+        let parsed = get_ancestors("include-ancestors-siblings", Some("standalone"), None, None, None, false);
+
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].title, "standalone");
+        assert!(parsed[0].parent.is_none(), "standalone has no parent");
+        assert!(parsed[0].children.is_empty(), "standalone has no children");
+    }
+
+    #[test]
+    fn include_ancestors_with_include_children() {
+        let parsed = get_ancestors("include-ancestors-nested", Some("child"), None, None, None, true);
+
+        assert_eq!(parsed.len(), 1, "should have 1 root (grandparent)");
+        assert_eq!(parsed[0].title, "grandparent");
+        assert_eq!(parsed[0].children.len(), 1);
+        assert_eq!(parsed[0].children[0].title, "parent");
+        assert_eq!(parsed[0].children[0].children.len(), 1);
+        assert_eq!(parsed[0].children[0].children[0].title, "child");
+    }
+
+    #[test]
+    fn parent_ids_are_correct_in_tree() {
+        let parsed = get_ancestors("include-ancestors-nested", Some("child"), None, None, None, false);
+
+        let gp = &parsed[0];
+        assert_eq!(gp.title, "grandparent");
+        assert!(gp.parent.is_none());
+
+        let par = &gp.children[0];
+        assert_eq!(par.title, "parent");
+        assert_eq!(par.parent.as_deref(), Some(gp.id.as_str()));
+
+        let ch = &par.children[0];
+        assert_eq!(ch.title, "child");
+        assert_eq!(ch.parent.as_deref(), Some(par.id.as_str()));
+    }
+
+    #[test]
+    fn ancestor_flag_marks_ancestors_not_matched() {
+        let parsed = get_ancestors("include-ancestors-basic", Some("child"), None, None, None, false);
+
+        let parent = &parsed[0];
+        assert!(parent._ancestor, "parent should be marked as ancestor");
+        assert!(!parent.children[0]._ancestor, "matched child should not be marked as ancestor");
+    }
+
+    #[test]
+    fn ancestor_flag_in_nested_tree() {
+        let parsed = get_ancestors("include-ancestors-nested", Some("child"), None, None, None, false);
+
+        let gp = &parsed[0];
+        assert!(gp._ancestor, "grandparent should be marked as ancestor");
+
+        let par = &gp.children[0];
+        assert!(par._ancestor, "parent should be marked as ancestor");
+
+        let ch = &par.children[0];
+        assert!(!ch._ancestor, "matched child should not be marked as ancestor");
+    }
+
+    #[test]
+    fn ancestor_flag_on_root_matched_task() {
+        let parsed = get_ancestors("include-ancestors-nested", Some("grandparent"), None, None, None, false);
+
+        assert!(!parsed[0]._ancestor, "directly matched root should not be ancestor");
+    }
+
+    #[test]
+    fn ancestor_flag_with_mixed_matched_and_ancestors() {
+        let parsed = get_ancestors(
+            "include-ancestors-with-properties",
+            None,
+            None,
+            Some(("doneAt", "2026-06-10")),
+            None,
+            false,
+        );
+
+        let project = parsed.iter().find(|t| t.title == "project").unwrap();
+        assert!(project._ancestor, "project (ancestor) should be marked");
+
+        let standalone = parsed.iter().find(|t| t.title == "standalone").unwrap();
+        assert!(!standalone._ancestor, "standalone (matched) should not be marked");
+
+        for child in &project.children {
+            assert!(!child._ancestor, "matched children should not be marked as ancestor");
+        }
+    }
+}
