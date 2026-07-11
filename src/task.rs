@@ -552,12 +552,7 @@ pub fn tasks_filter_by_title(tasks: &[Task], query: &str) -> Vec<Task> {
 
 pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
     let exclude_set: HashSet<String> = HashSet::new();
-
-    let rg_result = tasks_grep(config, Some(&exclude_set));
-    let rg_result = match rg_result {
-        Ok(output) => output,
-        Err(_) => "".to_string(),
-    };
+    let rg_result = tasks_grep(config, Some(&exclude_set)).unwrap_or_default();
 
     rg_result
         .lines()
@@ -571,22 +566,10 @@ pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
 }
 
 pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> Result<String, String> {
-    let filename = task_filename_get(id);
-    let full_path = config.vault_dir.join(&filename);
-    let line_nr = task_line_get(id);
-    if line_nr == 0 {
-        return Err(format!("Invalid task ID: {}", id));
-    }
-    let mut lines = file_lines_get(full_path.to_string_lossy().as_ref());
-
-    lines[line_nr - 1] = line.to_string();
-
-    let mut file = File::create(&full_path).map_err(|e| e.to_string())?;
-    for l in &lines {
-        writeln!(file, "{}", l).map_err(|e| e.to_string())?;
-    }
-
-    Ok(lines[line_nr - 1].clone())
+    let mut file = TaskFileRef::load(config, id)?;
+    file.lines[file.line_nr - 1] = line.to_string();
+    file.write()?;
+    Ok(line.to_string())
 }
 
 pub fn task_set_fields(
@@ -606,16 +589,9 @@ pub fn task_set_fields(
         }
     }
 
-    let filename = task_filename_get(task_id);
-    let full_path = config.vault_dir.join(&filename);
-    let line_nr = task_line_get(task_id);
-    let mut lines = file_lines_get(full_path.to_string_lossy().as_ref());
+    let mut file = TaskFileRef::load(config, task_id)?;
 
-    if line_nr == 0 || line_nr > lines.len() {
-        return Err("Invalid line number".to_string());
-    }
-
-    let original_line = &lines[line_nr - 1];
+    let original_line = file.task_line();
     let task_indent = compute_line_indent(original_line);
 
     let indent: String = original_line
@@ -656,41 +632,27 @@ pub fn task_set_fields(
         task.tags = t.to_vec();
     }
 
-    let mut new_line = if indent.is_empty() {
-        format!("{} #{} {}", bullet, task.state, task.title)
-    } else {
-        format!("{}{} #{} {}", indent, bullet, task.state, task.title)
-    };
+    let new_line = format!(
+        "{}{}",
+        indent,
+        task_line_render(bullet, &task.state, &task.title, task.properties.iter(), &task.tags)
+    );
 
-    let mut sorted_keys: Vec<&String> = task.properties.keys().collect();
-    sorted_keys.sort();
-    for key in sorted_keys {
-        new_line.push_str(&format!(
-            " @{}({})",
-            key,
-            task.properties.get(key).map(|s| s.as_str()).unwrap_or("")
-        ));
-    }
-
-    for tag in &task.tags {
-        new_line.push_str(&format!(" #{}", tag));
-    }
-
-    lines[line_nr - 1] = new_line.clone();
+    file.lines[file.line_nr - 1] = new_line.clone();
 
     if let Some(body_content) = body {
         let body_indent_base = task_indent + config.tab_width as usize;
-        let body_start = line_nr;
+        let body_start = file.line_nr;
         let mut body_end = body_start;
-        while body_end < lines.len() {
-            let line_indent = compute_line_indent(&lines[body_end]);
+        while body_end < file.lines.len() {
+            let line_indent = compute_line_indent(&file.lines[body_end]);
             if line_indent <= task_indent {
                 break;
             }
             body_end += 1;
         }
         if body_end > body_start {
-            lines.drain(body_start..body_end);
+            file.lines.drain(body_start..body_end);
         }
         if !body_content.is_empty() {
             let new_body_lines: Vec<String> = body_content
@@ -704,57 +666,39 @@ pub fn task_set_fields(
                 })
                 .collect();
             for (i, new_line) in new_body_lines.iter().enumerate() {
-                lines.insert(body_start + i, new_line.clone());
+                file.lines.insert(body_start + i, new_line.clone());
             }
         }
         task.body = body_content.to_string();
     }
 
-    let mut file = File::create(&full_path).map_err(|e| e.to_string())?;
-    for l in &lines {
-        writeln!(file, "{}", l).map_err(|e| e.to_string())?;
-    }
+    file.write()?;
 
     task.raw = new_line;
     Ok(task)
 }
 
 pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Result<(), String> {
+    let line_to_insert = format!("* #{} {}", config.default_state, title);
+
     if let Some(parent_id) = parent {
-        let filename = task_filename_get(parent_id);
-        let lines = file_lines_get(&filename);
+        let file = TaskFileRef::load(config, parent_id)
+            .map_err(|e| format!("failed to add subtask: {}", e))?;
 
-        let parent_line_nr = task_line_get(parent_id); // 1-based
-        let parent_idx = parent_line_nr - 1; // convert to 0-based
+        let parent_idx = file.line_nr - 1;
+        let parent_indent = compute_line_indent(file.task_line());
+        let subtask_indent = parent_indent + config.subtask_indent as usize;
 
-        let parent_indent = lines[parent_idx].chars().take_while(|c| *c == ' ').count();
-        let subtask_indent = parent_indent + 2;
+        let indented_line = format!("{}{}", " ".repeat(subtask_indent), line_to_insert);
+        let insert_idx = subtask_insert_index(&file.lines, parent_idx, parent_indent);
 
-        let line_to_insert = format!("{}* #TODO {}", " ".repeat(subtask_indent), title);
-
-        let mut insert_idx = lines.len();
-        for i in (parent_idx + 1)..lines.len() {
-            let line = &lines[i];
-
-            if line.trim_start().starts_with('#') {
-                insert_idx = i;
-                break;
-            }
-
-            if (line.trim_start().starts_with("* ")
-                || line.trim_start().starts_with("- ")
-                || line.trim_start().starts_with("+ "))
-                && line.chars().take_while(|c| *c == ' ').count() <= parent_indent
-            {
-                insert_idx = i;
-                break;
-            }
-        }
-
-        file_line_insert(&filename, Some(insert_idx + 1), &line_to_insert)
-            .map_err(|e| format!("failed to add subtask: {}", e))
+        file_line_insert(
+            file.full_path.to_string_lossy().as_ref(),
+            Some(insert_idx + 1),
+            &indented_line,
+        )
+        .map_err(|e| format!("failed to add subtask: {}", e))
     } else {
-        let line_to_insert = format!("* #TODO {}", title);
         let agenda_file = config.default_file_string();
         file_line_insert(&agenda_file, None, &line_to_insert)
             .map_err(|e| format!("failed to add task: {}", e))
@@ -766,43 +710,26 @@ pub fn task_change_state(
     task_id: &str,
     new_state: &str,
 ) -> Result<(), String> {
-    let filename = task_filename_get(task_id);
-    let full_path = config.vault_dir.join(&filename);
-    let line_nr = task_line_get(task_id);
-    let mut lines = file_lines_get(full_path.to_string_lossy().as_ref());
+    let mut file = TaskFileRef::load(config, task_id)?;
 
-    if line_nr == 0 || line_nr > lines.len() {
-        return Err("Invalid line number".to_string());
-    }
-
-    let line = &lines[line_nr - 1];
+    let line = file.task_line();
 
     let current_state = TASK_STATES
         .iter()
         .find(|&&state| line.contains(&format!("#{}", state)))
         .map(|s| s.to_string());
 
-    let next_state = new_state.to_string();
-
     let mut updated_line = line.clone();
     if let Some(current) = current_state {
-        let pattern = format!("#{}", current);
-        updated_line = updated_line.replace(&pattern, &format!("#{}", next_state));
+        updated_line = updated_line.replace(&format!("#{}", current), &format!("#{}", new_state));
+    } else if let Some(pos) = updated_line.find('#') {
+        updated_line.insert_str(pos, &format!("#{} ", new_state));
     } else {
-        if let Some(pos) = updated_line.find('#') {
-            updated_line.insert_str(pos, &format!("#{} ", next_state));
-        } else {
-            updated_line.push_str(&format!(" #{}", next_state));
-        }
+        updated_line.push_str(&format!(" #{}", new_state));
     }
 
-    lines[line_nr - 1] = updated_line;
-    let mut file = File::create(&full_path).map_err(|e| e.to_string())?;
-    for l in lines {
-        writeln!(file, "{}", l).map_err(|e| e.to_string())?;
-    }
-
-    Ok(())
+    file.lines[file.line_nr - 1] = updated_line;
+    file.write()
 }
 
 pub fn task_change_property(
@@ -811,16 +738,9 @@ pub fn task_change_property(
     key: &str,
     value: Option<&str>,
 ) -> Result<(), String> {
-    let filename = task_filename_get(task_id);
-    let full_path = config.vault_dir.join(&filename);
-    let line_nr = task_line_get(task_id);
-    let mut lines = file_lines_get(full_path.to_string_lossy().as_ref());
+    let mut file = TaskFileRef::load(config, task_id)?;
 
-    if line_nr == 0 || line_nr > lines.len() {
-        return Err("Invalid line number".to_string());
-    }
-
-    let original_line = &lines[line_nr - 1];
+    let original_line = file.task_line();
 
     let (indent, content) = original_line
         .chars()
@@ -853,14 +773,8 @@ pub fn task_change_property(
         new_content = new_content.replace("  ", " ").trim_end().to_string();
     }
 
-    lines[line_nr - 1] = format!("{}{}", indent, new_content);
-
-    let mut file = File::create(&full_path).map_err(|e| e.to_string())?;
-    for l in lines {
-        writeln!(file, "{}", l).map_err(|e| e.to_string())?;
-    }
-
-    Ok(())
+    file.lines[file.line_nr - 1] = format!("{}{}", indent, new_content);
+    file.write()
 }
 
 pub fn task_capture(
@@ -871,116 +785,70 @@ pub fn task_capture(
     properties: &std::collections::HashMap<String, String>,
     tags: &[String],
 ) -> Result<String, String> {
-    use crate::grep::TASK_STATES;
-    use std::fs::File;
-    use std::io::Write;
-
-    let resolved_state = if let Some(s) = state {
-        if !TASK_STATES.contains(&s) {
-            return Err(format!("Invalid state: {}", s));
+    let resolved_state = match state {
+        Some(s) => {
+            if !TASK_STATES.contains(&s) {
+                return Err(format!("Invalid state: {}", s));
+            }
+            s.to_string()
         }
-        s.to_string()
-    } else {
-        "TODO".to_string()
+        None => config.default_state.clone(),
     };
 
-    let mut task_line = format!("* #{} {}", resolved_state, task_title);
+    let task_line = task_line_render("*", &resolved_state, task_title, properties.iter(), tags);
 
-    let mut sorted_keys: Vec<&String> = properties.keys().collect();
-    sorted_keys.sort();
-    for key in sorted_keys {
-        task_line.push_str(&format!(" @{}({})", key, properties.get(key).map(|s| s.as_str()).unwrap_or("")));
-    }
-
-    for tag in tags {
-        task_line.push_str(&format!(" #{}", tag));
-    }
-
+    // A target containing ':' is a parent task id; otherwise it's a filename.
     if target.contains(':') {
-        let filename = task_filename_get(target);
-        let full_path = config.vault_dir.join(&filename);
-        let full_path_str = full_path.to_string_lossy().to_string();
-
-        let parent_line_nr = task_line_get(target);
-        if parent_line_nr == 0 {
-            return Err(format!("Invalid task ID: {}", target));
-        }
-
-        let lines = file_lines_get(&full_path_str);
-        if parent_line_nr > lines.len() {
-            return Err(format!("Parent task not found: {}", target));
-        }
-
-        let parent_idx = parent_line_nr - 1;
-        let parent_line = &lines[parent_idx];
-        if !has_state(parent_line) {
-            return Err(format!("Target is not a task: {}", target));
-        }
-
-        let parent_indent = parent_line.chars().take_while(|c| *c == ' ').count();
-        let subtask_indent = parent_indent + 2;
-
-        let indented_line = format!("{}{}", " ".repeat(subtask_indent), task_line);
-
-        let mut insert_idx = lines.len();
-        for i in (parent_idx + 1)..lines.len() {
-            let line = &lines[i];
-
-            if line.trim_start().starts_with('#') {
-                insert_idx = i;
-                break;
-            }
-
-            if (line.trim_start().starts_with("* ")
-                || line.trim_start().starts_with("- ")
-                || line.trim_start().starts_with("+ "))
-                && line.chars().take_while(|c| *c == ' ').count() <= parent_indent
-            {
-                insert_idx = i;
-                break;
-            }
-        }
-
-        let mut lines = lines;
-        lines.insert(insert_idx, indented_line);
-
-        let mut file = File::create(&full_path_str).map_err(|e| e.to_string())?;
-        for line in &lines {
-            writeln!(file, "{}", line).map_err(|e| e.to_string())?;
-        }
-
-        let task_id = format!("{}:{}", filename, insert_idx + 1);
-        Ok(task_id)
+        capture_as_subtask(config, target, &task_line)
     } else {
-        let file_path = target;
-
-        let full_file_path = std::path::Path::new(&config.vault_dir_string())
-            .join(file_path)
-            .to_string_lossy()
-            .to_string();
-
-        let file_content = if std::path::Path::new(&full_file_path).exists() {
-            std::fs::read_to_string(&full_file_path).unwrap_or_default()
-        } else {
-            String::new()
-        };
-
-        let mut lines: Vec<String> = if file_content.is_empty() {
-            vec![]
-        } else {
-            file_content.lines().map(|s| s.to_string()).collect()
-        };
-
-        lines.push(task_line);
-
-        let mut file = File::create(&full_file_path).map_err(|e| e.to_string())?;
-        for line in &lines {
-            writeln!(file, "{}", line).map_err(|e| e.to_string())?;
-        }
-
-        let task_id = format!("{}:{}", file_path, lines.len());
-        Ok(task_id)
+        capture_into_file(config, target, task_line)
     }
+}
+
+fn capture_as_subtask(
+    config: &AgendaConfig,
+    parent_id: &str,
+    task_line: &str,
+) -> Result<String, String> {
+    let mut file = TaskFileRef::load(config, parent_id).map_err(|_| {
+        if task_line_get(parent_id) == 0 {
+            format!("Invalid task ID: {}", parent_id)
+        } else {
+            format!("Parent task not found: {}", parent_id)
+        }
+    })?;
+
+    if !has_state(file.task_line()) {
+        return Err(format!("Target is not a task: {}", parent_id));
+    }
+
+    let parent_idx = file.line_nr - 1;
+    let parent_indent = compute_line_indent(file.task_line());
+    let subtask_indent = parent_indent + config.subtask_indent as usize;
+
+    let indented_line = format!("{}{}", " ".repeat(subtask_indent), task_line);
+    let insert_idx = subtask_insert_index(&file.lines, parent_idx, parent_indent);
+
+    file.lines.insert(insert_idx, indented_line);
+    file.write()?;
+
+    Ok(format!("{}:{}", file.filename, insert_idx + 1))
+}
+
+fn capture_into_file(
+    config: &AgendaConfig,
+    filename: &str,
+    task_line: String,
+) -> Result<String, String> {
+    let full_path = config.vault_dir.join(filename);
+    let full_path_str = full_path.to_string_lossy().to_string();
+
+    let mut lines = file_lines_get(&full_path_str);
+    lines.push(task_line);
+
+    file_lines_write(&full_path_str, &lines).map_err(|e| e.to_string())?;
+
+    Ok(format!("{}:{}", filename, lines.len()))
 }
 
 #[cfg(test)]
