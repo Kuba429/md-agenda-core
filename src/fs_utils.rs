@@ -17,6 +17,16 @@ pub fn file_lines_get_result(filename: &str) -> Result<Vec<String>> {
     Ok(lines)
 }
 
+/// Writes lines back to a file, one per line with a trailing newline.
+/// The single write-side counterpart of `file_lines_get`.
+pub fn file_lines_write(filename: &str, lines: &[String]) -> Result<()> {
+    let mut file = File::create(filename)?;
+    for line in lines {
+        writeln!(file, "{}", line)?;
+    }
+    Ok(())
+}
+
 fn bullet_indent_level(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ').count()
 }
@@ -58,12 +68,7 @@ pub fn file_line_insert(
         _ => lines.push(content.to_string()), // append to end if None or invalid
     }
 
-    let mut file = File::create(filename)?;
-    for line in lines {
-        writeln!(file, "{}", line)?;
-    }
-
-    Ok(())
+    file_lines_write(filename, &lines)
 }
 
 pub fn ensure_file_exists(filename: &str) -> Result<()> {

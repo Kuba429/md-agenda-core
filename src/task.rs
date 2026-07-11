@@ -1,5 +1,5 @@
 use crate::config::AgendaConfig;
-use crate::fs_utils::{file_line_insert, file_lines_get};
+use crate::fs_utils::{file_line_insert, file_lines_get, file_lines_write};
 use crate::grep::{tasks_grep, TASK_STATES};
 use crate::repository::TaskRepository;
 use indexmap::IndexMap;
@@ -7,8 +7,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::Write;
+use std::path::PathBuf;
 
 pub const TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
 pub const HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
@@ -123,16 +122,10 @@ pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
 }
 
 pub fn task_get_flat(config: &AgendaConfig, task_id: &str) -> Option<Task> {
-    let filename = task_filename_get(task_id);
-    let full_path = config.vault_dir.join(&filename);
-    let lines = file_lines_get(full_path.to_string_lossy().as_ref());
-    let line_nr = task_line_get(task_id);
-    if line_nr == 0 || line_nr > lines.len() {
-        return None;
-    }
-    let mut task = Task::from_string(&lines[line_nr - 1], task_id);
-    task.body = parse_task_body(task_id, &lines);
-    task.parent = compute_parent(task_id, &lines);
+    let file = TaskFileRef::load(config, task_id).ok()?;
+    let mut task = Task::from_string(file.task_line(), task_id);
+    task.body = parse_task_body(task_id, &file.lines);
+    task.parent = compute_parent(task_id, &file.lines);
     Some(task)
 }
 
@@ -178,45 +171,9 @@ pub fn compute_parent(task_id: &str, file_lines: &[String]) -> Option<String> {
 }
 
 pub fn task_parent_get(config: &AgendaConfig, child_id: String) -> Option<Task> {
-    let filename = task_filename_get(&child_id);
-    let line_nr = task_line_get(&child_id);
-    let full_path = config.vault_dir.join(&filename);
-    let lines = file_lines_get(full_path.to_string_lossy().as_ref());
-
-    let current_line = &lines[line_nr - 1];
-    if !is_line_bullet(&current_line) {
-        return None;
-    }
-
-    let current_indent = current_line.chars().take_while(|c| *c == ' ').count();
-
-    let mut search_indent = current_indent;
-
-    for i in (0..(line_nr - 1)).rev() {
-        let line = &lines[i];
-
-        if is_line_heading(&line) {
-            break;
-        }
-
-        if !is_line_bullet(&line) {
-            continue;
-        }
-
-        let indent = line.chars().take_while(|c| *c == ' ').count();
-
-        if indent < search_indent {
-            if has_state(&line) {
-                let potential_parent_id = format!("{}:{}", filename, i + 1);
-                return Some(task_get_by_id(config, &potential_parent_id));
-            } else {
-                search_indent = indent;
-                continue;
-            }
-        }
-    }
-
-    None
+    let file = TaskFileRef::load(config, &child_id).ok()?;
+    let parent_id = compute_parent(&child_id, &file.lines)?;
+    Some(task_get_by_id(config, &parent_id))
 }
 
 pub fn compute_line_indent(line: &str) -> usize {
@@ -277,112 +234,41 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
 }
 
 pub fn resolve_task_tree(config: &AgendaConfig, task_id: &str) -> Task {
-    let filename = task_filename_get(task_id);
-    let full_path = config.vault_dir.join(&filename);
-    let lines = file_lines_get(full_path.to_string_lossy().as_ref());
-    let line_nr = task_line_get(task_id);
-
-    if line_nr == 0 || line_nr > lines.len() {
+    let Ok(file) = TaskFileRef::load(config, task_id) else {
         return Task::from_string("", task_id);
-    }
+    };
 
-    let task_line = &lines[line_nr - 1];
-    let mut task = Task::from_string(task_line, task_id);
-    task.body = parse_task_body(task_id, &lines);
-    task.parent = compute_parent(task_id, &lines);
+    let mut task = Task::from_string(file.task_line(), task_id);
+    task.body = parse_task_body(task_id, &file.lines);
+    task.parent = compute_parent(task_id, &file.lines);
 
-    let task_indent = compute_line_indent(task_line);
-    let mut children = Vec::new();
-    let mut i = line_nr; // 0-based, starts after task line
-
-    while i < lines.len() {
-        let line = &lines[i];
-        let line_indent = compute_line_indent(line);
-
-        if line_indent <= task_indent {
-            break;
-        }
-
-        let trimmed = line.trim();
-        let is_bullet = trimmed.starts_with("- ")
-            || trimmed.starts_with("* ")
-            || trimmed.starts_with("+ ");
-
-        if is_bullet && has_state(line) {
-            let child_id = format!("{}:{}", filename, i + 1);
+    task.children = scan_direct_child_lines(&file.lines, file.line_nr)
+        .into_iter()
+        .map(|line_idx| {
+            let child_id = format!("{}:{}", file.filename, line_idx + 1);
             let mut child = resolve_task_tree(config, &child_id);
             child.parent = Some(task.id.clone());
-            children.push(child);
+            child
+        })
+        .collect();
 
-            // skip past child's subtree
-            let child_indent = line_indent;
-            i += 1;
-            while i < lines.len() {
-                let next_indent = compute_line_indent(&lines[i]);
-                if next_indent <= child_indent {
-                    break;
-                }
-                i += 1;
-            }
-        } else {
-            i += 1;
-        }
-    }
-
-    task.children = children;
     task
 }
 
 pub fn task_get_direct_children(config: &AgendaConfig, parent_id: &str) -> Vec<Task> {
-    let filename = task_filename_get(parent_id);
-    let full_path = config.vault_dir.join(&filename);
-    let line_nr = task_line_get(parent_id);
-    let lines = file_lines_get(full_path.to_string_lossy().as_ref());
-
-    if line_nr == 0 || line_nr > lines.len() {
+    let Ok(file) = TaskFileRef::load(config, parent_id) else {
         return vec![];
-    }
+    };
 
-    let parent_line = &lines[line_nr - 1];
-    let parent_indent = compute_line_indent(parent_line);
-
-    let mut children = Vec::new();
-    let mut i = line_nr;
-
-    while i < lines.len() {
-        let line = &lines[i];
-        let line_indent = compute_line_indent(line);
-
-        if line_indent <= parent_indent {
-            break;
-        }
-
-        let trimmed = line.trim();
-        let is_bullet = trimmed.starts_with("- ")
-            || trimmed.starts_with("* ")
-            || trimmed.starts_with("+ ");
-
-        if is_bullet && has_state(line) {
-            let child_id = format!("{}:{}", filename, i + 1);
-            let mut child = Task::from_string(line, &child_id);
+    scan_direct_child_lines(&file.lines, file.line_nr)
+        .into_iter()
+        .map(|line_idx| {
+            let child_id = format!("{}:{}", file.filename, line_idx + 1);
+            let mut child = Task::from_string(&file.lines[line_idx], &child_id);
             child.parent = Some(parent_id.to_string());
-            children.push(child);
-
-            let child_indent = line_indent;
-            i += 1;
-            while i < lines.len() {
-                let next_indent = compute_line_indent(&lines[i]);
-                if next_indent <= child_indent {
-                    break;
-                }
-                i += 1;
-            }
-        } else {
-            i += 1;
-        }
-    }
-
-    children
+            child
+        })
+        .collect()
 }
 
 pub fn flatten_and_collect<'a>(tasks: &'a [Task]) -> (Vec<&'a Task>, HashSet<&'a str>) {
@@ -407,6 +293,123 @@ pub fn task_filename_get(task_id: &str) -> String {
 
 pub fn task_line_get(task_id: &str) -> usize {
     task_id.split(':').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+/// The file a task lives in, loaded and validated: the single entry point for
+/// "resolve this `filename:line` id to its file". Every function that reads or
+/// mutates a task's file goes through this instead of re-deriving the path and
+/// re-checking bounds itself.
+struct TaskFileRef {
+    filename: String,
+    full_path: PathBuf,
+    /// 1-based line number of the task line inside `lines`.
+    line_nr: usize,
+    lines: Vec<String>,
+}
+
+impl TaskFileRef {
+    fn load(config: &AgendaConfig, task_id: &str) -> Result<TaskFileRef, String> {
+        let filename = task_filename_get(task_id);
+        let line_nr = task_line_get(task_id);
+        let full_path = config.vault_dir.join(&filename);
+        let lines = file_lines_get(full_path.to_string_lossy().as_ref());
+        if line_nr == 0 || line_nr > lines.len() {
+            return Err(format!("Invalid task ID: {}", task_id));
+        }
+        Ok(TaskFileRef {
+            filename,
+            full_path,
+            line_nr,
+            lines,
+        })
+    }
+
+    fn task_line(&self) -> &String {
+        &self.lines[self.line_nr - 1]
+    }
+
+    fn write(&self) -> Result<(), String> {
+        file_lines_write(self.full_path.to_string_lossy().as_ref(), &self.lines)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Renders a task back into its markdown line: bullet, state, title, then
+/// properties (sorted by key for deterministic output), then tags.
+fn task_line_render<'a>(
+    bullet: &str,
+    state: &str,
+    title: &str,
+    properties: impl Iterator<Item = (&'a String, &'a String)>,
+    tags: &[String],
+) -> String {
+    let mut line = format!("{} #{} {}", bullet, state, title);
+
+    let mut sorted_props: Vec<(&str, &str)> =
+        properties.map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    sorted_props.sort_by_key(|(key, _)| *key);
+    for (key, value) in sorted_props {
+        line.push_str(&format!(" @{}({})", key, value));
+    }
+
+    for tag in tags {
+        line.push_str(&format!(" #{}", tag));
+    }
+
+    line
+}
+
+/// Returns the 0-based line indexes of the direct child tasks of the task at
+/// `parent_line_nr` (1-based): bullet task lines one nesting level deeper,
+/// skipping over each child's own subtree.
+fn scan_direct_child_lines(lines: &[String], parent_line_nr: usize) -> Vec<usize> {
+    let parent_indent = compute_line_indent(&lines[parent_line_nr - 1]);
+    let mut child_indexes = Vec::new();
+    let mut i = parent_line_nr; // 0-based index of the line after the parent
+
+    while i < lines.len() {
+        let line = &lines[i];
+        let line_indent = compute_line_indent(line);
+
+        if line_indent <= parent_indent {
+            break;
+        }
+
+        if is_line_bullet(line) && has_state(line) {
+            child_indexes.push(i);
+
+            // skip past this child's subtree
+            let child_indent = line_indent;
+            i += 1;
+            while i < lines.len() && compute_line_indent(&lines[i]) > child_indent {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+
+    child_indexes
+}
+
+/// Finds the 0-based index where a new subtask of the task at `parent_idx`
+/// should be inserted: at the end of the parent's block, before the next
+/// heading or before the next bullet at the parent's level or shallower.
+fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usize) -> usize {
+    for i in (parent_idx + 1)..lines.len() {
+        let line = &lines[i];
+
+        if line.trim_start().starts_with('#') {
+            return i;
+        }
+
+        if is_line_bullet(line)
+            && line.chars().take_while(|c| *c == ' ').count() <= parent_indent
+        {
+            return i;
+        }
+    }
+    lines.len()
 }
 
 pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, Vec<&str>> {
