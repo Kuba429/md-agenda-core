@@ -590,7 +590,15 @@ fn collect_backlinks_parallel(
             .extend(blocks);
     }
 
-    let mut backlinks: Vec<Backlink> = backlinks_map
+    backlinks_from_blocks(backlinks_map)
+}
+
+/// Assembles per-source-file block lists into `Backlink`s, sorted by source
+/// file descending (the order the rendered section lists them in).
+fn backlinks_from_blocks(
+    blocks_by_source: std::collections::HashMap<String, Vec<Block>>,
+) -> Vec<Backlink> {
+    let mut backlinks: Vec<Backlink> = blocks_by_source
         .into_iter()
         .map(|(filename, blocks)| {
             let mut backlink = Backlink::new(&filename);
@@ -605,6 +613,10 @@ fn collect_backlinks_parallel(
     backlinks
 }
 
+// TODO: only tests call this variant; production uses
+// collect_backlinks_using_index_with_duplicates. Fold the two together (or
+// drop this one) once the duplicate-handling behavior is confirmed to be the
+// only one the UI needs.
 pub fn collect_backlinks_using_index(
     target_filename: &str,
     index: &LinkIndex,
@@ -661,19 +673,7 @@ pub fn collect_backlinks_using_index_with_duplicates(
         }
     }
 
-    let mut backlinks: Vec<Backlink> = backlinks_map
-        .into_iter()
-        .map(|(filename, blocks)| {
-            let mut backlink = Backlink::new(&filename);
-            for block in blocks {
-                backlink.add_block(block);
-            }
-            backlink
-        })
-        .collect();
-
-    backlinks.sort_by(|a, b| b.source_file.cmp(&a.source_file));
-    backlinks
+    backlinks_from_blocks(backlinks_map)
 }
 
 fn extract_blocks_for_source(
