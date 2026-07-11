@@ -41,3 +41,15 @@ The completion stage of a task, written as a single ALL-CAPS hashtag. Current fu
 ## Tag vs Property
 
 A **tag** (`#tagname`) is a free-form label with no built-in meaning. A **property** (`@key(value)`) is a typed key/value pair — it's what powers sorting, date grouping (`tasks_group_date`), and property-keyed grouping (`tasks_group_by_property`). When adding a new queryable/orderable attribute, it should almost always be a property, not a tag.
+
+## TaskFileRef
+
+`task.rs`-internal struct: a task id resolved to its file — filename, full path, validated 1-based line number, and the file's lines — plus a `write()` back. The single seam every read/mutate function uses to touch a task's file.
+
+## LineCheck
+
+`grep.rs`-internal enum describing what a grepped line must satisfy beyond the rg pattern (`PatternOnly` / `TaskLine` / `TaggedTaskLine`). The intent parameter of the single `grep_task_lines` engine behind all public `tasks_grep*` functions.
+
+## TaskFilters
+
+`cli.rs` struct bundling the `get` command's filter flags (state, exclude-state, tag, property, title, query). `apply()` runs them all in-memory; `strategy()` picks the grep pre-filter. Handlers take one of these instead of six loose parameters.

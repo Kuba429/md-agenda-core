@@ -43,3 +43,29 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
 ### Lesson
 
 - `MarkdownTaskRepository::load_tasks_with_filter` is `#[deprecated(note = "use load_all_tasks() and apply filters explicitly instead")]` but still has one caller in `cli.rs` under `#[allow(deprecated)]`. When touching CLI filtering code, prefer migrating that remaining call to `load_tasks_for_query` (which drives off `GrepStrategy`/`analyze_query`) over adding new logic on top of the deprecated path.
+
+## 2026-07-11 (refactor pass)
+
+### Decision
+
+- Deduped the grep layer into one engine (`grep_task_lines`) that takes a `LineCheck` enum instead of six copy-pasted functions.
+- Why: the enum passes *intention* (keep all matches / task lines only / tagged task lines) rather than behavior — no callbacks, matching the deep-modules principle. Public `tasks_grep*` signatures stayed stable because they are the contract `web/backend` and `repository.rs` depend on.
+
+### Decision
+
+- All task file access in `task.rs` goes through `TaskFileRef::load` (id → filename + validated line number + file lines) and `TaskFileRef::write`.
+- Why: the "split id, join vault dir, read lines, bounds-check" dance was repeated in 8 places with subtle drift — one copy (`task_add`) resolved the path relative to cwd instead of the vault and was silently broken. A single seam makes that class of bug impossible to reintroduce quietly.
+
+### Lesson
+
+- `pub const X: Lazy<Regex>` is a trap: `const` means the `Lazy` is *inlined at every use site*, so the regex recompiles on every call — the opposite of what `Lazy` is for. Must be `static`. Fixing this took the test suite from ~25s to ~0.5s.
+- What to remember: if a `Lazy`/`LazyLock` is declared `const`, it's a bug, full stop.
+
+### Lesson
+
+- clap's duplicate-short-flag check is a debug-build panic, not a compile error: `add` had `-t` on both `--title` and `--task-id` and the whole subcommand panicked at runtime. Tests never caught it because they call handler functions directly, not the binary.
+- What to remember: after touching `Commands`, smoke-test the actual binary (each subcommand once) — unit tests bypass clap entirely.
+
+### Lesson
+
+- The two-phase query design means flag-based filtering only needs a *superset* grep: `TaskFilters::apply` re-checks everything precisely in memory, so `TaskFilters::strategy()` can pick any single narrowing strategy (include-states beats tag beats property beats exclude) without correctness risk. This is what made deleting `load_tasks_with_filter` safe.
