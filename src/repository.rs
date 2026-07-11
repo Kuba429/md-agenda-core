@@ -22,39 +22,6 @@ impl MarkdownTaskRepository {
         &self.config
     }
 
-    #[deprecated(note = "use load_all_tasks() and apply filters explicitly instead")]
-    pub fn load_tasks_with_filter(
-        &self,
-        include_states: Option<&HashSet<String>>,
-        exclude_states: Option<&HashSet<String>>,
-        filter_tag: Option<&str>,
-        filter_property: Option<(&str, Option<&str>)>,
-    ) -> Result<Vec<Task>, String> {
-        use crate::grep::{tasks_grep, tasks_grep_include, tasks_grep_property, tasks_grep_tag};
-
-        let rg_result = match (include_states, filter_tag, filter_property) {
-            (Some(states), None, None) => {
-                tasks_grep_include(&self.config, states).map_err(|e| e.to_string())?
-            }
-            (None, Some(tag), None) => {
-                tasks_grep_tag(&self.config, tag, exclude_states).map_err(|e| e.to_string())?
-            }
-            (None, None, Some((prop, value))) => {
-                if let Some(v) = value {
-                    let full_prop = format!("{}={}", prop, v);
-                    tasks_grep_property(&self.config, &full_prop).map_err(|e| e.to_string())?
-                } else {
-                    tasks_grep_property(&self.config, prop).map_err(|e| e.to_string())?
-                }
-            }
-            _ => {
-                tasks_grep(&self.config, exclude_states).map_err(|e| e.to_string())?
-            }
-        };
-
-        self.parse_task_ids(rg_result)
-    }
-
     pub fn load_all_tasks(&self) -> Result<Vec<Task>, String> {
         use crate::grep::tasks_grep;
 
@@ -159,9 +126,8 @@ impl MarkdownTaskRepository {
 }
 
 impl TaskRepository for MarkdownTaskRepository {
-    #[allow(deprecated)]
     fn load_tasks(&self) -> Result<Vec<Task>, String> {
-        self.load_tasks_with_filter(None, None, None, None)
+        self.load_all_tasks()
     }
 
     fn save_tasks(&self, _tasks: &[Task]) -> Result<(), String> {

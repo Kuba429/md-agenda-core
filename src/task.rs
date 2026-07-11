@@ -170,9 +170,9 @@ pub fn compute_parent(task_id: &str, file_lines: &[String]) -> Option<String> {
     None
 }
 
-pub fn task_parent_get(config: &AgendaConfig, child_id: String) -> Option<Task> {
-    let file = TaskFileRef::load(config, &child_id).ok()?;
-    let parent_id = compute_parent(&child_id, &file.lines)?;
+pub fn task_parent_get(config: &AgendaConfig, child_id: &str) -> Option<Task> {
+    let file = TaskFileRef::load(config, child_id).ok()?;
+    let parent_id = compute_parent(child_id, &file.lines)?;
     Some(task_get_by_id(config, &parent_id))
 }
 
@@ -269,6 +269,100 @@ pub fn task_get_direct_children(config: &AgendaConfig, parent_id: &str) -> Vec<T
             child
         })
         .collect()
+}
+
+/// Expands each task into its full subtree and drops tasks that already appear
+/// as a descendant of another matched task, leaving a forest of unique roots.
+pub fn tasks_resolve_trees(config: &AgendaConfig, tasks: Vec<Task>) -> Vec<Task> {
+    let trees: Vec<Task> = tasks
+        .iter()
+        .map(|task| resolve_task_tree(config, &task.id))
+        .collect();
+
+    let mut non_roots: HashSet<String> = HashSet::new();
+    for tree in &trees {
+        collect_descendant_ids(tree, &mut non_roots);
+    }
+
+    trees
+        .into_iter()
+        .filter(|t| !non_roots.contains(&t.id))
+        .collect()
+}
+
+fn collect_descendant_ids(task: &Task, ids: &mut HashSet<String>) {
+    for child in &task.children {
+        ids.insert(child.id.clone());
+        collect_descendant_ids(child, ids);
+    }
+}
+
+/// Rebuilds the ancestor chain above the matched tasks: loads every missing
+/// parent up to the roots, marks nodes that were not part of the original
+/// match with `_ancestor`, and returns the forest roots with children attached.
+pub fn tasks_attach_ancestors(config: &AgendaConfig, mut tasks: Vec<Task>) -> Vec<Task> {
+    use std::collections::HashMap;
+
+    let matched_ids: HashSet<String> = tasks.iter().map(|t| t.id.clone()).collect();
+
+    let mut all_tasks: HashMap<String, Task> = tasks
+        .drain(..)
+        .map(|t| (t.id.clone(), t))
+        .collect();
+
+    let mut to_walk: Vec<String> = all_tasks.keys().cloned().collect();
+    while let Some(id) = to_walk.pop() {
+        let Some(task) = all_tasks.get(&id) else { continue };
+        let Some(parent_id) = task.parent.clone() else { continue };
+        if all_tasks.contains_key(&parent_id) {
+            continue;
+        }
+        if let Some(mut parent) = task_get_flat(config, &parent_id) {
+            parent._ancestor = true;
+            to_walk.push(parent.id.clone());
+            all_tasks.insert(parent.id.clone(), parent);
+        }
+    }
+
+    let mut children_map: HashMap<String, Vec<Task>> = HashMap::new();
+    let mut roots: Vec<Task> = Vec::new();
+
+    let all_ids: HashSet<String> = all_tasks.keys().cloned().collect();
+
+    for (_, mut task) in all_tasks {
+        task.children = Vec::new();
+        if let Some(ref parent_id) = task.parent {
+            if all_ids.contains(parent_id) {
+                children_map.entry(parent_id.clone()).or_default().push(task);
+                continue;
+            }
+        }
+        roots.push(task);
+    }
+
+    for root in &mut roots {
+        if !matched_ids.contains(&root.id) && !root._ancestor {
+            root._ancestor = true;
+        }
+        attach_children(root, &children_map, &matched_ids);
+    }
+
+    roots
+}
+
+fn attach_children(
+    task: &mut Task,
+    children_map: &std::collections::HashMap<String, Vec<Task>>,
+    matched_ids: &HashSet<String>,
+) {
+    let Some(children) = children_map.get(&task.id) else { return };
+    task.children = children.clone();
+    for child in &mut task.children {
+        if !matched_ids.contains(&child.id) && !child._ancestor {
+            child._ancestor = true;
+        }
+        attach_children(child, children_map, matched_ids);
+    }
 }
 
 pub fn flatten_and_collect<'a>(tasks: &'a [Task]) -> (Vec<&'a Task>, HashSet<&'a str>) {

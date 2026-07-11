@@ -2,25 +2,29 @@ use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
+use crate::query::{analyze_query, parse_and_filter, parse_query, strategy_regex, GrepStrategy};
 use crate::repository::MarkdownTaskRepository;
 use crate::task::task_add;
 use crate::task::task_capture;
 use crate::task::task_change_property;
 use crate::task::task_change_state;
+use crate::task::task_parent_get;
 use crate::task::tasks_filter_by_property;
 use crate::task::tasks_filter_by_states;
 use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
 use crate::task::tasks_filter_by_title;
 use crate::task::{
-    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields, resolve_task_tree,
-    task_get_flat, Task,
+    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields,
+    tasks_attach_ancestors, tasks_resolve_trees, Task,
 };
 use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
 use clap::Subcommand;
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
@@ -129,6 +133,103 @@ fn get_vault_dir(args: &Args) -> PathBuf {
     }
 }
 
+/// Matches the `key(value)` form of a `--property` argument.
+static PROP_ARG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\w+)\(([^)]+)\)").unwrap());
+
+/// Parses `--property` arguments (`key=value` or `key(value)`) into a map,
+/// silently skipping arguments in neither form.
+fn parse_property_args(property: &Option<Vec<String>>) -> HashMap<String, String> {
+    let Some(props) = property else {
+        return HashMap::new();
+    };
+    props
+        .iter()
+        .filter_map(|p| {
+            if let Some((key, value)) = p.split_once('=') {
+                return Some((key.to_string(), value.to_string()));
+            }
+            PROP_ARG_RE
+                .captures(p)
+                .map(|caps| (caps[1].to_string(), caps[2].to_string()))
+        })
+        .collect()
+}
+
+/// Splits the first `--property` argument into `(key, Some(value))` for
+/// `key=value`, or `(key, None)` for a bare key.
+fn parse_property_filter(property: &Option<Vec<String>>) -> Option<(&str, Option<&str>)> {
+    let first = property.as_ref()?.first()?;
+    match first.split_once('=') {
+        Some((key, value)) => Some((key, Some(value))),
+        None => Some((first.as_str(), None)),
+    }
+}
+
+/// The filter flags a `get` request can carry, bundled so handlers take one
+/// argument instead of six. `apply` runs every requested filter: flag filters
+/// first, the query DSL last.
+pub(crate) struct TaskFilters<'a> {
+    pub state: &'a Option<Vec<String>>,
+    pub exclude_state: &'a Option<Vec<String>>,
+    pub tag: &'a Option<String>,
+    pub property: &'a Option<Vec<String>>,
+    pub title: &'a Option<String>,
+    pub query: &'a Option<String>,
+}
+
+impl TaskFilters<'_> {
+    fn apply(&self, mut tasks: Vec<Task>) -> Result<Vec<Task>, String> {
+        if let Some(states) = self.exclude_state {
+            tasks = tasks_filter_by_states(&tasks, states);
+        }
+        if let Some(states) = self.state {
+            tasks = tasks_filter_by_states_included(&tasks, states);
+        }
+        if let Some(tag) = self.tag {
+            tasks = tasks_filter_by_tag(&tasks, tag);
+        }
+        if let Some((key, value)) = parse_property_filter(self.property) {
+            tasks = tasks_filter_by_property(&tasks, key, value);
+        }
+        if let Some(title) = self.title {
+            tasks = tasks_filter_by_title(&tasks, title);
+        }
+        if let Some(query) = self.query {
+            tasks = parse_and_filter(query, &tasks).map_err(|e| e.to_string())?;
+        }
+        Ok(tasks)
+    }
+
+    /// Picks the grep strategy for the flag filters (the query DSL, when
+    /// present, derives its own strategy from its parsed expression instead).
+    /// Any single flag filter is enough: the grep only has to produce a
+    /// superset of the final result — `apply` re-checks everything precisely.
+    fn strategy(&self) -> GrepStrategy {
+        if let Some(states) = self.state {
+            return GrepStrategy::IncludeState {
+                states: states.iter().cloned().collect(),
+            };
+        }
+        if let Some(tag) = self.tag {
+            return GrepStrategy::Tag { tag: tag.clone() };
+        }
+        if let Some((key, value)) = parse_property_filter(self.property) {
+            let property = match value {
+                Some(v) => format!("{}={}", key, v),
+                None => key.to_string(),
+            };
+            return GrepStrategy::Property { property };
+        }
+        GrepStrategy::ExcludeState {
+            exclude: self
+                .exclude_state
+                .as_ref()
+                .map(|s| s.iter().cloned().collect())
+                .unwrap_or_default(),
+        }
+    }
+}
+
 fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
     json!({ "task": task_get_by_id(config, id) })
 }
@@ -141,55 +242,20 @@ fn handle_get_previous_state(state: &str) -> Value {
     serde_json::Value::String(task_state_prev(state))
 }
 
-fn handle_get_parent() -> Value {
-    // TODO: Temporarily neutered during parsing refactor. Needs reimplementation using resolve_task_tree.
-    json!({ "task": null })
-}
-
-fn collect_child_ids(task: &Task, ids: &mut HashSet<String>) {
-    for child in &task.children {
-        ids.insert(child.id.clone());
-        collect_child_ids(child, ids);
-    }
+fn handle_get_parent(config: &AgendaConfig, child_id: &str) -> Value {
+    json!({ "task": task_parent_get(config, child_id) })
 }
 
 fn handle_get_parent_children(
     config: &AgendaConfig,
     parent_id: &str,
-    state: &Option<Vec<String>>,
-    exclude_state: &Option<Vec<String>>,
-    tag: &Option<String>,
-    property: &Option<Vec<String>>,
-    title: &Option<String>,
-    query: &Option<String>,
+    filters: &TaskFilters,
 ) -> Value {
-    let mut tasks = task_get_direct_children(config, &parent_id);
-
-    if let Some(states) = exclude_state {
-        tasks = tasks_filter_by_states(&tasks, states);
+    let tasks = task_get_direct_children(config, parent_id);
+    match filters.apply(tasks) {
+        Ok(tasks) => json!(tasks),
+        Err(e) => json!({"code": 400, "error": e}),
     }
-    if let Some(states) = state {
-        tasks = tasks_filter_by_states_included(&tasks, states);
-    }
-    if let Some(t) = tag {
-        tasks = tasks_filter_by_tag(&tasks, t);
-    }
-    if let Some((key, value)) = parse_property_filter(property) {
-        tasks = tasks_filter_by_property(&tasks, key, value);
-    }
-    if let Some(t) = title {
-        tasks = tasks_filter_by_title(&tasks, t);
-    }
-    if let Some(q) = query.as_ref() {
-        match crate::query::parse_and_filter(q, &tasks) {
-            Ok(filtered) => tasks = filtered,
-            Err(e) => {
-                return json!({"code": 400, "error": e.to_string()});
-            }
-        }
-    }
-
-    json!(tasks)
 }
 
 fn sort_or_default(tasks: &mut Vec<Task>, sort: &Option<Vec<String>>) {
@@ -201,8 +267,6 @@ fn sort_or_default(tasks: &mut Vec<Task>, sort: &Option<Vec<String>>) {
 }
 
 fn handle_query_debug(query: &str) -> Value {
-    use crate::query::{analyze_query, parse_query, strategy_regex};
-
     match parse_query(query) {
         Ok(expr) => {
             let strategy = analyze_query(&expr);
@@ -217,161 +281,45 @@ fn handle_query_debug(query: &str) -> Value {
     }
 }
 
-fn parse_property_filter(property: &Option<Vec<String>>) -> Option<(&str, Option<&str>)> {
-    property.as_ref().map(|prop| {
-        let parts: Vec<&str> = prop.iter().map(|s| s.as_str()).collect();
-        let full = parts.first().map(|s| *s).unwrap();
-        let kv: Vec<&str> = full.splitn(2, '=').collect();
-        let key = kv[0];
-        let value = if kv.len() > 1 { Some(kv[1]) } else { None };
-        (key, value)
-    })
-}
-
-#[allow(deprecated)]
 pub(crate) fn handle_get_filtered_tasks(
     config: &AgendaConfig,
-    state: &Option<Vec<String>>,
-    exclude_state: &Option<Vec<String>>,
-    tag: &Option<String>,
-    property: &Option<Vec<String>>,
+    filters: &TaskFilters,
     sort: &Option<Vec<String>>,
-    title: &Option<String>,
     include_children: bool,
     include_ancestors: bool,
-    query: &Option<String>,
 ) -> Value {
     let repo = MarkdownTaskRepository::new(config.clone());
 
-    let include_states: Option<HashSet<String>> =
-        state.as_ref().map(|s| s.iter().cloned().collect());
-    let exclude_states: Option<HashSet<String>> =
-        exclude_state.as_ref().map(|s| s.iter().cloned().collect());
-    let filter_tag = tag.as_deref();
-    let filter_property = parse_property_filter(property);
-
-    let tasks = if let Some(q) = query.as_ref() {
-        match crate::query::parse_query(q) {
-            Ok(expr) => {
-                let strategy = crate::query::analyze_query(&expr);
-                match repo.load_tasks_for_query(&strategy) {
-                    Ok(tasks) => tasks,
-                    Err(_) => repo.load_all_tasks().unwrap_or_default(),
-                }
-            }
-            Err(_) => repo.load_all_tasks().unwrap_or_default(),
-        }
-    } else {
-        repo.load_tasks_with_filter(
-            include_states.as_ref(),
-            exclude_states.as_ref(),
-            filter_tag,
-            filter_property,
-        )
-        .unwrap_or_default()
+    // Parse the query up front so a bad query fails before any file IO.
+    let query_expr = match filters.query.as_ref().map(|q| parse_query(q)) {
+        Some(Ok(expr)) => Some(expr),
+        Some(Err(e)) => return json!({"code": 400, "error": e.to_string()}),
+        None => None,
     };
 
-    let mut tasks = tasks;
+    let strategy = match &query_expr {
+        Some(expr) => analyze_query(expr),
+        None => filters.strategy(),
+    };
+
+    let mut tasks = repo
+        .load_tasks_for_query(&strategy)
+        .or_else(|_| repo.load_all_tasks())
+        .unwrap_or_default();
+
     sort_or_default(&mut tasks, sort);
 
-    if let Some(states) = exclude_state {
-        tasks = tasks_filter_by_states(&tasks, states);
-    }
-    if let Some(states) = state {
-        tasks = tasks_filter_by_states_included(&tasks, states);
-    }
-    if let Some(t) = tag {
-        tasks = tasks_filter_by_tag(&tasks, t);
-    }
-    if let Some((key, value)) = filter_property {
-        tasks = tasks_filter_by_property(&tasks, key, value);
-    }
-    if let Some(c) = title {
-        tasks = tasks_filter_by_title(&tasks, c);
-    }
-    if let Some(q) = query.as_ref() {
-        match crate::query::parse_and_filter(q, &tasks) {
-            Ok(filtered) => tasks = filtered,
-            Err(e) => {
-                return json!({"code": 400, "error": e.to_string()});
-            }
-        }
-    }
+    let mut tasks = match filters.apply(tasks) {
+        Ok(tasks) => tasks,
+        Err(e) => return json!({"code": 400, "error": e}),
+    };
 
     if include_children {
-        for task in &mut tasks {
-            *task = resolve_task_tree(config, &task.id);
-        }
-
-        let mut non_roots: HashSet<String> = HashSet::new();
-        for task in &tasks {
-            collect_child_ids(task, &mut non_roots);
-        }
-        tasks = tasks
-            .into_iter()
-            .filter(|t| !non_roots.contains(&t.id))
-            .collect();
+        tasks = tasks_resolve_trees(config, tasks);
     }
 
     if include_ancestors {
-        let matched_ids: std::collections::HashSet<String> = tasks.iter().map(|t| t.id.clone()).collect();
-
-        let mut all_tasks: std::collections::HashMap<String, Task> = tasks
-            .drain(..)
-            .map(|t| (t.id.clone(), t))
-            .collect();
-
-        let mut to_walk: Vec<String> = all_tasks.keys().cloned().collect();
-        while let Some(id) = to_walk.pop() {
-            if let Some(task) = all_tasks.get(&id) {
-                if let Some(ref parent_id) = task.parent {
-                    if !all_tasks.contains_key(parent_id) {
-                        if let Some(mut parent) = task_get_flat(config, parent_id) {
-                            parent._ancestor = true;
-                            to_walk.push(parent.id.clone());
-                            all_tasks.insert(parent.id.clone(), parent);
-                        }
-                    }
-                }
-            }
-        }
-
-        let mut children_map: std::collections::HashMap<String, Vec<Task>> = std::collections::HashMap::new();
-        let mut roots: Vec<Task> = Vec::new();
-
-        let all_ids: std::collections::HashSet<String> = all_tasks.keys().cloned().collect();
-
-        for (_, mut task) in all_tasks {
-            task.children = Vec::new();
-            if let Some(ref parent_id) = task.parent {
-                if all_ids.contains(parent_id) {
-                    children_map.entry(parent_id.clone()).or_default().push(task);
-                    continue;
-                }
-            }
-            roots.push(task);
-        }
-
-        fn attach_children(task: &mut Task, children_map: &std::collections::HashMap<String, Vec<Task>>, matched_ids: &std::collections::HashSet<String>) {
-            if let Some(children) = children_map.get(&task.id) {
-                task.children = children.clone();
-                for child in &mut task.children {
-                    if !matched_ids.contains(&child.id) && !child._ancestor {
-                        child._ancestor = true;
-                    }
-                    attach_children(child, children_map, matched_ids);
-                }
-            }
-        }
-
-        for root in &mut roots {
-            if !matched_ids.contains(&root.id) && !root._ancestor {
-                root._ancestor = true;
-            }
-            attach_children(root, &children_map, &matched_ids);
-        }
-
-        tasks = roots;
+        tasks = tasks_attach_ancestors(config, tasks);
     }
 
     json!(tasks)
@@ -389,18 +337,15 @@ fn handle_set(
     remove_properties: bool,
     body: Option<&str>,
 ) -> Value {
-    let has_property = property.is_some();
-    let has_tag = tag.is_some();
-    let has_line = line.is_some();
     let has_fields = title.is_some()
         || state.is_some()
-        || has_property
-        || has_tag
+        || property.is_some()
+        || tag.is_some()
         || remove_tags
         || remove_properties
         || body.is_some();
 
-    if has_line && has_fields {
+    if line.is_some() && has_fields {
         return json!({"code": 400, "error": "Cannot use --line with field arguments (--title, --state, --property, --tag, --body). They are mutually exclusive."});
     }
 
@@ -409,40 +354,18 @@ fn handle_set(
         None => return json!({"code": 400, "error": "Missing required argument: --id"}),
     };
 
-    if has_line {
-        match task_line_set(config, id, line.unwrap()) {
-            Ok(res) => return json!({"code": 200, "newLine": res}),
-            Err(e) => return json!({"code": 400, "error": e}),
-        }
+    if let Some(line) = line {
+        return match task_line_set(config, id, line) {
+            Ok(res) => json!({"code": 200, "newLine": res}),
+            Err(e) => json!({"code": 400, "error": e}),
+        };
     }
 
     if !has_fields {
         return json!({"code": 400, "error": "Either --line or at least one field argument (--title, --state, --property, --tag, --body) is required."});
     }
 
-    let properties: std::collections::HashMap<String, String> = property
-        .as_ref()
-        .map(|props| {
-            props
-                .iter()
-                .filter_map(|p| {
-                    if p.contains('=') {
-                        let kv: Vec<&str> = p.splitn(2, '=').collect();
-                        if kv.len() == 2 {
-                            return Some((kv[0].to_string(), kv[1].to_string()));
-                        }
-                    } else if p.contains('(') && p.contains(')') {
-                        let re = regex::Regex::new(r"(\w+)\(([^)]+)\)").unwrap();
-                        if let Some(caps) = re.captures(p) {
-                            return Some((caps[1].to_string(), caps[2].to_string()));
-                        }
-                    }
-                    None
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
+    let properties = parse_property_args(property);
     let tags: Option<Vec<String>> = tag.as_ref().map(|t| t.to_vec());
 
     match task_set_fields(
@@ -481,8 +404,8 @@ fn handle_change(
     }
     if let Some(prop) = property {
         let key = &prop[0];
-        let value = if prop.len() > 1 { Some(&prop[1]) } else { None };
-        if let Err(e) = task_change_property(config, task_id, key, value.cloned().as_deref()) {
+        let value = prop.get(1).map(|s| s.as_str());
+        if let Err(e) = task_change_property(config, task_id, key, value) {
             return json!({"code": 400, "error": e});
         }
     }
@@ -498,31 +421,9 @@ fn handle_capture(
     property: &Option<Vec<String>>,
     tag: &Option<Vec<String>>,
 ) -> Value {
-    let target = target.unwrap_or("capture.md");
-
+    let target = target.unwrap_or(&config.capture_file);
     let tags: Vec<String> = tag.as_ref().map(|t| t.to_vec()).unwrap_or_default();
-    let properties: std::collections::HashMap<String, String> = property
-        .as_ref()
-        .map(|props| {
-            props
-                .iter()
-                .filter_map(|p| {
-                    if p.contains('=') {
-                        let kv: Vec<&str> = p.splitn(2, '=').collect();
-                        if kv.len() == 2 {
-                            return Some((kv[0].to_string(), kv[1].to_string()));
-                        }
-                    } else if p.contains('(') && p.contains(')') {
-                        let re = regex::Regex::new(r"(\w+)\(([^)]+)\)").unwrap();
-                        if let Some(caps) = re.captures(p) {
-                            return Some((caps[1].to_string(), caps[2].to_string()));
-                        }
-                    }
-                    None
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let properties = parse_property_args(property);
 
     match task_capture(config, title, target, state, &properties, &tags) {
         Ok(task_id) => json!({"code": 200, "message": "task captured", "taskId": task_id}),
@@ -552,6 +453,15 @@ pub fn get_output() -> Value {
             query,
             query_debug,
         } => {
+            let filters = TaskFilters {
+                state,
+                exclude_state,
+                tag,
+                property,
+                title,
+                query,
+            };
+
             if let Some(q) = query_debug {
                 handle_query_debug(q)
             } else if let Some(id) = task_id {
@@ -560,31 +470,17 @@ pub fn get_output() -> Value {
                 handle_get_next_state(ns)
             } else if let Some(ps) = previous_state {
                 handle_get_previous_state(ps)
-            } else if let Some(_cid) = parent_of {
-                handle_get_parent()
+            } else if let Some(child_id) = parent_of {
+                handle_get_parent(&config, child_id)
             } else if let Some(parent_id) = parent {
-                handle_get_parent_children(
-                    &config,
-                    parent_id.as_str(),
-                    state,
-                    exclude_state,
-                    tag,
-                    property,
-                    title,
-                    query,
-                )
+                handle_get_parent_children(&config, parent_id, &filters)
             } else {
                 handle_get_filtered_tasks(
                     &config,
-                    state,
-                    exclude_state,
-                    tag,
-                    property,
+                    &filters,
                     sort,
-                    title,
                     *include_children,
                     *include_ancestors,
-                    query,
                 )
             }
         }

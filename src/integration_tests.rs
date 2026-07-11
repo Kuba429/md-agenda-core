@@ -695,7 +695,7 @@ mod task_set_body {
 #[cfg(test)]
 mod include_ancestors {
     use super::scenarios::*;
-    use crate::cli::handle_get_filtered_tasks;
+    use crate::cli::{handle_get_filtered_tasks, TaskFilters};
     use crate::config::AgendaConfig;
     use crate::task::Task;
 
@@ -708,18 +708,19 @@ mod include_ancestors {
         include_children: bool,
     ) -> Vec<Task> {
         let config = AgendaConfig::new(vault_path(scenario));
-        let result = handle_get_filtered_tasks(
-            &config,
-            &None,
-            &None,
-            &tag.map(|s| s.to_string()),
-            &property.map(|(k, v)| vec![format!("{}={}", k, v)]),
-            &None,
-            &title.map(|s| s.to_string()),
-            include_children,
-            true,
-            &query.map(|s| s.to_string()),
-        );
+        let tag = tag.map(|s| s.to_string());
+        let property = property.map(|(k, v)| vec![format!("{}={}", k, v)]);
+        let title = title.map(|s| s.to_string());
+        let query = query.map(|s| s.to_string());
+        let filters = TaskFilters {
+            state: &None,
+            exclude_state: &None,
+            tag: &tag,
+            property: &property,
+            title: &title,
+            query: &query,
+        };
+        let result = handle_get_filtered_tasks(&config, &filters, &None, include_children, true);
         serde_json::from_value(result).unwrap()
     }
 
@@ -923,5 +924,34 @@ mod include_ancestors {
         for child in &project.children {
             assert!(!child._ancestor, "matched children should not be marked as ancestor");
         }
+    }
+}
+#[cfg(test)]
+mod parent_of {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::task::task_parent_get;
+
+    #[test]
+    fn child_resolves_to_its_parent_task() {
+        let config = AgendaConfig::new(vault_path("parent-of-basic"));
+
+        let parent = task_parent_get(&config, "file.md:2").expect("child should have a parent");
+        assert_eq!(parent.id, "file.md:1");
+        assert_eq!(parent.title, "parent");
+    }
+
+    #[test]
+    fn top_level_task_has_no_parent() {
+        let config = AgendaConfig::new(vault_path("parent-of-basic"));
+
+        assert!(task_parent_get(&config, "file.md:3").is_none());
+    }
+
+    #[test]
+    fn non_task_bullet_does_not_count_as_parent() {
+        let config = AgendaConfig::new(vault_path("parent-of-basic"));
+
+        assert!(task_parent_get(&config, "file.md:5").is_none());
     }
 }
