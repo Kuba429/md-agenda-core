@@ -388,6 +388,55 @@ mod query_grep_strategy {
 }
 
 #[cfg(test)]
+mod query_week_view {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::query::{analyze_query, filter_tasks, parse_query};
+    use crate::repository::MarkdownTaskRepository;
+
+    const WEEK_QUERY: &str = "(-state:DONE AND -state:ARCHIVED) OR (property:scheduled=2026-07-06 OR property:scheduled=2026-07-07)";
+
+    fn run_query(query: &str) -> Vec<crate::task::Task> {
+        let config = AgendaConfig::new(vault_path("query-week"));
+        let repo = MarkdownTaskRepository::new(config);
+        let expr = parse_query(query).unwrap();
+        let tasks = repo.load_tasks_for_query(&analyze_query(&expr)).unwrap();
+        filter_tasks(&expr, &tasks)
+    }
+
+    fn titles(tasks: &[crate::task::Task]) -> Vec<String> {
+        tasks.iter().map(|t| t.title.clone()).collect()
+    }
+
+    #[test]
+    fn week_query_returns_every_open_task_not_just_the_first_day() {
+        let result = run_query(WEEK_QUERY);
+        let titles = titles(&result);
+
+        assert!(titles.contains(&"open_unscheduled".to_string()));
+        assert!(titles.contains(&"open_scheduled_day1".to_string()));
+        assert!(titles.contains(&"open_scheduled_day2".to_string()));
+        assert!(titles.contains(&"open_scheduled_outside_week".to_string()));
+    }
+
+    #[test]
+    fn week_query_returns_closed_tasks_scheduled_on_a_visible_day() {
+        let result = run_query(WEEK_QUERY);
+        assert!(titles(&result).contains(&"done_scheduled_day2".to_string()));
+    }
+
+    #[test]
+    fn week_query_excludes_tasks_matched_by_neither_branch() {
+        let result = run_query(WEEK_QUERY);
+        let titles = titles(&result);
+
+        assert!(!titles.contains(&"done_unscheduled".to_string()));
+        assert!(!titles.contains(&"archived_scheduled_outside_week".to_string()));
+        assert_eq!(result.len(), 5);
+    }
+}
+
+#[cfg(test)]
 mod parent_children {
     use super::scenarios::*;
     use crate::config::AgendaConfig;

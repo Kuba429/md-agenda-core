@@ -507,6 +507,114 @@ pub fn tasks_grep(
     Ok(output)
 }
 
+/// Greps an arbitrary pattern, keeping every matched line that is a task line.
+/// Used for queries whose candidate set is a union of several patterns (an `OR`),
+/// where no single-purpose grep above can express the whole candidate set.
+pub fn tasks_grep_regex(config: &AgendaConfig, pattern: &str) -> Result<String, Box<dyn Error>> {
+    let vault_str = config.vault_dir_string();
+
+    let output = Command::new("rg")
+        .args(["-H", "-n", "--multiline", pattern, "."])
+        .current_dir(&vault_str)
+        .output()?;
+
+    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|s| s.to_string())
+        .collect();
+
+    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
+        std::collections::HashMap::new();
+
+    for line in lines {
+        let parts: Vec<&str> = line.splitn(3, ':').collect();
+        if parts.len() >= 2 {
+            if let Some(filename) = parts.first() {
+                let relative_name = if filename.starts_with("./") {
+                    &filename[2..]
+                } else {
+                    filename
+                };
+                if let Some(line_nr_str) = parts.get(1) {
+                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
+                        let content = parts.get(2).map(|s| s.to_string());
+                        lines_by_file
+                            .entry(relative_name.to_string())
+                            .or_default()
+                            .push((line_nr, content.unwrap_or_default()));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
+
+    let vault_str = config.vault_dir_string();
+    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
+
+    let results: Vec<Vec<(usize, String)>> = tasks_by_file
+        .par_iter()
+        .map(|(filename, tasks)| {
+            let full_path = Path::new(&vault_str).join(filename);
+            let (backlink_start_line, file_content) =
+                if let Ok(content) = std::fs::read_to_string(&full_path) {
+                    let bl_start = content
+                        .lines()
+                        .enumerate()
+                        .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
+                        .map(|(i, _)| i + 1);
+                    (bl_start, Some(content))
+                } else {
+                    (None, None)
+                };
+
+            tasks
+                .iter()
+                .filter_map(|(line_nr, content)| {
+                    let include = match backlink_start_line {
+                        Some(bl_start) => *line_nr < bl_start,
+                        None => true,
+                    };
+                    if !include {
+                        return None;
+                    }
+
+                    let line_content = file_content
+                        .as_ref()
+                        .and_then(|c| c.lines().nth(*line_nr - 1));
+
+                    if let Some(line) = line_content {
+                        let has_valid_state = TASK_STATES
+                            .iter()
+                            .any(|s| line.contains(&format!("#{}", s)));
+
+                        if !has_valid_state {
+                            return None;
+                        }
+                    }
+
+                    Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
+                })
+                .collect()
+        })
+        .collect();
+
+    for batch in results {
+        filtered_lines.extend(batch);
+    }
+
+    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
+
+    let output = filtered_lines
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    Ok(output)
+}
+
 pub fn tasks_grep_property(
     config: &AgendaConfig,
     property: &str,

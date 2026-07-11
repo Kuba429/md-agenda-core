@@ -419,135 +419,110 @@ pub enum GrepStrategy {
     IncludeState { states: HashSet<String> },
     ExcludeState { exclude: HashSet<String> },
     Property { property: String },
+    Union { strategies: Vec<GrepStrategy> },
 }
 
+/// Chooses which lines are read off disk before `evaluate` applies the full
+/// expression to them. The strategy must therefore match a *superset* of the
+/// tasks the expression can accept: a task its grep never reads can never be
+/// returned, no matter what `evaluate` would have said about it.
 pub fn analyze_query(expr: &FilterExpr) -> GrepStrategy {
     match expr {
-        FilterExpr::Tag(tag) => GrepStrategy::Tag {
-            tag: tag.clone(),
-        },
+        FilterExpr::Tag(tag) => GrepStrategy::Tag { tag: tag.clone() },
         FilterExpr::State(state) => GrepStrategy::IncludeState {
-            states: {
-                let mut s = HashSet::new();
-                s.insert(state.clone());
-                s
-            },
+            states: state_set(state),
         },
-        FilterExpr::Not(inner) => {
-            if let FilterExpr::State(st) = inner.as_ref() {
-                GrepStrategy::ExcludeState {
-                    exclude: {
-                        let mut s = HashSet::new();
-                        s.insert(st.clone());
-                        s
-                    },
-                }
-            } else {
-                best_and_leaf(expr)
-            }
-        }
         FilterExpr::Property(key, value) => GrepStrategy::Property {
-            property: match value {
-                Some(v) => format!("{}={}", key, v),
-                None => key.clone(),
-            },
+            property: property_filter(key, value),
         },
         FilterExpr::Title(_) => GrepStrategy::All,
-        FilterExpr::Or(left, right) => {
-            let tags = collect_or_tags(expr);
-            if !tags.is_empty() {
-                return GrepStrategy::MultiTag { tags };
-            }
-            let states = collect_or_states(expr);
-            if !states.is_empty() {
-                return GrepStrategy::IncludeState {
-                    states: states.into_iter().collect(),
-                };
-            }
-            let left_strategy = best_and_leaf(left);
-            let right_strategy = best_and_leaf(right);
-            pick_better(left_strategy, right_strategy)
-        }
-        FilterExpr::And(_, _) => best_and_leaf(expr),
-    }
-}
-
-fn collect_or_tags(expr: &FilterExpr) -> Vec<String> {
-    match expr {
-        FilterExpr::Tag(tag) => vec![tag.clone()],
-        FilterExpr::Or(left, right) => {
-            let mut tags = collect_or_tags(left);
-            tags.extend(collect_or_tags(right));
-            tags
-        }
-        _ => vec![],
-    }
-}
-
-fn collect_or_states(expr: &FilterExpr) -> Vec<String> {
-    match expr {
-        FilterExpr::State(state) => vec![state.clone()],
-        FilterExpr::Or(left, right) => {
-            let mut states = collect_or_states(left);
-            states.extend(collect_or_states(right));
-            states
-        }
-        _ => vec![],
-    }
-}
-
-fn best_and_leaf(expr: &FilterExpr) -> GrepStrategy {
-    match expr {
-        FilterExpr::Tag(tag) => GrepStrategy::Tag {
-            tag: tag.clone(),
-        },
-        FilterExpr::State(state) => GrepStrategy::IncludeState {
-            states: {
-                let mut s = HashSet::new();
-                s.insert(state.clone());
-                s
+        FilterExpr::Not(inner) => match inner.as_ref() {
+            FilterExpr::State(state) => GrepStrategy::ExcludeState {
+                exclude: state_set(state),
             },
+            _ => GrepStrategy::All,
         },
-        FilterExpr::Property(key, value) => GrepStrategy::Property {
-            property: match value {
-                Some(v) => format!("{}={}", key, v),
-                None => key.clone(),
-            },
-        },
-        FilterExpr::Not(inner) => {
-            if let FilterExpr::State(st) = inner.as_ref() {
-                GrepStrategy::ExcludeState {
-                    exclude: {
-                        let mut s = HashSet::new();
-                        s.insert(st.clone());
-                        s
-                    },
-                }
-            } else {
-                GrepStrategy::All
-            }
-        }
-        FilterExpr::Or(left, right) => {
-            let tags = collect_or_tags(expr);
-            if !tags.is_empty() {
-                return GrepStrategy::MultiTag { tags };
-            }
-            let states = collect_or_states(expr);
-            if !states.is_empty() {
-                return GrepStrategy::IncludeState {
-                    states: states.into_iter().collect(),
-                };
-            }
-            let left_strategy = best_and_leaf(left);
-            let right_strategy = best_and_leaf(right);
-            pick_better(left_strategy, right_strategy)
-        }
         FilterExpr::And(left, right) => {
-            let left_strategy = best_and_leaf(left);
-            let right_strategy = best_and_leaf(right);
-            pick_better(left_strategy, right_strategy)
+            strategy_intersect(analyze_query(left), analyze_query(right))
         }
-        _ => GrepStrategy::All,
+        FilterExpr::Or(left, right) => strategy_union(analyze_query(left), analyze_query(right)),
+    }
+}
+
+fn state_set(state: &str) -> HashSet<String> {
+    let mut states = HashSet::new();
+    states.insert(state.to_string());
+    states
+}
+
+fn property_filter(key: &str, value: &Option<String>) -> String {
+    match value {
+        Some(v) => format!("{}={}", key, v),
+        None => key.to_string(),
+    }
+}
+
+/// A task satisfying `left AND right` satisfies both sides, so grepping for
+/// either side alone is still guaranteed to read it — keep the narrower one.
+fn strategy_intersect(left: GrepStrategy, right: GrepStrategy) -> GrepStrategy {
+    match (left, right) {
+        (
+            GrepStrategy::ExcludeState { exclude: left },
+            GrepStrategy::ExcludeState { exclude: right },
+        ) => GrepStrategy::ExcludeState {
+            exclude: left.union(&right).cloned().collect(),
+        },
+        (left, right) => {
+            if strategy_priority(&left) >= strategy_priority(&right) {
+                left
+            } else {
+                right
+            }
+        }
+    }
+}
+
+/// A task satisfying `left OR right` may satisfy only one of the two sides, so
+/// the grep has to cover both. Narrowing to a single side here is what silently
+/// hides tasks the query should have matched.
+fn strategy_union(left: GrepStrategy, right: GrepStrategy) -> GrepStrategy {
+    match (left, right) {
+        (GrepStrategy::All, _) | (_, GrepStrategy::All) => GrepStrategy::All,
+        (
+            GrepStrategy::IncludeState { states: left },
+            GrepStrategy::IncludeState { states: right },
+        ) => GrepStrategy::IncludeState {
+            states: left.union(&right).cloned().collect(),
+        },
+        (
+            GrepStrategy::ExcludeState { exclude: left },
+            GrepStrategy::ExcludeState { exclude: right },
+        ) => GrepStrategy::ExcludeState {
+            exclude: left.intersection(&right).cloned().collect(),
+        },
+        (left, right) => match (strategy_tags(&left), strategy_tags(&right)) {
+            (Some(left_tags), Some(right_tags)) => GrepStrategy::MultiTag {
+                tags: [left_tags, right_tags].concat(),
+            },
+            _ => GrepStrategy::Union {
+                strategies: [strategy_alternatives(left), strategy_alternatives(right)].concat(),
+            },
+        },
+    }
+}
+
+fn strategy_tags(strategy: &GrepStrategy) -> Option<Vec<String>> {
+    match strategy {
+        GrepStrategy::Tag { tag } => Some(vec![tag.clone()]),
+        GrepStrategy::MultiTag { tags } => Some(tags.clone()),
+        _ => None,
+    }
+}
+
+fn strategy_alternatives(strategy: GrepStrategy) -> Vec<GrepStrategy> {
+    match strategy {
+        GrepStrategy::Union { strategies } => strategies,
+        other => vec![other],
     }
 }
 
@@ -559,14 +534,11 @@ fn strategy_priority(s: &GrepStrategy) -> u8 {
         GrepStrategy::Property { .. } => 3,
         GrepStrategy::Tag { .. } => 4,
         GrepStrategy::MultiTag { .. } => 5,
-    }
-}
-
-fn pick_better(a: GrepStrategy, b: GrepStrategy) -> GrepStrategy {
-    if strategy_priority(&a) >= strategy_priority(&b) {
-        a
-    } else {
-        b
+        GrepStrategy::Union { strategies } => strategies
+            .iter()
+            .map(strategy_priority)
+            .min()
+            .unwrap_or(0),
     }
 }
 
@@ -604,6 +576,11 @@ pub fn strategy_regex(strategy: &GrepStrategy) -> String {
                 format!("@{}\\([^)]+\\)", regex::escape(property))
             }
         }
+        GrepStrategy::Union { strategies } => strategies
+            .iter()
+            .map(strategy_regex)
+            .collect::<Vec<_>>()
+            .join("|"),
     }
 }
 
@@ -1273,10 +1250,96 @@ use crate::task::Task;
     }
 
     #[test]
-    fn test_analyze_mixed_or_returns_tag() {
+    fn test_analyze_mixed_or_covers_both_branches() {
         let expr = parse_query("tag:foo OR state:TODO").unwrap();
         let strategy = analyze_query(&expr);
-        assert_eq!(strategy, GrepStrategy::MultiTag { tags: vec!["foo".to_string()] });
+        let mut states = HashSet::new();
+        states.insert("TODO".to_string());
+        assert_eq!(
+            strategy,
+            GrepStrategy::Union {
+                strategies: vec![
+                    GrepStrategy::Tag { tag: "foo".to_string() },
+                    GrepStrategy::IncludeState { states },
+                ]
+            }
+        );
+    }
+
+    #[test]
+    fn test_analyze_or_properties_keeps_every_branch() {
+        let expr = parse_query(
+            "property:scheduled=2026-07-06 OR property:scheduled=2026-07-07 OR property:scheduled=2026-07-08",
+        )
+        .unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(
+            strategy,
+            GrepStrategy::Union {
+                strategies: vec![
+                    GrepStrategy::Property { property: "scheduled=2026-07-06".to_string() },
+                    GrepStrategy::Property { property: "scheduled=2026-07-07".to_string() },
+                    GrepStrategy::Property { property: "scheduled=2026-07-08".to_string() },
+                ]
+            }
+        );
+    }
+
+    #[test]
+    fn test_analyze_and_merges_excluded_states() {
+        let expr = parse_query("-state:DONE AND -state:ARCHIVED").unwrap();
+        let strategy = analyze_query(&expr);
+        let mut expected = HashSet::new();
+        expected.insert("DONE".to_string());
+        expected.insert("ARCHIVED".to_string());
+        assert_eq!(strategy, GrepStrategy::ExcludeState { exclude: expected });
+    }
+
+    #[test]
+    fn test_analyze_week_view_query_greps_open_tasks_and_every_day() {
+        let expr = parse_query(
+            "(-state:DONE AND -state:ARCHIVED) OR (property:scheduled=2026-07-06 OR property:scheduled=2026-07-07)",
+        )
+        .unwrap();
+        let strategy = analyze_query(&expr);
+
+        let mut exclude = HashSet::new();
+        exclude.insert("DONE".to_string());
+        exclude.insert("ARCHIVED".to_string());
+        assert_eq!(
+            strategy,
+            GrepStrategy::Union {
+                strategies: vec![
+                    GrepStrategy::ExcludeState { exclude },
+                    GrepStrategy::Property { property: "scheduled=2026-07-06".to_string() },
+                    GrepStrategy::Property { property: "scheduled=2026-07-07".to_string() },
+                ]
+            }
+        );
+
+        let regex = strategy_regex(&strategy);
+        assert!(regex.contains("#TODO"), "union regex must grep open states");
+        for day in ["2026-07-06", "2026-07-07"] {
+            let day_regex = strategy_regex(&GrepStrategy::Property {
+                property: format!("scheduled={}", day),
+            });
+            assert!(
+                regex.contains(&day_regex),
+                "union regex must grep for {}, got {}",
+                day,
+                regex
+            );
+        }
+    }
+
+    #[test]
+    fn test_analyze_or_state_and_negated_state_widens_to_all_states() {
+        let expr = parse_query("-state:DONE OR -state:ARCHIVED").unwrap();
+        let strategy = analyze_query(&expr);
+        assert_eq!(
+            strategy,
+            GrepStrategy::ExcludeState { exclude: HashSet::new() }
+        );
     }
 
     #[test]

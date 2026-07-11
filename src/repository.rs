@@ -64,7 +64,8 @@ impl MarkdownTaskRepository {
     }
 
     pub fn load_tasks_for_query(&self, strategy: &GrepStrategy) -> Result<Vec<Task>, String> {
-        use crate::grep::{tasks_grep, tasks_grep_include, tasks_grep_multi_tag, tasks_grep_property, tasks_grep_tag};
+        use crate::grep::{tasks_grep, tasks_grep_include, tasks_grep_multi_tag, tasks_grep_property, tasks_grep_regex, tasks_grep_tag};
+        use crate::query::strategy_regex;
 
         let rg_result = match strategy {
             GrepStrategy::All => {
@@ -85,6 +86,9 @@ impl MarkdownTaskRepository {
             }
             GrepStrategy::Property { property } => {
                 tasks_grep_property(&self.config, property).map_err(|e| e.to_string())?
+            }
+            GrepStrategy::Union { .. } => {
+                tasks_grep_regex(&self.config, &strategy_regex(strategy)).map_err(|e| e.to_string())?
             }
         };
 
