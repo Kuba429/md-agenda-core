@@ -94,7 +94,8 @@ pub enum Commands {
     Add {
         #[arg(short, long)]
         title: String,
-        #[arg(short, long)]
+        // No short flag: '-t' already belongs to --title (clap panics on the collision).
+        #[arg(long)]
         task_id: Option<String>,
     },
     Change {
