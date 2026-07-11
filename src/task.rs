@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-pub const TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
-pub const HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
-pub const HAS_STATE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#[A-Z]").unwrap());
-pub const IS_ONLY_META_RE: Lazy<Regex> =
+pub static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
+pub static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
+pub static HAS_STATE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#[A-Z]").unwrap());
+pub static IS_ONLY_META_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)\s*)+$").unwrap());
-pub const PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
+pub static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 
 pub fn is_state_tag(tag: &str) -> bool {
     tag.chars().all(|c| c == '_' || c.is_uppercase())
