@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::path::Path;
 use std::process::Command;
@@ -8,6 +8,8 @@ use rayon::prelude::*;
 use crate::config::AgendaConfig;
 
 pub const TASK_STATES: &[&str] = &["TODO", "IN_PROGRESS", "DONE", "NEXT", "WAIT", "LATER", "ARCHIVED"];
+
+pub const BACKLINKS_START_MARKER: &str = "<!-- BACKLINKS:START -->";
 
 pub fn task_state_next(current: &str) -> String {
     if let Some(index) = TASK_STATES.iter().position(|&s| s == current) {
@@ -55,574 +57,19 @@ pub fn pattern_get_include(included: &HashSet<String>) -> String {
         .join("|")
 }
 
-pub fn tasks_grep_include(
-    config: &AgendaConfig,
-    included: &HashSet<String>,
-) -> Result<String, Box<dyn Error>> {
-    let pattern = pattern_get_include(included);
-    let vault_str = config.vault_dir_string();
-
-    let output = Command::new("rg")
-        .args(["-H", "-n", "--multiline", &pattern, "."])
-        .current_dir(&vault_str)
-        .output()?;
-
-    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|s| s.to_string())
-        .collect();
-
-    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
-        std::collections::HashMap::new();
-
-    for line in lines {
-        let parts: Vec<&str> = line.splitn(3, ':').collect();
-        if parts.len() >= 2 {
-            if let Some(filename) = parts.first() {
-                let relative_name = if filename.starts_with("./") {
-                    &filename[2..]
-                } else {
-                    filename
-                };
-                if let Some(line_nr_str) = parts.get(1) {
-                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
-                        let content = parts.get(2).map(|s| s.to_string());
-                        lines_by_file
-                            .entry(relative_name.to_string())
-                            .or_default()
-                            .push((line_nr, content.unwrap_or_default()));
-                    }
-                }
-            }
-        }
-    }
-
-    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
-
-    let vault_str = config.vault_dir_string();
-    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
-
-    let results: Vec<Vec<(usize, String)>> = tasks_by_file
-        .par_iter()
-        .map(|(filename, tasks)| {
-            let full_path = Path::new(&vault_str).join(filename);
-            let backlink_start_line = if let Ok(content) = std::fs::read_to_string(&full_path) {
-                content
-                    .lines()
-                    .enumerate()
-                    .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
-                    .map(|(i, _)| i + 1)
-            } else {
-                None
-            };
-
-            tasks
-                .iter()
-                .filter_map(|(line_nr, content)| {
-                    let include = match backlink_start_line {
-                        Some(bl_start) => *line_nr < bl_start,
-                        None => true,
-                    };
-                    if include {
-                        Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        })
-        .collect();
-
-    for batch in results {
-        filtered_lines.extend(batch);
-    }
-
-    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
-
-    let output = filtered_lines
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    Ok(output)
-}
-
-pub fn tasks_grep_tag(
-    config: &AgendaConfig,
-    tag: &str,
-    excluded: Option<&HashSet<String>>,
-) -> Result<String, Box<dyn Error>> {
-    let state_pattern = pattern_get(excluded);
-    let tag_pattern = format!("#{}", tag);
-    let combined_pattern = format!("{}|{}", state_pattern, tag_pattern);
-    let vault_str = config.vault_dir_string();
-
-    let output = Command::new("rg")
-        .args(["-H", "-n", "--multiline", &combined_pattern, "."])
-        .current_dir(&vault_str)
-        .output()?;
-
-    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|s| s.to_string())
-        .collect();
-
-    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
-        std::collections::HashMap::new();
-
-    for line in lines {
-        let parts: Vec<&str> = line.splitn(3, ':').collect();
-        if parts.len() >= 2 {
-            if let Some(filename) = parts.first() {
-                let relative_name = if filename.starts_with("./") {
-                    &filename[2..]
-                } else {
-                    filename
-                };
-                if let Some(line_nr_str) = parts.get(1) {
-                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
-                        let content = parts.get(2).map(|s| s.to_string());
-                        lines_by_file
-                            .entry(relative_name.to_string())
-                            .or_default()
-                            .push((line_nr, content.unwrap_or_default()));
-                    }
-                }
-            }
-        }
-    }
-
-    let vault_str = config.vault_dir_string();
-    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
-
-    let results: Vec<Vec<(usize, String)>> = tasks_by_file
-        .par_iter()
-        .map(|(filename, tasks)| {
-            let full_path = Path::new(&vault_str).join(filename);
-            let (backlink_start_line, file_content) =
-                if let Ok(content) = std::fs::read_to_string(&full_path) {
-                    let bl_start = content
-                        .lines()
-                        .enumerate()
-                        .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
-                        .map(|(i, _)| i + 1);
-                    (bl_start, Some(content))
-                } else {
-                    (None, None)
-                };
-
-            tasks
-                .iter()
-                .filter_map(|(line_nr, content)| {
-                    let include = match backlink_start_line {
-                        Some(bl_start) => *line_nr < bl_start,
-                        None => true,
-                    };
-                    if !include {
-                        return None;
-                    }
-
-                    let line_content = file_content
-                        .as_ref()
-                        .and_then(|c| c.lines().nth(*line_nr - 1));
-
-                    if let Some(line) = line_content {
-                        let has_tag = line.contains(&tag_pattern);
-
-                        let has_valid_state = TASK_STATES
-                            .iter()
-                            .filter(|s| {
-                                if let Some(ex) = excluded {
-                                    !ex.contains(**s)
-                                } else {
-                                    true
-                                }
-                            })
-                            .any(|s| line.contains(&format!("#{}", s)));
-
-                        let has_excluded_state = TASK_STATES
-                            .iter()
-                            .filter(|s| {
-                                if let Some(ex) = excluded {
-                                    ex.contains(**s)
-                                } else {
-                                    false
-                                }
-                            })
-                            .any(|s| line.contains(&format!("#{}", s)));
-
-                        if has_tag && has_valid_state && !has_excluded_state {
-                            return Some((
-                                *line_nr,
-                                format!("{}:{}:{}", filename, line_nr, content),
-                            ));
-                        }
-                    }
-                    None
-                })
-                .collect()
-        })
-        .collect();
-
-    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
-    for batch in results {
-        filtered_lines.extend(batch);
-    }
-
-    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
-
-    let output = filtered_lines
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    Ok(output)
-}
-
-pub fn tasks_grep_multi_tag(
-    config: &AgendaConfig,
-    tags: &[String],
-    excluded: Option<&HashSet<String>>,
-) -> Result<String, Box<dyn Error>> {
+/// Pattern matching any non-excluded state tag OR any of the given tags.
+/// Used as the rg candidate pattern for tag-filtered greps.
+pub fn pattern_get_tags(tags: &[String], excluded: Option<&HashSet<String>>) -> String {
     let state_pattern = pattern_get(excluded);
     let tag_patterns: Vec<String> = tags.iter().map(|t| format!("#{}", t)).collect();
-    let tag_part = tag_patterns.join("|");
-    let combined_pattern = format!("{}|{}", state_pattern, tag_part);
-    let vault_str = config.vault_dir_string();
-
-    let output = Command::new("rg")
-        .args(["-H", "-n", "--multiline", &combined_pattern, "."])
-        .current_dir(&vault_str)
-        .output()?;
-
-    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|s| s.to_string())
-        .collect();
-
-    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
-        std::collections::HashMap::new();
-
-    for line in lines {
-        let parts: Vec<&str> = line.splitn(3, ':').collect();
-        if parts.len() >= 2 {
-            if let Some(filename) = parts.first() {
-                let relative_name = if filename.starts_with("./") {
-                    &filename[2..]
-                } else {
-                    filename
-                };
-                if let Some(line_nr_str) = parts.get(1) {
-                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
-                        let content = parts.get(2).map(|s| s.to_string());
-                        lines_by_file
-                            .entry(relative_name.to_string())
-                            .or_default()
-                            .push((line_nr, content.unwrap_or_default()));
-                    }
-                }
-            }
-        }
-    }
-
-    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
-
-    let results: Vec<Vec<(usize, String)>> = tasks_by_file
-        .par_iter()
-        .map(|(filename, tasks)| {
-            let full_path = Path::new(&vault_str).join(filename);
-            let (backlink_start_line, file_content) =
-                if let Ok(content) = std::fs::read_to_string(&full_path) {
-                    let bl_start = content
-                        .lines()
-                        .enumerate()
-                        .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
-                        .map(|(i, _)| i + 1);
-                    (bl_start, Some(content))
-                } else {
-                    (None, None)
-                };
-
-            tasks
-                .iter()
-                .filter_map(|(line_nr, content)| {
-                    let include = match backlink_start_line {
-                        Some(bl_start) => *line_nr < bl_start,
-                        None => true,
-                    };
-                    if !include {
-                        return None;
-                    }
-
-                    let line_content = file_content
-                        .as_ref()
-                        .and_then(|c| c.lines().nth(*line_nr - 1));
-
-                    if let Some(line) = line_content {
-                        let has_any_tag = tag_patterns.iter().any(|tp| line.contains(tp.as_str()));
-
-                        let has_valid_state = TASK_STATES
-                            .iter()
-                            .filter(|s| {
-                                if let Some(ex) = excluded {
-                                    !ex.contains(**s)
-                                } else {
-                                    true
-                                }
-                            })
-                            .any(|s| line.contains(&format!("#{}", s)));
-
-                        let has_excluded_state = TASK_STATES
-                            .iter()
-                            .filter(|s| {
-                                if let Some(ex) = excluded {
-                                    ex.contains(**s)
-                                } else {
-                                    false
-                                }
-                            })
-                            .any(|s| line.contains(&format!("#{}", s)));
-
-                        if has_any_tag && has_valid_state && !has_excluded_state {
-                            return Some((
-                                *line_nr,
-                                format!("{}:{}:{}", filename, line_nr, content),
-                            ));
-                        }
-                    }
-                    None
-                })
-                .collect()
-        })
-        .collect();
-
-    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
-    for batch in results {
-        filtered_lines.extend(batch);
-    }
-
-    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
-
-    let output = filtered_lines
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    Ok(output)
+    format!("{}|{}", state_pattern, tag_patterns.join("|"))
 }
 
-pub fn tasks_grep(
-    config: &AgendaConfig,
-    excluded: Option<&HashSet<String>>,
-) -> Result<String, Box<dyn Error>> {
-    let pattern = pattern_get(excluded);
-    let vault_str = config.vault_dir_string();
-
-    let output = Command::new("rg")
-        .args(["-H", "-n", "--multiline", &pattern, "."])
-        .current_dir(&vault_str)
-        .output()?;
-
-    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|s| s.to_string())
-        .collect();
-
-    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
-        std::collections::HashMap::new();
-
-    for line in lines {
-        let parts: Vec<&str> = line.splitn(3, ':').collect();
-        if parts.len() >= 2 {
-            if let Some(filename) = parts.first() {
-                let relative_name = if filename.starts_with("./") {
-                    &filename[2..]
-                } else {
-                    filename
-                };
-                if let Some(line_nr_str) = parts.get(1) {
-                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
-                        let content = parts.get(2).map(|s| s.to_string());
-                        lines_by_file
-                            .entry(relative_name.to_string())
-                            .or_default()
-                            .push((line_nr, content.unwrap_or_default()));
-                    }
-                }
-            }
-        }
-    }
-
-    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
-
-    let vault_str = config.vault_dir_string();
-    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
-
-    let results: Vec<Vec<(usize, String)>> = tasks_by_file
-        .par_iter()
-        .map(|(filename, tasks)| {
-            let full_path = Path::new(&vault_str).join(filename);
-            let backlink_start_line = if let Ok(content) = std::fs::read_to_string(&full_path) {
-                content
-                    .lines()
-                    .enumerate()
-                    .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
-                    .map(|(i, _)| i + 1)
-            } else {
-                None
-            };
-
-            tasks
-                .iter()
-                .filter_map(|(line_nr, content)| {
-                    let include = match backlink_start_line {
-                        Some(bl_start) => *line_nr < bl_start,
-                        None => true,
-                    };
-                    if include {
-                        Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        })
-        .collect();
-
-    for batch in results {
-        filtered_lines.extend(batch);
-    }
-
-    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
-
-    let output = filtered_lines
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    Ok(output)
-}
-
-/// Greps an arbitrary pattern, keeping every matched line that is a task line.
-/// Used for queries whose candidate set is a union of several patterns (an `OR`),
-/// where no single-purpose grep above can express the whole candidate set.
-pub fn tasks_grep_regex(config: &AgendaConfig, pattern: &str) -> Result<String, Box<dyn Error>> {
-    let vault_str = config.vault_dir_string();
-
-    let output = Command::new("rg")
-        .args(["-H", "-n", "--multiline", pattern, "."])
-        .current_dir(&vault_str)
-        .output()?;
-
-    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|s| s.to_string())
-        .collect();
-
-    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
-        std::collections::HashMap::new();
-
-    for line in lines {
-        let parts: Vec<&str> = line.splitn(3, ':').collect();
-        if parts.len() >= 2 {
-            if let Some(filename) = parts.first() {
-                let relative_name = if filename.starts_with("./") {
-                    &filename[2..]
-                } else {
-                    filename
-                };
-                if let Some(line_nr_str) = parts.get(1) {
-                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
-                        let content = parts.get(2).map(|s| s.to_string());
-                        lines_by_file
-                            .entry(relative_name.to_string())
-                            .or_default()
-                            .push((line_nr, content.unwrap_or_default()));
-                    }
-                }
-            }
-        }
-    }
-
-    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
-
-    let vault_str = config.vault_dir_string();
-    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
-
-    let results: Vec<Vec<(usize, String)>> = tasks_by_file
-        .par_iter()
-        .map(|(filename, tasks)| {
-            let full_path = Path::new(&vault_str).join(filename);
-            let (backlink_start_line, file_content) =
-                if let Ok(content) = std::fs::read_to_string(&full_path) {
-                    let bl_start = content
-                        .lines()
-                        .enumerate()
-                        .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
-                        .map(|(i, _)| i + 1);
-                    (bl_start, Some(content))
-                } else {
-                    (None, None)
-                };
-
-            tasks
-                .iter()
-                .filter_map(|(line_nr, content)| {
-                    let include = match backlink_start_line {
-                        Some(bl_start) => *line_nr < bl_start,
-                        None => true,
-                    };
-                    if !include {
-                        return None;
-                    }
-
-                    let line_content = file_content
-                        .as_ref()
-                        .and_then(|c| c.lines().nth(*line_nr - 1));
-
-                    if let Some(line) = line_content {
-                        let has_valid_state = TASK_STATES
-                            .iter()
-                            .any(|s| line.contains(&format!("#{}", s)));
-
-                        if !has_valid_state {
-                            return None;
-                        }
-                    }
-
-                    Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
-                })
-                .collect()
-        })
-        .collect();
-
-    for batch in results {
-        filtered_lines.extend(batch);
-    }
-
-    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
-
-    let output = filtered_lines
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    Ok(output)
-}
-
-pub fn tasks_grep_property(
-    config: &AgendaConfig,
-    property: &str,
-) -> Result<String, Box<dyn Error>> {
-    let pattern = if property.contains('=') {
-        let parts: Vec<&str> = property.splitn(2, '=').collect();
-        let key = parts[0];
-        let value = parts[1];
+/// Pattern matching a `@key(value)` annotation. `property` is either a bare
+/// key (any value matches) or `key=value` (the value must match, ignoring a
+/// trailing `T...` time component on date values).
+pub fn pattern_get_property(property: &str) -> String {
+    if let Some((key, value)) = property.split_once('=') {
         format!(
             r"@{}\({}(?:T[^)]*)?\)",
             regex::escape(key),
@@ -630,88 +77,138 @@ pub fn tasks_grep_property(
         )
     } else {
         format!("@{}\\([^)]+\\)", regex::escape(property))
-    };
+    }
+}
+
+/// What a matched line must satisfy, beyond the rg pattern itself, to be kept.
+/// Callers describe the intention; `grep_task_lines` owns the mechanics.
+enum LineCheck {
+    /// The rg pattern alone is exact — keep every match.
+    PatternOnly,
+    /// Keep only lines carrying a state tag (i.e. actual task lines).
+    /// Used when the pattern can also match non-task lines (properties, unions).
+    TaskLine,
+    /// Keep only task lines carrying at least one of the tags, with a state
+    /// that is not in the excluded set.
+    TaggedTaskLine {
+        tags: Vec<String>,
+        excluded: Option<HashSet<String>>,
+    },
+}
+
+fn line_has_any_state(line: &str) -> bool {
+    TASK_STATES.iter().any(|s| line.contains(&format!("#{}", s)))
+}
+
+fn line_check_passes(check: &LineCheck, line: Option<&str>) -> bool {
+    match check {
+        LineCheck::PatternOnly => true,
+        LineCheck::TaskLine => match line {
+            // If the file can't be re-read, trust the original rg match.
+            None => true,
+            Some(line) => line_has_any_state(line),
+        },
+        LineCheck::TaggedTaskLine { tags, excluded } => {
+            let Some(line) = line else { return false };
+
+            let has_tag = tags.iter().any(|t| line.contains(&format!("#{}", t)));
+
+            let has_valid_state = TASK_STATES
+                .iter()
+                .filter(|s| match excluded {
+                    Some(ex) => !ex.contains(**s),
+                    None => true,
+                })
+                .any(|s| line.contains(&format!("#{}", s)));
+
+            let has_excluded_state = TASK_STATES
+                .iter()
+                .filter(|s| match excluded {
+                    Some(ex) => ex.contains(**s),
+                    None => false,
+                })
+                .any(|s| line.contains(&format!("#{}", s)));
+
+            has_tag && has_valid_state && !has_excluded_state
+        }
+    }
+}
+
+/// Parses rg's `file:line:content` output into per-file `(line_nr, content)` lists.
+fn group_matches_by_file(rg_stdout: &str) -> HashMap<String, Vec<(usize, String)>> {
+    let mut by_file: HashMap<String, Vec<(usize, String)>> = HashMap::new();
+
+    for line in rg_stdout.lines() {
+        let mut parts = line.splitn(3, ':');
+        let (Some(filename), Some(line_nr_str)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let Ok(line_nr) = line_nr_str.parse::<usize>() else {
+            continue;
+        };
+        let filename = filename.strip_prefix("./").unwrap_or(filename);
+        let content = parts.next().unwrap_or("").to_string();
+        by_file
+            .entry(filename.to_string())
+            .or_default()
+            .push((line_nr, content));
+    }
+
+    by_file
+}
+
+/// The single grep engine behind every `tasks_grep*` function: runs rg over
+/// the vault, drops matches inside backlinks sections, applies the line check,
+/// and returns matches as `file:line:content` lines.
+fn grep_task_lines(
+    config: &AgendaConfig,
+    pattern: &str,
+    check: &LineCheck,
+) -> Result<String, Box<dyn Error>> {
     let vault_str = config.vault_dir_string();
 
     let output = Command::new("rg")
-        .args(["-H", "-n", "--multiline", &pattern, "."])
+        .args(["-H", "-n", "--multiline", pattern, "."])
         .current_dir(&vault_str)
         .output()?;
 
-    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|s| s.to_string())
-        .collect();
+    let matches_by_file: Vec<(String, Vec<(usize, String)>)> =
+        group_matches_by_file(&String::from_utf8_lossy(&output.stdout))
+            .into_iter()
+            .collect();
 
-    let mut lines_by_file: std::collections::HashMap<String, Vec<(usize, String)>> =
-        std::collections::HashMap::new();
-
-    for line in lines {
-        let parts: Vec<&str> = line.splitn(3, ':').collect();
-        if parts.len() >= 2 {
-            if let Some(filename) = parts.first() {
-                let relative_name = if filename.starts_with("./") {
-                    &filename[2..]
-                } else {
-                    filename
-                };
-                if let Some(line_nr_str) = parts.get(1) {
-                    if let Ok(line_nr) = line_nr_str.parse::<usize>() {
-                        let content = parts.get(2).map(|s| s.to_string());
-                        lines_by_file
-                            .entry(relative_name.to_string())
-                            .or_default()
-                            .push((line_nr, content.unwrap_or_default()));
-                    }
-                }
-            }
-        }
-    }
-
-    let mut filtered_lines: Vec<(usize, String)> = Vec::new();
-
-    let vault_str = config.vault_dir_string();
-    let tasks_by_file: Vec<(String, Vec<(usize, String)>)> = lines_by_file.into_iter().collect();
-
-    let results: Vec<Vec<(usize, String)>> = tasks_by_file
+    let kept_per_file: Vec<Vec<(usize, String)>> = matches_by_file
         .par_iter()
-        .map(|(filename, tasks)| {
+        .map(|(filename, matches)| {
             let full_path = Path::new(&vault_str).join(filename);
-            let (backlink_start_line, file_content) =
-                if let Ok(content) = std::fs::read_to_string(&full_path) {
+            let (backlink_start_line, file_content) = match std::fs::read_to_string(&full_path) {
+                Ok(content) => {
                     let bl_start = content
                         .lines()
                         .enumerate()
-                        .find(|(_, l)| l.contains("<!-- BACKLINKS:START -->"))
+                        .find(|(_, l)| l.contains(BACKLINKS_START_MARKER))
                         .map(|(i, _)| i + 1);
                     (bl_start, Some(content))
-                } else {
-                    (None, None)
-                };
+                }
+                Err(_) => (None, None),
+            };
 
-            tasks
+            matches
                 .iter()
                 .filter_map(|(line_nr, content)| {
-                    let include = match backlink_start_line {
-                        Some(bl_start) => *line_nr < bl_start,
-                        None => true,
+                    let in_backlinks = match backlink_start_line {
+                        Some(bl_start) => *line_nr >= bl_start,
+                        None => false,
                     };
-                    if !include {
+                    if in_backlinks {
                         return None;
                     }
 
-                    let line_content = file_content
+                    let line = file_content
                         .as_ref()
                         .and_then(|c| c.lines().nth(*line_nr - 1));
-
-                    if let Some(line) = line_content {
-                        let has_valid_state = TASK_STATES
-                            .iter()
-                            .any(|s| line.contains(&format!("#{}", s)));
-
-                        if !has_valid_state {
-                            return None;
-                        }
+                    if !line_check_passes(check, line) {
+                        return None;
                     }
 
                     Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
@@ -720,19 +217,69 @@ pub fn tasks_grep_property(
         })
         .collect();
 
-    for batch in results {
-        filtered_lines.extend(batch);
-    }
+    let mut kept: Vec<(usize, String)> = kept_per_file.into_iter().flatten().collect();
+    kept.sort_by_key(|(line_nr, _)| *line_nr);
 
-    filtered_lines.sort_by_key(|(line_nr, _)| *line_nr);
-
-    let output = filtered_lines
+    Ok(kept
         .into_iter()
         .map(|(_, s)| s)
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n"))
+}
 
-    Ok(output)
+/// Greps all task lines, optionally excluding some states.
+pub fn tasks_grep(
+    config: &AgendaConfig,
+    excluded: Option<&HashSet<String>>,
+) -> Result<String, Box<dyn Error>> {
+    grep_task_lines(config, &pattern_get(excluded), &LineCheck::PatternOnly)
+}
+
+/// Greps only task lines whose state is in the included set.
+pub fn tasks_grep_include(
+    config: &AgendaConfig,
+    included: &HashSet<String>,
+) -> Result<String, Box<dyn Error>> {
+    grep_task_lines(config, &pattern_get_include(included), &LineCheck::PatternOnly)
+}
+
+/// Greps task lines carrying the given tag (and a non-excluded state).
+pub fn tasks_grep_tag(
+    config: &AgendaConfig,
+    tag: &str,
+    excluded: Option<&HashSet<String>>,
+) -> Result<String, Box<dyn Error>> {
+    tasks_grep_multi_tag(config, &[tag.to_string()], excluded)
+}
+
+/// Greps task lines carrying any of the given tags (and a non-excluded state).
+pub fn tasks_grep_multi_tag(
+    config: &AgendaConfig,
+    tags: &[String],
+    excluded: Option<&HashSet<String>>,
+) -> Result<String, Box<dyn Error>> {
+    let pattern = pattern_get_tags(tags, excluded);
+    let check = LineCheck::TaggedTaskLine {
+        tags: tags.to_vec(),
+        excluded: excluded.cloned(),
+    };
+    grep_task_lines(config, &pattern, &check)
+}
+
+/// Greps an arbitrary pattern, keeping every matched line that is a task line.
+/// Used for queries whose candidate set is a union of several patterns (an `OR`),
+/// where no single-purpose grep above can express the whole candidate set.
+pub fn tasks_grep_regex(config: &AgendaConfig, pattern: &str) -> Result<String, Box<dyn Error>> {
+    grep_task_lines(config, pattern, &LineCheck::TaskLine)
+}
+
+/// Greps task lines carrying a `@property(...)` annotation; `property` is a
+/// bare key or `key=value` (see `pattern_get_property`).
+pub fn tasks_grep_property(
+    config: &AgendaConfig,
+    property: &str,
+) -> Result<String, Box<dyn Error>> {
+    grep_task_lines(config, &pattern_get_property(property), &LineCheck::TaskLine)
 }
 
 #[cfg(test)]

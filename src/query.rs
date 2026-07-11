@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::grep::{pattern_get, pattern_get_include};
+use crate::grep::{pattern_get, pattern_get_include, pattern_get_property, pattern_get_tags};
 use crate::task::Task;
 use serde::Serialize;
 
@@ -548,34 +548,11 @@ pub fn strategy_regex(strategy: &GrepStrategy) -> String {
             let excluded: HashSet<String> = HashSet::new();
             pattern_get(Some(&excluded))
         }
-        GrepStrategy::Tag { tag } => {
-            let excluded: HashSet<String> = HashSet::new();
-            let state_pattern = pattern_get(Some(&excluded));
-            let tag_pattern = format!("#{}", tag);
-            format!("{}|{}", state_pattern, tag_pattern)
-        }
-        GrepStrategy::MultiTag { tags } => {
-            let excluded: HashSet<String> = HashSet::new();
-            let state_pattern = pattern_get(Some(&excluded));
-            let tag_patterns: Vec<String> = tags.iter().map(|t| format!("#{}", t)).collect();
-            format!("{}|{}", state_pattern, tag_patterns.join("|"))
-        }
+        GrepStrategy::Tag { tag } => pattern_get_tags(&[tag.clone()], None),
+        GrepStrategy::MultiTag { tags } => pattern_get_tags(tags, None),
         GrepStrategy::IncludeState { states } => pattern_get_include(states),
         GrepStrategy::ExcludeState { exclude } => pattern_get(Some(exclude)),
-        GrepStrategy::Property { property } => {
-            if property.contains('=') {
-                let parts: Vec<&str> = property.splitn(2, '=').collect();
-                let key = parts[0];
-                let value = parts[1];
-                format!(
-                    r"@{}\({}(?:T[^)]*)?\)",
-                    regex::escape(key),
-                    regex::escape(value)
-                )
-            } else {
-                format!("@{}\\([^)]+\\)", regex::escape(property))
-            }
-        }
+        GrepStrategy::Property { property } => pattern_get_property(property),
         GrepStrategy::Union { strategies } => strategies
             .iter()
             .map(strategy_regex)
