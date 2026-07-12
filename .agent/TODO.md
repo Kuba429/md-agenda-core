@@ -43,20 +43,4 @@ turns out wrong — a wrong one is worse than none.
 
 - _(none)_
 
-## Done (2026-07-12)
 
-- Removed `src/integration_tests_DEP.rs` (1222 lines) and `test-vault-DEP/` (300K). No `mod` declaration referenced the file, so it never compiled or ran — dead weight superseded by `integration_tests.rs` / `test-vault`, which the user had already confirmed.
-
-## Done (2026-07-11, refactor pass)
-
-- Collapsed the six ~100-line near-identical `tasks_grep*` functions in `grep.rs` into one `grep_task_lines` engine + a `LineCheck` intent enum; public signatures unchanged.
-- Routed all task file access in `task.rs` through `TaskFileRef` (load + bounds-check + write); deduped parent search, child scanning (`scan_direct_child_lines`), task-line rendering (`task_line_render`), and subtask insert-position logic.
-- Reimplemented `--parent-of` (was neutered at `cli.rs:145`) via `task_parent_get`; added `parent-of-basic` scenario + 3 integration tests.
-- Migrated `cli.rs` off deprecated `load_tasks_with_filter` (deleted) onto `GrepStrategy`-based `load_tasks_for_query`; flag filters map to a strategy via `TaskFilters::strategy()`.
-- Bundled the six `get` filter flags into `TaskFilters` with one `apply()`; moved `include_children`/`include_ancestors` tree-building out of `cli.rs` into `task.rs` (`tasks_resolve_trees`, `tasks_attach_ancestors`).
-- Config-driven: `capture_file`, `default_state`, `subtask_indent` added to `AgendaConfig`.
-- Fixed: `task_add` with a parent resolved the file relative to cwd instead of the vault dir.
-- Fixed: `add` subcommand panicked — `--title` and `--task-id` both declared short flag `-t`.
-- Fixed: regex `Lazy` statics were `pub const`, recompiling every regex on each use; now `static` (test suite 25s → 0.5s).
-- Updated `README.md`: states list includes `ARCHIVED`; `task_parent_get` signature.
-- Removed dead `utils.rs`.
