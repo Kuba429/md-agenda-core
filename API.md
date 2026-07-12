@@ -31,8 +31,11 @@ agenda-core get [FLAGS]
 | `--sort <CRITERIA>...` | Sort by criteria (`state`, `scheduled`, `priority`, etc.) |
 | `--include-children` | Include all children of matched tasks (full recursive subtree, deduplicated) |
 | `--include-ancestors` | Build ancestor path from matched task to root (currently no-op) |
+| `--include-body` | Populate each task's `body` (otherwise `""` on filtered gets) |
 | `--query <QUERY>` | Complex filter expression (see below) |
 | `--query-debug <QUERY>` | Debug query: returns AST, strategy, and regex as JSON |
+
+**`--include-body`** — Filtered `get` leaves `body` empty by default (only `--task-id` returns it). This flag parses the indented lines beneath each matched task into its `body`, dedented to the shallowest one.
 
 ```bash
 agenda-core get                                    # all tasks
@@ -44,6 +47,7 @@ agenda-core get --state TODO --tag urgent          # combine filters
 agenda-core get --title "review" --tag urgent      # combine filters
 agenda-core get --tag bug --include-children       # bug tasks with full subtrees
 agenda-core get --tag bug --include-ancestors      # bug tasks (ancestors currently no-op)
+agenda-core get --tag bug --include-body           # bug tasks with their body text
 agenda-core get --query "tag:foo AND property:priority=high"  # complex query
 agenda-core get --parent "agenda.md:5"                        # direct children of task
 agenda-core get --parent "agenda.md:5" --tag bug             # children with tag bug
