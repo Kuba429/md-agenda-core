@@ -726,6 +726,101 @@ mod include_body {
 }
 
 #[cfg(test)]
+mod body_blank_lines {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::repository::MarkdownTaskRepository;
+    use crate::task::task_set_fields;
+
+    fn load() -> Vec<crate::task::Task> {
+        let config = AgendaConfig::new(vault_path("body-blank-lines"));
+        let repo = MarkdownTaskRepository::new(config);
+        repo.load_all_tasks(true).unwrap()
+    }
+
+    #[test]
+    fn test_blank_line_inside_body_is_kept() {
+        let tasks = load();
+        let task = tasks
+            .iter()
+            .find(|t| t.title == "paragraphed task")
+            .unwrap();
+        assert_eq!(task.body, "first paragraph\n\nsecond paragraph");
+    }
+
+    #[test]
+    fn test_trailing_blank_line_is_not_body() {
+        let tasks = load();
+        let task = tasks.iter().find(|t| t.title == "next task").unwrap();
+        assert_eq!(task.body, "its body");
+    }
+
+    #[test]
+    fn test_set_body_drains_across_blank_lines() {
+        let vault = vault_path("body-blank-lines");
+        let tasks_file = vault.join("tasks.md");
+        let original = std::fs::read_to_string(&tasks_file).unwrap();
+
+        let config = AgendaConfig::new(vault);
+        // The paragraphed task, whose body spans a blank line.
+        let result = task_set_fields(
+            &config,
+            "tasks.md:1",
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            Some("replaced"),
+        )
+        .unwrap();
+
+        assert_eq!(result.body, "replaced");
+
+        // The old body (both paragraphs and the blank between them) is gone —
+        // no orphaned "second paragraph" left behind — and the next task is
+        // still intact directly below.
+        let written = std::fs::read_to_string(&tasks_file).unwrap();
+        assert!(!written.contains("second paragraph"), "{}", written);
+        assert!(!written.contains("first paragraph"), "{}", written);
+        assert!(written.contains("* #TODO next task"), "{}", written);
+
+        std::fs::write(&tasks_file, original).unwrap();
+    }
+
+    #[test]
+    fn test_set_body_roundtrips_blank_lines() {
+        let vault = vault_path("body-blank-lines");
+        let tasks_file = vault.join("tasks.md");
+        let original = std::fs::read_to_string(&tasks_file).unwrap();
+
+        let config = AgendaConfig::new(vault);
+        task_set_fields(
+            &config,
+            "tasks.md:1",
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            Some("para one\n\npara two"),
+        )
+        .unwrap();
+
+        let tasks = load();
+        let task = tasks
+            .iter()
+            .find(|t| t.title == "paragraphed task")
+            .unwrap();
+        assert_eq!(task.body, "para one\n\npara two");
+
+        std::fs::write(&tasks_file, original).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod include_ancestors {
     use super::scenarios::*;
     use crate::cli::{handle_get_filtered_tasks, TaskFilters};

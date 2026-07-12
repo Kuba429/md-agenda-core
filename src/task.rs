@@ -190,6 +190,37 @@ pub fn compute_line_indent(line: &str) -> usize {
     indent
 }
 
+/// Index one past the last line of the body that starts at `body_start`
+/// (0-based, the line after the task line).
+///
+/// A blank line does not end a body — a body may be paragraphed — but only if
+/// indented content follows it. Trailing blank lines belong to the file, not
+/// the task, so they are excluded. Both the reader (`parse_task_body`) and the
+/// writer (`task_set_fields`) must agree on this or a `--body` write would
+/// leave orphaned lines behind.
+pub fn body_end(file_lines: &[String], body_start: usize, task_indent: usize) -> usize {
+    let mut end = body_start;
+    let mut i = body_start;
+
+    while i < file_lines.len() {
+        let line = &file_lines[i];
+
+        if line.trim().is_empty() {
+            i += 1;
+            continue;
+        }
+
+        if compute_line_indent(line) <= task_indent {
+            break;
+        }
+
+        i += 1;
+        end = i;
+    }
+
+    end
+}
+
 pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
     let line_nr = task_line_get(task_id);
     if line_nr == 0 || line_nr > file_lines.len() {
@@ -199,31 +230,27 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
     let task_line = &file_lines[line_nr - 1];
     let task_indent = compute_line_indent(task_line);
 
-    let mut raw_lines: Vec<(usize, &String)> = Vec::new();
-    let mut i = line_nr;
-
-    while i < file_lines.len() {
-        let line = &file_lines[i];
-        let line_indent = compute_line_indent(line);
-
-        if line_indent <= task_indent {
-            break;
-        }
-
-        raw_lines.push((line_indent, line));
-        i += 1;
-    }
+    let end = body_end(file_lines, line_nr, task_indent);
+    let raw_lines = &file_lines[line_nr..end];
 
     if raw_lines.is_empty() {
         return String::new();
     }
 
-    let min_indent = raw_lines.iter().map(|(ind, _)| *ind).min().unwrap_or(0);
+    // Blank lines carry no indent and must not drag the dedent down to zero.
+    let min_indent = raw_lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| compute_line_indent(line))
+        .min()
+        .unwrap_or(0);
 
     raw_lines
-        .into_iter()
-        .map(|(_, line)| {
-            if min_indent > 0 && line.len() >= min_indent {
+        .iter()
+        .map(|line| {
+            if line.trim().is_empty() {
+                String::new()
+            } else if min_indent > 0 && line.len() >= min_indent {
                 line[min_indent..].to_string()
             } else {
                 line.clone()
@@ -737,14 +764,7 @@ pub fn task_set_fields(
     if let Some(body_content) = body {
         let body_indent_base = task_indent + config.tab_width as usize;
         let body_start = file.line_nr;
-        let mut body_end = body_start;
-        while body_end < file.lines.len() {
-            let line_indent = compute_line_indent(&file.lines[body_end]);
-            if line_indent <= task_indent {
-                break;
-            }
-            body_end += 1;
-        }
+        let body_end = body_end(&file.lines, body_start, task_indent);
         if body_end > body_start {
             file.lines.drain(body_start..body_end);
         }
