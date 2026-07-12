@@ -1,5 +1,6 @@
 use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
+use crate::date::resolve_date;
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
 use crate::query::{analyze_query, parse_and_filter, parse_query, strategy_regex, GrepStrategy};
@@ -123,6 +124,13 @@ pub enum Commands {
         property: Option<Vec<String>>,
         #[arg(long, num_args = 1..)]
         tag: Option<Vec<String>>,
+    },
+    /// Reads a written date expression ("next friday", "today+3") as a date.
+    /// Touches no vault.
+    Date {
+        // allow_hyphen_values: an expression may open with one ("-1 day").
+        #[arg(long, allow_hyphen_values = true)]
+        expr: String,
     },
 }
 
@@ -435,6 +443,13 @@ fn handle_capture(
     }
 }
 
+/// A `date` that does not resolve answers `"date": null` rather than erroring:
+/// the caller's fallback is to keep what the user typed, which is an outcome,
+/// not a failure.
+fn handle_date(expr: &str) -> Value {
+    json!({"code": 200, "input": expr, "date": resolve_date(expr)})
+}
+
 pub fn get_output() -> Value {
     let args = Args::parse();
     let config = AgendaConfig::new(get_vault_dir(&args));
@@ -531,5 +546,6 @@ pub fn get_output() -> Value {
             property,
             tag,
         } => handle_capture(&config, title, target.as_deref(), state.as_deref(), property, tag),
+        Commands::Date { expr } => handle_date(expr),
     }
 }
