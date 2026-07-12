@@ -69,3 +69,14 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
 ### Lesson
 
 - The two-phase query design means flag-based filtering only needs a *superset* grep: `TaskFilters::apply` re-checks everything precisely in memory, so `TaskFilters::strategy()` can pick any single narrowing strategy (include-states beats tag beats property beats exclude) without correctness risk. This is what made deleting `load_tasks_with_filter` safe.
+
+## 2026-07-12 — How the backlog is kept
+
+### Decision
+
+- **Every TODO item carries `@effort(S|M|L)` and `@priority(high|med|low)`**, in the app's own property syntax. `S` is under an hour, `M` a session, `L` spans sessions or crosses the `core`/`web` boundary; `high` is user-facing or blocking, `low` is hygiene. `web/frontend/.agent/TODO.md` follows the same convention, and its `LOG.md` carries the reasoning.
+- Done work leaves the backlog for `## Done`, one line each: the outcome is kept, the plan that produced it is not.
+
+### Lesson
+
+- "Pick the easiest task with the greatest impact" cannot be answered unless the two numbers are written down. Without them each session re-argues the ordering and picks whatever is freshest rather than whatever is worth most. The estimates need not be good — they need to be *recorded*, and corrected in place when wrong.

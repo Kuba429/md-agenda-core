@@ -1,28 +1,51 @@
 # TODO
 
+Every item carries `@effort(S|M|L)` and `@priority(high|med|low)`, in the app's
+own property syntax, so that "what next" is decided against something written
+down rather than re-argued each session.
+
+- **effort** — `S` under an hour · `M` a session · `L` spans sessions, or crosses
+  the `core`/`web` boundary.
+- **priority** — `high` user-facing or blocking · `med` worth doing · `low`
+  hygiene.
+
+Pick by the ratio, not by what is freshest. Correct an estimate in place when it
+turns out wrong — a wrong one is worse than none.
+
 ## In Progress
 
-- _(none yet)_
+- _(none)_
 
 ## Planned
 
-- Make `compute_line_indent`'s tab width configurable — it still hardcodes tab = 2 spaces (`task.rs`), and `AgendaConfig` now carries both `tab_width` (4, body rendering) and `subtask_indent` (2, new subtasks). Unify the three; see the TODO in `config.rs`.
-    - where possible, infer tab width from the file that the task is in
-    - follow tab width used in this file
-        - otherwise, fallback to config defined
-- Fold `collect_backlinks_using_index` into `collect_backlinks_using_index_with_duplicates` (or drop it) — only tests call the non-duplicates variant; see the TODO in `backlinks.rs`.
-- Make `tasks_sort`'s default criteria (`scheduled`, `priority`) config-driven — currently hardcoded in `task.rs`; blocked on `tasks_sort` not taking a config parameter (signature ripples into tests and callers).
-- Remove `src/integration_tests_DEP.rs` and `test-vault-DEP/` if they're confirmed superseded by `integration_tests.rs`/`test-vault` (currently unclear whether they're dead weight or a reference kept intentionally — confirm with the user before deleting).
-    - user: they are dead weight - remove them 
-- `TaskRepository::save_tasks` is a no-op stub — implement or remove once a caller needs whole-vault writes.
+- **Unify the three notions of indent width** @effort(M) @priority(med)
+  - `compute_line_indent` hardcodes tab = 2 spaces (`task.rs`), while `AgendaConfig` carries both `tab_width` (4, body rendering) and `subtask_indent` (2, new subtasks). See the TODO in `config.rs`.
+  - Prefer inferring the width from the file the task lives in and following that file's own convention; fall back to the config only when the file says nothing.
+
+- **Natural-language date resolution** @effort(L) @priority(med)
+  - A `date` subcommand (`agenda-core date --expr "next friday"`): pass `2025-09-29` / `2025-09-29T15:49` through unchanged, resolve `today` / `today+3` / `today-7` natively, otherwise shell out to GNU `date -d` (argv, never a shell string). Answer `{ input, date }`, with `date: null` when it does not resolve — a null is a normal answer here, not an error.
+  - This is half a feature: the frontend drives it, and the full plan is in `web/frontend/.agent/TODO.md` item 2.
+
+- **Make `tasks_sort`'s default criteria config-driven** @effort(M) @priority(low)
+  - `scheduled`, `priority` are hardcoded in `task.rs`. Blocked on `tasks_sort` not taking a config parameter — the signature ripples into tests and callers.
+
+- **Fold `collect_backlinks_using_index` into the `_with_duplicates` variant** @effort(S) @priority(low)
+  - Only tests call the non-duplicates one. See the TODO in `backlinks.rs`.
+
+- **`TaskRepository::save_tasks` is a no-op stub** @effort(S) @priority(low)
+  - Implement it, or remove it, once a caller actually needs whole-vault writes.
 
 ## Ideas
 
-- _(none yet)_
+- _(none)_
 
 ## AI Suggestions
 
-- _(none yet)_
+- _(none)_
+
+## Done (2026-07-12)
+
+- Removed `src/integration_tests_DEP.rs` (1222 lines) and `test-vault-DEP/` (300K). No `mod` declaration referenced the file, so it never compiled or ran — dead weight superseded by `integration_tests.rs` / `test-vault`, which the user had already confirmed.
 
 ## Done (2026-07-11, refactor pass)
 
