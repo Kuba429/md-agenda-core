@@ -74,7 +74,7 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
 
 ### Decision
 
-- **Every TODO item carries `@effort(S|M|L)` and `@priority(high|med|low)`**, in the app's own property syntax. `S` is under an hour, `M` a session, `L` spans sessions or crosses the `core`/`web` boundary; `high` is user-facing or blocking, `low` is hygiene. `web/frontend/.agent/TODO.md` follows the same convention, and its `LOG.md` carries the reasoning.
+- **Every TODO item carries `@effort(low|medium|high)` and `@priority(A|B|C|D)`**, in the app's own property syntax. `low` is under an hour, `medium` a session, `high` spans sessions or crosses the `core`/`web` boundary; `A` is user-facing or blocking, `B` worth doing, `C` hygiene, `D` nice to have. The scales are different in kind on purpose — words for effort, letters for priority — so a line can never be misread as to which is which, and letters sort without a lookup table. `web/frontend/.agent/TODO.md` follows the same convention, and its `LOG.md` carries the reasoning.
 - Done work leaves the backlog for `## Done`, one line each: the outcome is kept, the plan that produced it is not.
 
 ### Lesson
