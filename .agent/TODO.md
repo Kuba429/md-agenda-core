@@ -7,9 +7,13 @@
 ## Planned
 
 - Make `compute_line_indent`'s tab width configurable — it still hardcodes tab = 2 spaces (`task.rs`), and `AgendaConfig` now carries both `tab_width` (4, body rendering) and `subtask_indent` (2, new subtasks). Unify the three; see the TODO in `config.rs`.
+    - where possible, infer tab width from the file that the task is in
+    - follow tab width used in this file
+        - otherwise, fallback to config defined
 - Fold `collect_backlinks_using_index` into `collect_backlinks_using_index_with_duplicates` (or drop it) — only tests call the non-duplicates variant; see the TODO in `backlinks.rs`.
 - Make `tasks_sort`'s default criteria (`scheduled`, `priority`) config-driven — currently hardcoded in `task.rs`; blocked on `tasks_sort` not taking a config parameter (signature ripples into tests and callers).
 - Remove `src/integration_tests_DEP.rs` and `test-vault-DEP/` if they're confirmed superseded by `integration_tests.rs`/`test-vault` (currently unclear whether they're dead weight or a reference kept intentionally — confirm with the user before deleting).
+    - user: they are dead weight - remove them 
 - `TaskRepository::save_tasks` is a no-op stub — implement or remove once a caller needs whole-vault writes.
 
 ## Ideas
