@@ -70,6 +70,8 @@ pub enum Commands {
         query: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         query_debug: Option<String>,
+        #[arg(long)]
+        include_body: bool,
     },
     Set {
         #[arg(short, long)]
@@ -288,6 +290,7 @@ pub(crate) fn handle_get_filtered_tasks(
     sort: &Option<Vec<String>>,
     include_children: bool,
     include_ancestors: bool,
+    include_body: bool,
 ) -> Value {
     let repo = MarkdownTaskRepository::new(config.clone());
 
@@ -304,8 +307,8 @@ pub(crate) fn handle_get_filtered_tasks(
     };
 
     let mut tasks = repo
-        .load_tasks_for_query(&strategy)
-        .or_else(|_| repo.load_all_tasks())
+        .load_tasks_for_query(&strategy, include_body)
+        .or_else(|_| repo.load_all_tasks(include_body))
         .unwrap_or_default();
 
     sort_or_default(&mut tasks, sort);
@@ -453,6 +456,7 @@ pub fn get_output() -> Value {
             include_ancestors,
             query,
             query_debug,
+            include_body,
         } => {
             let filters = TaskFilters {
                 state,
@@ -482,6 +486,7 @@ pub fn get_output() -> Value {
                     sort,
                     *include_children,
                     *include_ancestors,
+                    *include_body,
                 )
             }
         }

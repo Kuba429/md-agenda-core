@@ -1,6 +1,9 @@
 use crate::config::AgendaConfig;
 use crate::query::GrepStrategy;
-use crate::task::{compute_parent, task_get_from_lines, task_line_get, tasks_group_by_filename, Task};
+use crate::task::{
+    compute_parent, parse_task_body, task_get_from_lines, task_line_get, tasks_group_by_filename,
+    Task,
+};
 use rayon::prelude::*;
 use std::collections::HashSet;
 
@@ -22,15 +25,19 @@ impl MarkdownTaskRepository {
         &self.config
     }
 
-    pub fn load_all_tasks(&self) -> Result<Vec<Task>, String> {
+    pub fn load_all_tasks(&self, include_body: bool) -> Result<Vec<Task>, String> {
         use crate::grep::tasks_grep;
 
         let excluded: HashSet<String> = HashSet::new();
         let rg_result = tasks_grep(&self.config, Some(&excluded)).map_err(|e| e.to_string())?;
-        self.parse_task_ids(rg_result)
+        self.parse_task_ids(rg_result, include_body)
     }
 
-    pub fn load_tasks_for_query(&self, strategy: &GrepStrategy) -> Result<Vec<Task>, String> {
+    pub fn load_tasks_for_query(
+        &self,
+        strategy: &GrepStrategy,
+        include_body: bool,
+    ) -> Result<Vec<Task>, String> {
         use crate::grep::{tasks_grep, tasks_grep_include, tasks_grep_multi_tag, tasks_grep_property, tasks_grep_regex, tasks_grep_tag};
         use crate::query::strategy_regex;
 
@@ -59,10 +66,10 @@ impl MarkdownTaskRepository {
             }
         };
 
-        self.parse_task_ids(rg_result)
+        self.parse_task_ids(rg_result, include_body)
     }
 
-    fn parse_task_ids(&self, rg_result: String) -> Result<Vec<Task>, String> {
+    fn parse_task_ids(&self, rg_result: String, include_body: bool) -> Result<Vec<Task>, String> {
         use crate::fs_utils::file_lines_get_result;
 
         let task_ids: HashSet<String> = rg_result
@@ -102,6 +109,9 @@ impl MarkdownTaskRepository {
                     .filter_map(|t_id| {
                         let mut task = task_get_from_lines(t_id, &lines, &task_ids)?;
                         task.parent = compute_parent(t_id, &lines);
+                        if include_body {
+                            task.body = parse_task_body(t_id, &lines);
+                        }
                         Some(task)
                     })
                     .collect();
@@ -127,7 +137,7 @@ impl MarkdownTaskRepository {
 
 impl TaskRepository for MarkdownTaskRepository {
     fn load_tasks(&self) -> Result<Vec<Task>, String> {
-        self.load_all_tasks()
+        self.load_all_tasks(false)
     }
 
     fn save_tasks(&self, _tasks: &[Task]) -> Result<(), String> {

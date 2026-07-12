@@ -101,7 +101,7 @@ mod query_dsl {
     fn load_tasks() -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("query"));
         let repo = MarkdownTaskRepository::new(config);
-        repo.load_all_tasks().unwrap()
+        repo.load_all_tasks(false).unwrap()
     }
 
     fn count_by_title(tasks: &[crate::task::Task], title: &str) -> usize {
@@ -297,7 +297,7 @@ mod query_grep_strategy {
     fn load_via_strategy(strategy: &GrepStrategy) -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("query"));
         let repo = MarkdownTaskRepository::new(config);
-        repo.load_tasks_for_query(strategy).unwrap()
+        repo.load_tasks_for_query(strategy, false).unwrap()
     }
 
     fn count_by_title(tasks: &[crate::task::Task], title: &str) -> usize {
@@ -400,7 +400,7 @@ mod query_week_view {
         let config = AgendaConfig::new(vault_path("query-week"));
         let repo = MarkdownTaskRepository::new(config);
         let expr = parse_query(query).unwrap();
-        let tasks = repo.load_tasks_for_query(&analyze_query(&expr)).unwrap();
+        let tasks = repo.load_tasks_for_query(&analyze_query(&expr), false).unwrap();
         filter_tasks(&expr, &tasks)
     }
 
@@ -529,7 +529,7 @@ mod include_children {
     fn load_all(scenario: &str) -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path(scenario));
         let repo = MarkdownTaskRepository::new(config);
-        repo.load_all_tasks().unwrap()
+        repo.load_all_tasks(false).unwrap()
     }
 
     #[test]
@@ -693,6 +693,39 @@ mod task_set_body {
 }
 
 #[cfg(test)]
+mod include_body {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::repository::MarkdownTaskRepository;
+
+    fn load(include_body: bool) -> Vec<crate::task::Task> {
+        let config = AgendaConfig::new(vault_path("include-body"));
+        let repo = MarkdownTaskRepository::new(config);
+        repo.load_all_tasks(include_body).unwrap()
+    }
+
+    #[test]
+    fn test_include_body_populates_body() {
+        let tasks = load(true);
+        let with_body = tasks.iter().find(|t| t.title == "task with body").unwrap();
+        assert_eq!(with_body.body, "First body line\nSecond body line");
+
+        let without_body = tasks
+            .iter()
+            .find(|t| t.title == "task without body")
+            .unwrap();
+        assert_eq!(without_body.body, "");
+    }
+
+    #[test]
+    fn test_without_include_body_leaves_body_empty() {
+        let tasks = load(false);
+        let with_body = tasks.iter().find(|t| t.title == "task with body").unwrap();
+        assert_eq!(with_body.body, "");
+    }
+}
+
+#[cfg(test)]
 mod include_ancestors {
     use super::scenarios::*;
     use crate::cli::{handle_get_filtered_tasks, TaskFilters};
@@ -720,7 +753,7 @@ mod include_ancestors {
             title: &title,
             query: &query,
         };
-        let result = handle_get_filtered_tasks(&config, &filters, &None, include_children, true);
+        let result = handle_get_filtered_tasks(&config, &filters, &None, include_children, true, false);
         serde_json::from_value(result).unwrap()
     }
 
