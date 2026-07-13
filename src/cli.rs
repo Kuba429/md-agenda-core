@@ -61,7 +61,7 @@ pub enum Commands {
         state: Option<Vec<String>>,
         #[arg(long, num_args = 1..)]
         sort: Option<Vec<String>>,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         title: Option<String>,
         #[arg(long)]
         include_children: bool,
@@ -77,9 +77,12 @@ pub enum Commands {
     Set {
         #[arg(short, long)]
         id: Option<String>,
-        #[arg(short, long)]
+        // allow_hyphen_values: these carry raw markdown written by the user. A
+        // task line and most body lines open with the "- " bullet, so without
+        // this clap rejects the value as an unknown flag.
+        #[arg(short, long, allow_hyphen_values = true)]
         line: Option<String>,
-        #[arg(short, long)]
+        #[arg(short, long, allow_hyphen_values = true)]
         title: Option<String>,
         #[arg(short, long)]
         state: Option<String>,
@@ -91,11 +94,11 @@ pub enum Commands {
         remove_tags: bool,
         #[arg(long)]
         remove_properties: bool,
-        #[arg(short, long)]
+        #[arg(short, long, allow_hyphen_values = true)]
         body: Option<String>,
     },
     Add {
-        #[arg(short, long)]
+        #[arg(short, long, allow_hyphen_values = true)]
         title: String,
         // No short flag: '-t' already belongs to --title (clap panics on the collision).
         #[arg(long)]
@@ -114,7 +117,7 @@ pub enum Commands {
         target: Option<String>,
     },
     Capture {
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         title: String,
         #[arg(long)]
         target: Option<String>,

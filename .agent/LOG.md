@@ -2,6 +2,16 @@
 
 Durable project memory: decisions, lessons, discoveries, constraints, and wrong assumptions.
 
+## 2026-07-13
+
+### Lesson
+
+- **Any flag whose value is user-written markdown needs `allow_hyphen_values = true`.** Without it clap sees the leading `- ` of a bullet, decides the value is an unknown flag, and exits 2 with an empty stdout — *before* the subcommand runs. The caller gets no JSON at all, so every "the CLI reports errors as JSON on stdout" assumption downstream breaks and the error surfaces as a mystery.
+- This is why nvim's outline mode failed "only sometimes": `set --line`/`set --body` worked for a `*`-bulleted task and failed for a `-`-bulleted one. `--title` had it too (a title like `-5 degrees`), and `capture --title` was affected identically.
+- Now set on `Set::{line,title,body}`, `Add::title`, `Capture::title`, `Get::title` — joining `Date::expr`, which had it from the start.
+- **Deliberately *not* set on the `num_args = 1..` Vec flags** (`--property`, `--tag`): combining `allow_hyphen_values` with a multi-value arg makes clap swallow the *following flags* as values. There is a regression test (`cli_hyphen_values`) pinning both halves — that a `- ` value parses, and that a `--state` after it is still a flag.
+- Corollary: these bugs live in the clap *declaration*, so the scenario tests that call `task_set_fields` directly can never catch them. Testing a CLI contract means parsing argv (`Args::parse_from`).
+
 ## 2026-07-11
 
 ### Decision

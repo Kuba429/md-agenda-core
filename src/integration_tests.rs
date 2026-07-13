@@ -1083,3 +1083,57 @@ mod parent_of {
         assert!(task_parent_get(&config, "file.md:5").is_none());
     }
 }
+
+/// The values these flags carry are raw markdown typed by the user, and a
+/// markdown bullet opens with "- ". Without `allow_hyphen_values` clap reads
+/// that as an unknown flag and exits before the subcommand ever runs, so the
+/// caller sees an empty stdout rather than a JSON error. Outline mode sends a
+/// task's line and body on every save, which is how this surfaced.
+#[cfg(test)]
+mod cli_hyphen_values {
+    use crate::cli::{Args, Commands};
+    use clap::Parser;
+
+    #[test]
+    fn set_line_accepts_a_dash_bullet() {
+        let args = Args::parse_from(["agenda-core", "set", "--id", "f.md:1", "--line", "- #TODO t"]);
+
+        match args.command {
+            Commands::Set { line, .. } => assert_eq!(line.as_deref(), Some("- #TODO t")),
+            other => panic!("expected Set, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn set_body_accepts_a_dash_bulleted_body() {
+        let args = Args::parse_from(["agenda-core", "set", "--id", "f.md:1", "--body", "- one\n- two"]);
+
+        match args.command {
+            Commands::Set { body, .. } => assert_eq!(body.as_deref(), Some("- one\n- two")),
+            other => panic!("expected Set, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn capture_title_accepts_a_leading_hyphen() {
+        let args = Args::parse_from(["agenda-core", "capture", "--title", "-5 degrees"]);
+
+        match args.command {
+            Commands::Capture { title, .. } => assert_eq!(title, "-5 degrees"),
+            other => panic!("expected Capture, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn set_still_separates_a_following_flag_from_the_value() {
+        let args = Args::parse_from(["agenda-core", "set", "--id", "f.md:1", "--body", "- one", "--state", "DONE"]);
+
+        match args.command {
+            Commands::Set { body, state, .. } => {
+                assert_eq!(body.as_deref(), Some("- one"));
+                assert_eq!(state.as_deref(), Some("DONE"));
+            }
+            other => panic!("expected Set, got {:?}", other),
+        }
+    }
+}
