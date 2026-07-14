@@ -4,7 +4,7 @@ A Rust library for managing task lists in Markdown files. Tasks are defined usin
 
 ## Features
 
-- **Task State Management**: Track tasks with states like TODO, IN_PROGRESS, DONE, NEXT, WAIT, LATER, ARCHIVED
+- **Task State Management**: Track tasks with states like TODO, IN_PROGRESS, DONE, NEXT, WAIT, DELEGATED, LATER, ARCHIVED
 - **Property Annotations**: Add metadata like `@scheduled(date)`, `@priority(1)`
 - **Tag Support**: Tag tasks with arbitrary tags
 - **Hierarchy Support**: Tasks can have parent-child relationships
@@ -34,7 +34,7 @@ std::env::set_var("AGENDA_VAULT_DIR", "/path/to/your/vault");
 ```rust
 use agenda_core::grep::{TASK_STATES, task_state_next, task_state_prev};
 
-// Available states: TODO, IN_PROGRESS, DONE, NEXT, WAIT, LATER, ARCHIVED
+// Available states: TODO, IN_PROGRESS, DONE, NEXT, WAIT, DELEGATED, LATER, ARCHIVED
 assert_eq!(task_state_next("TODO"), "IN_PROGRESS");
 assert_eq!(task_state_prev("TODO"), "LATER");
 ```
@@ -255,7 +255,7 @@ let parent = task_parent_get(&config, "file.md:5");
 
 ### States
 ```
-#TODO, #IN_PROGRESS, #DONE, #NEXT, #WAIT, #LATER, #ARCHIVED
+#TODO, #IN_PROGRESS, #DONE, #NEXT, #WAIT, #DELEGATED, #LATER, #ARCHIVED
 ```
 
 ### Properties

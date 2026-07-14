@@ -7,7 +7,16 @@ use rayon::prelude::*;
 
 use crate::config::AgendaConfig;
 
-pub const TASK_STATES: &[&str] = &["TODO", "IN_PROGRESS", "DONE", "NEXT", "WAIT", "LATER", "ARCHIVED"];
+pub const TASK_STATES: &[&str] = &[
+    "TODO",
+    "IN_PROGRESS",
+    "DONE",
+    "NEXT",
+    "WAIT",
+    "DELEGATED",
+    "LATER",
+    "ARCHIVED",
+];
 
 pub const BACKLINKS_START_MARKER: &str = "<!-- BACKLINKS:START -->";
 
@@ -293,7 +302,8 @@ mod tests {
         assert_eq!(task_state_next("IN_PROGRESS"), "DONE");
         assert_eq!(task_state_next("DONE"), "NEXT");
         assert_eq!(task_state_next("NEXT"), "WAIT");
-        assert_eq!(task_state_next("WAIT"), "LATER");
+        assert_eq!(task_state_next("WAIT"), "DELEGATED");
+        assert_eq!(task_state_next("DELEGATED"), "LATER");
         assert_eq!(task_state_next("LATER"), "ARCHIVED");
         assert_eq!(task_state_next("ARCHIVED"), "TODO");
         assert_eq!(task_state_next("UNKNOWN"), "TODO");
@@ -303,7 +313,8 @@ mod tests {
     fn test_task_state_prev() {
         assert_eq!(task_state_prev("TODO"), "ARCHIVED");
         assert_eq!(task_state_prev("ARCHIVED"), "LATER");
-        assert_eq!(task_state_prev("LATER"), "WAIT");
+        assert_eq!(task_state_prev("LATER"), "DELEGATED");
+        assert_eq!(task_state_prev("DELEGATED"), "WAIT");
         assert_eq!(task_state_prev("WAIT"), "NEXT");
         assert_eq!(task_state_prev("NEXT"), "DONE");
         assert_eq!(task_state_prev("DONE"), "IN_PROGRESS");
