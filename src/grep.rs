@@ -15,6 +15,7 @@ pub const TASK_STATES: &[&str] = &[
     "WAIT",
     "DELEGATED",
     "LATER",
+    "CANCELLED",
     "ARCHIVED",
 ];
 
@@ -304,7 +305,8 @@ mod tests {
         assert_eq!(task_state_next("NEXT"), "WAIT");
         assert_eq!(task_state_next("WAIT"), "DELEGATED");
         assert_eq!(task_state_next("DELEGATED"), "LATER");
-        assert_eq!(task_state_next("LATER"), "ARCHIVED");
+        assert_eq!(task_state_next("LATER"), "CANCELLED");
+        assert_eq!(task_state_next("CANCELLED"), "ARCHIVED");
         assert_eq!(task_state_next("ARCHIVED"), "TODO");
         assert_eq!(task_state_next("UNKNOWN"), "TODO");
     }
@@ -312,7 +314,8 @@ mod tests {
     #[test]
     fn test_task_state_prev() {
         assert_eq!(task_state_prev("TODO"), "ARCHIVED");
-        assert_eq!(task_state_prev("ARCHIVED"), "LATER");
+        assert_eq!(task_state_prev("ARCHIVED"), "CANCELLED");
+        assert_eq!(task_state_prev("CANCELLED"), "LATER");
         assert_eq!(task_state_prev("LATER"), "DELEGATED");
         assert_eq!(task_state_prev("DELEGATED"), "WAIT");
         assert_eq!(task_state_prev("WAIT"), "NEXT");
