@@ -30,7 +30,7 @@ turns out wrong — a wrong one is worse than none.
   - `scheduled`, `priority` are hardcoded in `task.rs`. Blocked on `tasks_sort` not taking a config parameter — the signature ripples into tests and callers.
   - also make it possible to sort by tag - tasks that have the tag come before those that don't
 
-- **Fold `collect_backlinks_using_index` into the `_with_duplicates` variant** @effort(low) @priority(C)
+- LATER **Fold `collect_backlinks_using_index` into the `_with_duplicates` variant** @effort(low) @priority(C)
   - Only tests call the non-duplicates one. See the TODO in `backlinks.rs`.
 
 - **`TaskRepository::save_tasks` is a no-op stub** @effort(low) @priority(C)
