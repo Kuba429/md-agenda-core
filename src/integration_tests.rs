@@ -1137,3 +1137,53 @@ mod cli_hyphen_values {
         }
     }
 }
+
+#[cfg(test)]
+mod files_crud {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::files::{file_content_get, file_content_set, files_list};
+
+    #[test]
+    fn files_lists_markdown_files_recursively_sorted() {
+        let config = AgendaConfig::new(vault_path("files-crud"));
+        let files = files_list(&config);
+
+        assert_eq!(files, vec!["note.md", "sub/nested.md"]);
+    }
+
+    #[test]
+    fn file_get_returns_content_verbatim() {
+        let config = AgendaConfig::new(vault_path("files-crud"));
+        let content = file_content_get(&config, "sub/nested.md").unwrap();
+
+        assert_eq!(content, "- nested task #TODO\n");
+    }
+
+    #[test]
+    fn file_get_missing_file_errors() {
+        let config = AgendaConfig::new(vault_path("files-crud"));
+        assert!(file_content_get(&config, "missing.md").is_err());
+    }
+
+    #[test]
+    fn file_set_writes_and_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        file_content_set(&config, "new/file.md", "- a #TODO\n  - b").unwrap();
+        let content = file_content_get(&config, "new/file.md").unwrap();
+
+        // A missing trailing newline is added; nothing else changes.
+        assert_eq!(content, "- a #TODO\n  - b\n");
+        assert_eq!(files_list(&config), vec!["new/file.md"]);
+    }
+
+    #[test]
+    fn file_paths_may_not_leave_the_vault() {
+        let config = AgendaConfig::new(vault_path("files-crud"));
+
+        assert!(file_content_get(&config, "../basic/task.md").is_err());
+        assert!(file_content_set(&config, "/tmp/evil.md", "x").is_err());
+    }
+}

@@ -251,6 +251,22 @@ let parent = task_parent_get(&config, "file.md:5");
 // Returns Option<Task>
 ```
 
+### File Functions
+
+Whole-file access for clients that edit a vault file directly (`files.rs`).
+Paths are vault-relative; absolute paths and `..` are refused.
+
+```rust
+use agenda_core::files::{files_list, file_content_get, file_content_set};
+
+let files = files_list(&config);                    // sorted Vec<String> of .md paths
+let content = file_content_get(&config, "notes.md")?; // verbatim content
+file_content_set(&config, "notes.md", "- line")?;     // whole-file replace, creates missing
+```
+
+CLI: `files`, `file-get --path <p>`, `file-set --path <p> [--content <c>]`
+(`--content` omitted writes an empty file; a missing trailing newline is added).
+
 ## Task Syntax
 
 ### States

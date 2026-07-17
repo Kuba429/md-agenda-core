@@ -1,6 +1,7 @@
 use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
+use crate::files::{file_content_get, file_content_set, files_list};
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
 use crate::query::{analyze_query, parse_and_filter, parse_query, strategy_regex, GrepStrategy};
@@ -127,6 +128,23 @@ pub enum Commands {
         property: Option<Vec<String>>,
         #[arg(long, num_args = 1..)]
         tag: Option<Vec<String>>,
+    },
+    /// Lists every markdown file in the vault, as vault-relative paths.
+    Files {},
+    /// Reads a whole vault file, verbatim.
+    FileGet {
+        #[arg(long)]
+        path: String,
+    },
+    /// Replaces a whole vault file's content (creating it when missing).
+    /// `--content` omitted writes an empty file.
+    FileSet {
+        #[arg(long)]
+        path: String,
+        // allow_hyphen_values: the content is raw markdown, whose lines open
+        // with the "- " bullet.
+        #[arg(long, allow_hyphen_values = true)]
+        content: Option<String>,
     },
     /// Reads a written date expression ("next friday", "today+3") as a date.
     /// Touches no vault.
@@ -446,6 +464,24 @@ fn handle_capture(
     }
 }
 
+fn handle_files(config: &AgendaConfig) -> Value {
+    json!({"code": 200, "files": files_list(config)})
+}
+
+fn handle_file_get(config: &AgendaConfig, path: &str) -> Value {
+    match file_content_get(config, path) {
+        Ok(content) => json!({"code": 200, "path": path, "content": content}),
+        Err(e) => json!({"code": 400, "error": e}),
+    }
+}
+
+fn handle_file_set(config: &AgendaConfig, path: &str, content: Option<&str>) -> Value {
+    match file_content_set(config, path, content.unwrap_or("")) {
+        Ok(()) => json!({"code": 200, "message": "file written", "path": path}),
+        Err(e) => json!({"code": 400, "error": e}),
+    }
+}
+
 /// A `date` that does not resolve answers `"date": null` rather than erroring:
 /// the caller's fallback is to keep what the user typed, which is an outcome,
 /// not a failure.
@@ -549,6 +585,11 @@ pub fn get_output() -> Value {
             property,
             tag,
         } => handle_capture(&config, title, target.as_deref(), state.as_deref(), property, tag),
+        Commands::Files {} => handle_files(&config),
+        Commands::FileGet { path } => handle_file_get(&config, path),
+        Commands::FileSet { path, content } => {
+            handle_file_set(&config, path, content.as_deref())
+        }
         Commands::Date { expr } => handle_date(expr),
     }
 }
