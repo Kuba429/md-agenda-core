@@ -28,12 +28,17 @@ turns out wrong — a wrong one is worse than none.
 
 - **Make `tasks_sort`'s default criteria config-driven** @effort(medium) @priority(C)
   - `scheduled`, `priority` are hardcoded in `task.rs`. Blocked on `tasks_sort` not taking a config parameter — the signature ripples into tests and callers.
+  - also make it possible to sort by tag - tasks that have the tag come before those that don't
 
 - **Fold `collect_backlinks_using_index` into the `_with_duplicates` variant** @effort(low) @priority(C)
   - Only tests call the non-duplicates one. See the TODO in `backlinks.rs`.
 
 - **`TaskRepository::save_tasks` is a no-op stub** @effort(low) @priority(C)
   - Implement it, or remove it, once a caller actually needs whole-vault writes.
+  - decide whether this is a good direction. delete the task if it is not
+
+* States should be dynamic and config driven. Define all states
+    * define which states are considered "done" (DONE, ARCHIVED, CANCELED)
 
 ## Ideas
 
