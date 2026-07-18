@@ -1143,7 +1143,8 @@ mod files_crud {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::files::{
-        file_content_ensure, file_content_get, file_content_set, files_list,
+        file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
+        file_content_set, files_list,
     };
 
     #[test]
@@ -1195,6 +1196,21 @@ mod files_crud {
         file_content_set(&config, "daily/2026-07-18", "- wrote something #TODO").unwrap();
         let kept = file_content_ensure(&config, "daily/2026-07-18").unwrap();
         assert_eq!(kept, "- wrote something #TODO\n");
+    }
+
+    #[test]
+    fn file_put_and_read_bytes_round_trip_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        // Bytes that are not valid UTF-8 (a PNG-ish header) survive verbatim —
+        // no newline is appended, unlike the text `file-set`.
+        let bytes: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x00, 0xff];
+        file_content_put_bytes(&config, "assets/img.png", &bytes).unwrap();
+
+        let read = file_content_read_bytes(&config, "assets/img.png").unwrap();
+        assert_eq!(read, bytes);
+        assert_eq!(files_list(&config), Vec::<String>::new()); // not a .md file
     }
 
     #[test]

@@ -69,6 +69,28 @@ pub fn file_content_ensure(config: &AgendaConfig, path: &str) -> Result<String, 
     Ok(String::new())
 }
 
+/// Writes raw bytes to a vault file (creating parent directories when missing),
+/// verbatim — no trailing-newline munging. Binary-safe: for images and other
+/// files too large to pass as a CLI argument, whose bytes arrive on stdin.
+pub fn file_content_put_bytes(
+    config: &AgendaConfig,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let full = resolve_vault_path(config, path)?;
+    if let Some(parent) = full.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {}", path, e))?;
+    }
+    fs::write(&full, bytes).map_err(|e| format!("Cannot write {}: {}", path, e))
+}
+
+/// Reads a vault file's raw bytes, verbatim — the binary-safe counterpart of
+/// `file_content_get`, for serving an image back to a client.
+pub fn file_content_read_bytes(config: &AgendaConfig, path: &str) -> Result<Vec<u8>, String> {
+    let full = resolve_vault_path(config, path)?;
+    fs::read(&full).map_err(|e| format!("Cannot read {}: {}", path, e))
+}
+
 /// Replaces the file's content wholesale, creating the file (and parent
 /// directories) when missing. A trailing newline is ensured — vault files are
 /// line-based, and every other writer ends them with one.

@@ -1,7 +1,10 @@
 use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
-use crate::files::{file_content_ensure, file_content_get, file_content_set, files_list};
+use crate::files::{
+    file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
+    file_content_set, files_list,
+};
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
 use crate::query::{analyze_query, parse_and_filter, parse_query, strategy_regex, GrepStrategy};
@@ -139,6 +142,19 @@ pub enum Commands {
     /// Ensures a vault file exists (creating it empty when missing) and reads
     /// it — opening a note that should exist to type into without erroring.
     FileEnsure {
+        #[arg(long)]
+        path: String,
+    },
+    /// Writes a whole vault file from raw stdin bytes (binary-safe), creating
+    /// it when missing — for images and other binaries too large to pass as an
+    /// argument.
+    FilePut {
+        #[arg(long)]
+        path: String,
+    },
+    /// Writes a vault file's raw bytes to stdout (binary-safe), for serving an
+    /// image back to a client.
+    FileBytes {
         #[arg(long)]
         path: String,
     },
@@ -495,6 +511,25 @@ fn handle_file_set(config: &AgendaConfig, path: &str, content: Option<&str>) -> 
     }
 }
 
+fn handle_file_put(config: &AgendaConfig, path: &str) -> CliOutput {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    if let Err(e) = std::io::stdin().read_to_end(&mut bytes) {
+        return CliOutput::Json(json!({"code": 400, "error": format!("Cannot read stdin: {}", e)}));
+    }
+    match file_content_put_bytes(config, path, &bytes) {
+        Ok(()) => CliOutput::Json(json!({"code": 200, "message": "file written", "path": path})),
+        Err(e) => CliOutput::Json(json!({"code": 400, "error": e})),
+    }
+}
+
+fn handle_file_bytes(config: &AgendaConfig, path: &str) -> CliOutput {
+    match file_content_read_bytes(config, path) {
+        Ok(bytes) => CliOutput::Bytes(bytes),
+        Err(e) => CliOutput::Error(e),
+    }
+}
+
 /// A `date` that does not resolve answers `"date": null` rather than erroring:
 /// the caller's fallback is to keep what the user typed, which is an outcome,
 /// not a failure.
@@ -502,11 +537,29 @@ fn handle_date(expr: &str) -> Value {
     json!({"code": 200, "input": expr, "date": resolve_date(expr)})
 }
 
-pub fn get_output() -> Value {
+/// What the CLI writes out. Almost every command answers with a JSON `Value`;
+/// the binary file verbs are the exceptions — `FileBytes` streams raw bytes and
+/// a read failure has to exit nonzero (no JSON envelope for a client to read),
+/// so those two carry `Bytes`/`Error` instead.
+pub enum CliOutput {
+    Json(Value),
+    Bytes(Vec<u8>),
+    Error(String),
+}
+
+pub fn get_output() -> CliOutput {
     let args = Args::parse();
     let config = AgendaConfig::new(get_vault_dir(&args));
 
+    // Binary I/O is handled apart from the JSON dispatch below: its output is
+    // not a `Value`, and its input (for `FilePut`) is stdin, not an argument.
     match &args.command {
+        Commands::FilePut { path } => return handle_file_put(&config, path),
+        Commands::FileBytes { path } => return handle_file_bytes(&config, path),
+        _ => {}
+    }
+
+    let value = match &args.command {
         Commands::Get {
             task_id,
             next_state,
@@ -604,6 +657,11 @@ pub fn get_output() -> Value {
         Commands::FileSet { path, content } => {
             handle_file_set(&config, path, content.as_deref())
         }
+        // Handled above, before this JSON dispatch, because their output is not
+        // a `Value`.
+        Commands::FilePut { .. } | Commands::FileBytes { .. } => unreachable!(),
         Commands::Date { expr } => handle_date(expr),
-    }
+    };
+
+    CliOutput::Json(value)
 }
