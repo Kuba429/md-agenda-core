@@ -1,6 +1,6 @@
 use crate::config::AgendaConfig;
 use crate::fs_utils::{file_line_insert, file_lines_get, file_lines_write};
-use crate::grep::{tasks_grep, TASK_STATES};
+use crate::grep::tasks_grep;
 use crate::repository::TaskRepository;
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
@@ -705,7 +705,7 @@ pub fn task_set_fields(
     body: Option<&str>,
 ) -> Result<Task, String> {
     if let Some(s) = state {
-        if !TASK_STATES.contains(&s) {
+        if !config.is_valid_state(s) {
             return Err(format!("Invalid state: {}", s));
         }
     }
@@ -828,9 +828,10 @@ pub fn task_change_state(
 
     let line = file.task_line();
 
-    let current_state = TASK_STATES
+    let current_state = config
+        .states
         .iter()
-        .find(|&&state| line.contains(&format!("#{}", state)))
+        .find(|state| line.contains(&format!("#{}", state)))
         .map(|s| s.to_string());
 
     let mut updated_line = line.clone();
@@ -901,7 +902,7 @@ pub fn task_capture(
 ) -> Result<String, String> {
     let resolved_state = match state {
         Some(s) => {
-            if !TASK_STATES.contains(&s) {
+            if !config.is_valid_state(s) {
                 return Err(format!("Invalid state: {}", s));
             }
             s.to_string()

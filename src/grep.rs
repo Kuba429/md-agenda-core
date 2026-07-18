@@ -21,34 +21,12 @@ pub const TASK_STATES: &[&str] = &[
 
 pub const BACKLINKS_START_MARKER: &str = "<!-- BACKLINKS:START -->";
 
-pub fn task_state_next(current: &str) -> String {
-    if let Some(index) = TASK_STATES.iter().position(|&s| s == current) {
-        let next_index = (index + 1) % TASK_STATES.len();
-        TASK_STATES[next_index].to_string()
-    } else {
-        TASK_STATES[0].to_string()
-    }
-}
-
-pub fn task_state_prev(current: &str) -> String {
-    if let Some(index) = TASK_STATES.iter().position(|&s| s == current) {
-        let prev_index = if index == 0 {
-            TASK_STATES.len() - 1
-        } else {
-            index - 1
-        };
-        TASK_STATES[prev_index].to_string()
-    } else {
-        TASK_STATES[0].to_string()
-    }
-}
-
-pub fn pattern_get(excluded: Option<&HashSet<String>>) -> String {
-    TASK_STATES
+pub fn pattern_get(states: &[String], excluded: Option<&HashSet<String>>) -> String {
+    states
         .iter()
         .filter(|state| {
             if let Some(ex) = excluded {
-                !ex.contains(**state)
+                !ex.contains(*state)
             } else {
                 true
             }
@@ -58,10 +36,10 @@ pub fn pattern_get(excluded: Option<&HashSet<String>>) -> String {
         .join("|")
 }
 
-pub fn pattern_get_include(included: &HashSet<String>) -> String {
-    TASK_STATES
+pub fn pattern_get_include(states: &[String], included: &HashSet<String>) -> String {
+    states
         .iter()
-        .filter(|state| included.contains(**state))
+        .filter(|state| included.contains(*state))
         .map(|tag| "#".to_string() + tag)
         .collect::<Vec<_>>()
         .join("|")
@@ -69,8 +47,12 @@ pub fn pattern_get_include(included: &HashSet<String>) -> String {
 
 /// Pattern matching any non-excluded state tag OR any of the given tags.
 /// Used as the rg candidate pattern for tag-filtered greps.
-pub fn pattern_get_tags(tags: &[String], excluded: Option<&HashSet<String>>) -> String {
-    let state_pattern = pattern_get(excluded);
+pub fn pattern_get_tags(
+    states: &[String],
+    tags: &[String],
+    excluded: Option<&HashSet<String>>,
+) -> String {
+    let state_pattern = pattern_get(states, excluded);
     let tag_patterns: Vec<String> = tags.iter().map(|t| format!("#{}", t)).collect();
     format!("{}|{}", state_pattern, tag_patterns.join("|"))
 }
@@ -106,35 +88,35 @@ enum LineCheck {
     },
 }
 
-fn line_has_any_state(line: &str) -> bool {
-    TASK_STATES.iter().any(|s| line.contains(&format!("#{}", s)))
+fn line_has_any_state(states: &[String], line: &str) -> bool {
+    states.iter().any(|s| line.contains(&format!("#{}", s)))
 }
 
-fn line_check_passes(check: &LineCheck, line: Option<&str>) -> bool {
+fn line_check_passes(check: &LineCheck, line: Option<&str>, states: &[String]) -> bool {
     match check {
         LineCheck::PatternOnly => true,
         LineCheck::TaskLine => match line {
             // If the file can't be re-read, trust the original rg match.
             None => true,
-            Some(line) => line_has_any_state(line),
+            Some(line) => line_has_any_state(states, line),
         },
         LineCheck::TaggedTaskLine { tags, excluded } => {
             let Some(line) = line else { return false };
 
             let has_tag = tags.iter().any(|t| line.contains(&format!("#{}", t)));
 
-            let has_valid_state = TASK_STATES
+            let has_valid_state = states
                 .iter()
                 .filter(|s| match excluded {
-                    Some(ex) => !ex.contains(**s),
+                    Some(ex) => !ex.contains(*s),
                     None => true,
                 })
                 .any(|s| line.contains(&format!("#{}", s)));
 
-            let has_excluded_state = TASK_STATES
+            let has_excluded_state = states
                 .iter()
                 .filter(|s| match excluded {
-                    Some(ex) => ex.contains(**s),
+                    Some(ex) => ex.contains(*s),
                     None => false,
                 })
                 .any(|s| line.contains(&format!("#{}", s)));
@@ -217,7 +199,7 @@ fn grep_task_lines(
                     let line = file_content
                         .as_ref()
                         .and_then(|c| c.lines().nth(*line_nr - 1));
-                    if !line_check_passes(check, line) {
+                    if !line_check_passes(check, line, &config.states) {
                         return None;
                     }
 
@@ -242,7 +224,7 @@ pub fn tasks_grep(
     config: &AgendaConfig,
     excluded: Option<&HashSet<String>>,
 ) -> Result<String, Box<dyn Error>> {
-    grep_task_lines(config, &pattern_get(excluded), &LineCheck::PatternOnly)
+    grep_task_lines(config, &pattern_get(&config.states, excluded), &LineCheck::PatternOnly)
 }
 
 /// Greps only task lines whose state is in the included set.
@@ -250,7 +232,11 @@ pub fn tasks_grep_include(
     config: &AgendaConfig,
     included: &HashSet<String>,
 ) -> Result<String, Box<dyn Error>> {
-    grep_task_lines(config, &pattern_get_include(included), &LineCheck::PatternOnly)
+    grep_task_lines(
+        config,
+        &pattern_get_include(&config.states, included),
+        &LineCheck::PatternOnly,
+    )
 }
 
 /// Greps task lines carrying the given tag (and a non-excluded state).
@@ -268,7 +254,7 @@ pub fn tasks_grep_multi_tag(
     tags: &[String],
     excluded: Option<&HashSet<String>>,
 ) -> Result<String, Box<dyn Error>> {
-    let pattern = pattern_get_tags(tags, excluded);
+    let pattern = pattern_get_tags(&config.states, tags, excluded);
     let check = LineCheck::TaggedTaskLine {
         tags: tags.to_vec(),
         excluded: excluded.cloned(),
@@ -297,37 +283,60 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    fn default_states() -> Vec<String> {
+        TASK_STATES.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
     fn test_task_state_next() {
-        assert_eq!(task_state_next("TODO"), "IN_PROGRESS");
-        assert_eq!(task_state_next("IN_PROGRESS"), "DONE");
-        assert_eq!(task_state_next("DONE"), "NEXT");
-        assert_eq!(task_state_next("NEXT"), "WAIT");
-        assert_eq!(task_state_next("WAIT"), "DELEGATED");
-        assert_eq!(task_state_next("DELEGATED"), "LATER");
-        assert_eq!(task_state_next("LATER"), "CANCELLED");
-        assert_eq!(task_state_next("CANCELLED"), "ARCHIVED");
-        assert_eq!(task_state_next("ARCHIVED"), "TODO");
-        assert_eq!(task_state_next("UNKNOWN"), "TODO");
+        let config = AgendaConfig::new(PathBuf::from("."));
+        assert_eq!(config.state_next("TODO"), "IN_PROGRESS");
+        assert_eq!(config.state_next("IN_PROGRESS"), "DONE");
+        assert_eq!(config.state_next("DONE"), "NEXT");
+        assert_eq!(config.state_next("NEXT"), "WAIT");
+        assert_eq!(config.state_next("WAIT"), "DELEGATED");
+        assert_eq!(config.state_next("DELEGATED"), "LATER");
+        assert_eq!(config.state_next("LATER"), "CANCELLED");
+        assert_eq!(config.state_next("CANCELLED"), "ARCHIVED");
+        assert_eq!(config.state_next("ARCHIVED"), "TODO");
+        assert_eq!(config.state_next("UNKNOWN"), "TODO");
     }
 
     #[test]
     fn test_task_state_prev() {
-        assert_eq!(task_state_prev("TODO"), "ARCHIVED");
-        assert_eq!(task_state_prev("ARCHIVED"), "CANCELLED");
-        assert_eq!(task_state_prev("CANCELLED"), "LATER");
-        assert_eq!(task_state_prev("LATER"), "DELEGATED");
-        assert_eq!(task_state_prev("DELEGATED"), "WAIT");
-        assert_eq!(task_state_prev("WAIT"), "NEXT");
-        assert_eq!(task_state_prev("NEXT"), "DONE");
-        assert_eq!(task_state_prev("DONE"), "IN_PROGRESS");
-        assert_eq!(task_state_prev("IN_PROGRESS"), "TODO");
-        assert_eq!(task_state_prev("UNKNOWN"), "TODO");
+        let config = AgendaConfig::new(PathBuf::from("."));
+        assert_eq!(config.state_prev("TODO"), "ARCHIVED");
+        assert_eq!(config.state_prev("ARCHIVED"), "CANCELLED");
+        assert_eq!(config.state_prev("CANCELLED"), "LATER");
+        assert_eq!(config.state_prev("LATER"), "DELEGATED");
+        assert_eq!(config.state_prev("DELEGATED"), "WAIT");
+        assert_eq!(config.state_prev("WAIT"), "NEXT");
+        assert_eq!(config.state_prev("NEXT"), "DONE");
+        assert_eq!(config.state_prev("DONE"), "IN_PROGRESS");
+        assert_eq!(config.state_prev("IN_PROGRESS"), "TODO");
+        assert_eq!(config.state_prev("UNKNOWN"), "TODO");
+    }
+
+    #[test]
+    fn test_state_done_and_custom_cycle() {
+        let config = AgendaConfig::new(PathBuf::from("."));
+        assert!(config.is_done_state("DONE"));
+        assert!(config.is_done_state("ARCHIVED"));
+        assert!(config.is_done_state("CANCELLED"));
+        assert!(!config.is_done_state("TODO"));
+        assert!(config.is_valid_state("NEXT"));
+        assert!(!config.is_valid_state("BOGUS"));
+
+        // A config with its own workflow states cycles through those, not the defaults.
+        let mut custom = AgendaConfig::new(PathBuf::from("."));
+        custom.states = vec!["OPEN".to_string(), "SHIPPED".to_string()];
+        assert_eq!(custom.state_next("OPEN"), "SHIPPED");
+        assert_eq!(custom.state_next("SHIPPED"), "OPEN");
     }
 
     #[test]
     fn test_pattern_get_all_states() {
-        let pattern = pattern_get(None);
+        let pattern = pattern_get(&default_states(), None);
         assert!(pattern.contains("TODO"));
         assert!(pattern.contains("IN_PROGRESS"));
         assert!(pattern.contains("DONE"));
@@ -339,7 +348,7 @@ mod tests {
         excluded.insert("DONE".to_string());
         excluded.insert("CANCELLED".to_string());
 
-        let pattern = pattern_get(Some(&excluded));
+        let pattern = pattern_get(&default_states(), Some(&excluded));
         assert!(pattern.contains("TODO"));
         assert!(!pattern.contains("DONE"));
     }
@@ -435,7 +444,7 @@ mod tests {
         included.insert("TODO".to_string());
         included.insert("IN_PROGRESS".to_string());
 
-        let pattern = pattern_get_include(&included);
+        let pattern = pattern_get_include(&default_states(), &included);
         assert!(pattern.contains("#TODO"));
         assert!(pattern.contains("#IN_PROGRESS"));
         assert!(!pattern.contains("#DONE"));

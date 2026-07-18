@@ -61,7 +61,8 @@ impl MarkdownTaskRepository {
                 tasks_grep_property(&self.config, property).map_err(|e| e.to_string())?
             }
             GrepStrategy::Union { .. } => {
-                tasks_grep_regex(&self.config, &strategy_regex(strategy)).map_err(|e| e.to_string())?
+                tasks_grep_regex(&self.config, &strategy_regex(strategy, &self.config.states))
+                    .map_err(|e| e.to_string())?
             }
         };
 

@@ -542,20 +542,20 @@ fn strategy_priority(s: &GrepStrategy) -> u8 {
     }
 }
 
-pub fn strategy_regex(strategy: &GrepStrategy) -> String {
+pub fn strategy_regex(strategy: &GrepStrategy, all_states: &[String]) -> String {
     match strategy {
         GrepStrategy::All => {
             let excluded: HashSet<String> = HashSet::new();
-            pattern_get(Some(&excluded))
+            pattern_get(all_states, Some(&excluded))
         }
-        GrepStrategy::Tag { tag } => pattern_get_tags(&[tag.clone()], None),
-        GrepStrategy::MultiTag { tags } => pattern_get_tags(tags, None),
-        GrepStrategy::IncludeState { states } => pattern_get_include(states),
-        GrepStrategy::ExcludeState { exclude } => pattern_get(Some(exclude)),
+        GrepStrategy::Tag { tag } => pattern_get_tags(all_states, &[tag.clone()], None),
+        GrepStrategy::MultiTag { tags } => pattern_get_tags(all_states, tags, None),
+        GrepStrategy::IncludeState { states } => pattern_get_include(all_states, states),
+        GrepStrategy::ExcludeState { exclude } => pattern_get(all_states, Some(exclude)),
         GrepStrategy::Property { property } => pattern_get_property(property),
         GrepStrategy::Union { strategies } => strategies
             .iter()
-            .map(strategy_regex)
+            .map(|s| strategy_regex(s, all_states))
             .collect::<Vec<_>>()
             .join("|"),
     }
@@ -1294,12 +1294,16 @@ use crate::task::Task;
             }
         );
 
-        let regex = strategy_regex(&strategy);
+        let states: Vec<String> = crate::grep::TASK_STATES.iter().map(|s| s.to_string()).collect();
+        let regex = strategy_regex(&strategy, &states);
         assert!(regex.contains("#TODO"), "union regex must grep open states");
         for day in ["2026-07-06", "2026-07-07"] {
-            let day_regex = strategy_regex(&GrepStrategy::Property {
-                property: format!("scheduled={}", day),
-            });
+            let day_regex = strategy_regex(
+                &GrepStrategy::Property {
+                    property: format!("scheduled={}", day),
+                },
+                &states,
+            );
             assert!(
                 regex.contains(&day_regex),
                 "union regex must grep for {}, got {}",

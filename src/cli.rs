@@ -5,8 +5,6 @@ use crate::files::{
     file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
     file_content_set, files_list,
 };
-use crate::grep::task_state_next;
-use crate::grep::task_state_prev;
 use crate::query::{analyze_query, parse_and_filter, parse_query, strategy_regex, GrepStrategy};
 use crate::repository::MarkdownTaskRepository;
 use crate::task::task_add;
@@ -175,6 +173,10 @@ pub enum Commands {
         #[arg(long, allow_hyphen_values = true)]
         expr: String,
     },
+    /// Emits the vault's state vocabulary: `{ "states": [...], "done": [...] }`,
+    /// so a client reads the recognised states and which are terminal from here
+    /// instead of hardcoding its own copy.
+    States {},
 }
 
 fn get_vault_dir(args: &Args) -> PathBuf {
@@ -288,12 +290,23 @@ fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
     json!({ "task": task_get_by_id(config, id) })
 }
 
-fn handle_get_next_state(state: &str) -> Value {
-    serde_json::Value::String(task_state_next(state))
+fn handle_get_next_state(config: &AgendaConfig, state: &str) -> Value {
+    serde_json::Value::String(config.state_next(state))
 }
 
-fn handle_get_previous_state(state: &str) -> Value {
-    serde_json::Value::String(task_state_prev(state))
+fn handle_get_previous_state(config: &AgendaConfig, state: &str) -> Value {
+    serde_json::Value::String(config.state_prev(state))
+}
+
+/// The vault's state vocabulary: every state in cycle order, and the subset that
+/// counts as done. A client reads this instead of hardcoding its own copy.
+fn handle_states(config: &AgendaConfig) -> Value {
+    let done: Vec<&String> = config
+        .states
+        .iter()
+        .filter(|s| config.is_done_state(s))
+        .collect();
+    json!({ "states": config.states, "done": done })
 }
 
 fn handle_get_parent(config: &AgendaConfig, child_id: &str) -> Value {
@@ -320,11 +333,11 @@ fn sort_or_default(tasks: &mut Vec<Task>, sort: &Option<Vec<String>>) {
     }
 }
 
-fn handle_query_debug(query: &str) -> Value {
+fn handle_query_debug(config: &AgendaConfig, query: &str) -> Value {
     match parse_query(query) {
         Ok(expr) => {
             let strategy = analyze_query(&expr);
-            let regex = strategy_regex(&strategy);
+            let regex = strategy_regex(&strategy, &config.states);
             json!({
                 "ast": expr,
                 "strategy": strategy,
@@ -588,13 +601,13 @@ pub fn get_output() -> CliOutput {
             };
 
             if let Some(q) = query_debug {
-                handle_query_debug(q)
+                handle_query_debug(&config, q)
             } else if let Some(id) = task_id {
                 handle_get_by_id(&config, id)
             } else if let Some(ns) = next_state {
-                handle_get_next_state(ns)
+                handle_get_next_state(&config, ns)
             } else if let Some(ps) = previous_state {
-                handle_get_previous_state(ps)
+                handle_get_previous_state(&config, ps)
             } else if let Some(child_id) = parent_of {
                 handle_get_parent(&config, child_id)
             } else if let Some(parent_id) = parent {
@@ -661,6 +674,7 @@ pub fn get_output() -> CliOutput {
         // a `Value`.
         Commands::FilePut { .. } | Commands::FileBytes { .. } => unreachable!(),
         Commands::Date { expr } => handle_date(expr),
+        Commands::States {} => handle_states(&config),
     };
 
     CliOutput::Json(value)
