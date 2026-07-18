@@ -533,6 +533,33 @@ fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usiz
     lines.len()
 }
 
+/// The absolute indent a new subtask under the parent at `parent_idx` should
+/// take. Follows the file's own convention first: if the parent already has a
+/// child bullet, the new subtask matches its indentation rather than imposing a
+/// fixed step. `config.subtask_indent` is the fallback used only when the parent
+/// has no child to copy — so existing vaults keep their layout and a vault that
+/// indents subtasks its own way is honoured without a config change.
+fn child_indent(
+    lines: &[String],
+    parent_idx: usize,
+    parent_indent: usize,
+    config: &AgendaConfig,
+) -> usize {
+    for line in lines.iter().skip(parent_idx + 1) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let indent = compute_line_indent(line);
+        if indent <= parent_indent {
+            break; // left the parent's subtree
+        }
+        if is_line_bullet(line) {
+            return indent;
+        }
+    }
+    parent_indent + config.subtask_indent as usize
+}
+
 pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, Vec<&str>> {
     let mut acc: IndexMap<String, Vec<&str>> = IndexMap::new();
 
@@ -801,7 +828,7 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
 
         let parent_idx = file.line_nr - 1;
         let parent_indent = compute_line_indent(file.task_line());
-        let subtask_indent = parent_indent + config.subtask_indent as usize;
+        let subtask_indent = child_indent(&file.lines, parent_idx, parent_indent, config);
 
         let indented_line = format!("{}{}", " ".repeat(subtask_indent), line_to_insert);
         let insert_idx = subtask_insert_index(&file.lines, parent_idx, parent_indent);
@@ -939,7 +966,7 @@ fn capture_as_subtask(
 
     let parent_idx = file.line_nr - 1;
     let parent_indent = compute_line_indent(file.task_line());
-    let subtask_indent = parent_indent + config.subtask_indent as usize;
+    let subtask_indent = child_indent(&file.lines, parent_idx, parent_indent, config);
 
     let indented_line = format!("{}{}", " ".repeat(subtask_indent), task_line);
     let insert_idx = subtask_insert_index(&file.lines, parent_idx, parent_indent);
@@ -999,6 +1026,47 @@ mod tests {
     #[test]
     fn test_compute_line_indent_mixed() {
         assert_eq!(compute_line_indent(" \thello"), 3);
+    }
+
+    #[test]
+    fn test_child_indent_matches_existing_child() {
+        let config = AgendaConfig::new(PathBuf::from("."));
+        // Parent already indents its child by 3; a new subtask copies that,
+        // not the 2-space config fallback.
+        let lines = vec![
+            "* #TODO parent".to_string(),
+            "   * #TODO existing child".to_string(),
+        ];
+        assert_eq!(child_indent(&lines, 0, 0, &config), 3);
+    }
+
+    #[test]
+    fn test_child_indent_falls_back_to_config() {
+        let config = AgendaConfig::new(PathBuf::from("."));
+        // No child bullet to copy — a body line and a sibling are ignored — so
+        // the fallback subtask_indent (2) applies.
+        let lines = vec![
+            "* #TODO parent".to_string(),
+            "    body prose, not a bullet".to_string(),
+            "* #TODO sibling".to_string(),
+        ];
+        assert_eq!(
+            child_indent(&lines, 0, 0, &config),
+            config.subtask_indent as usize
+        );
+    }
+
+    #[test]
+    fn test_child_indent_skips_deeper_grandchild() {
+        let config = AgendaConfig::new(PathBuf::from("."));
+        // The first bullet deeper than the parent is the direct child at 2; a
+        // deeper grandchild does not override it.
+        let lines = vec![
+            "  * #TODO parent".to_string(),
+            "    * #TODO child".to_string(),
+            "      * #TODO grandchild".to_string(),
+        ];
+        assert_eq!(child_indent(&lines, 0, 2, &config), 4);
     }
 
     #[test]

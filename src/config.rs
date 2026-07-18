@@ -25,10 +25,12 @@ pub struct AgendaConfig {
     pub done_states: Vec<String>,
     /// Indent width used when rendering a task body under its task line.
     pub tab_width: u8,
-    /// Extra indent a new subtask gets relative to its parent bullet.
-    // TODO: unify with tab_width — subtasks indent by 2 while bodies indent by
-    // 4; both should probably derive from one setting, but existing vaults
-    // (and tests) encode the 2-space subtask layout.
+    /// Fallback extra indent a new subtask gets relative to its parent bullet,
+    /// used only when the parent has no existing child bullet to copy. A subtask
+    /// added under a parent that already has children matches their indentation
+    /// (see `task::child_indent`) — the file's own convention wins over this
+    /// default. Body rendering keeps its own `tab_width`; the two are different
+    /// concerns (a new sibling's step vs. how a body is laid out under its task).
     pub subtask_indent: u8,
 }
 

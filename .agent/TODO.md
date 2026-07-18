@@ -18,10 +18,6 @@ turns out wrong — a wrong one is worse than none.
 
 ## Planned
 
-- **Unify the three notions of indent width** @effort(medium) @priority(B)
-  - `compute_line_indent` hardcodes tab = 2 spaces (`task.rs`), while `AgendaConfig` carries both `tab_width` (4, body rendering) and `subtask_indent` (2, new subtasks). See the TODO in `config.rs`.
-  - Prefer inferring the width from the file the task lives in and following that file's own convention; fall back to the config only when the file says nothing.
-
 - **Natural-language date resolution** @effort(high) @priority(B)
   - A `date` subcommand (`agenda-core date --expr "next friday"`): pass `2025-09-29` / `2025-09-29T15:49` through unchanged, resolve `today` / `today+3` / `today-7` natively, otherwise shell out to GNU `date -d` (argv, never a shell string). Answer `{ input, date }`, with `date: null` when it does not resolve — a null is a normal answer here, not an error.
   - This is half a feature: the frontend drives it, and the full plan is in `web/frontend/.agent/TODO.md` item 2.
@@ -34,6 +30,8 @@ turns out wrong — a wrong one is worse than none.
   - Only tests call the non-duplicates one. See the TODO in `backlinks.rs`.
 
 ## Done
+
+- **#DONE Unify the three notions of indent width** — new subtasks now infer their indent from the file's own convention: `task::child_indent` copies the parent's existing child-bullet indentation and only falls back to `config.subtask_indent` when the parent has no child to copy (both `task_add` and capture-under-parent use it). Body rendering keeps `tab_width` — a deliberately separate concern (a sibling's step vs. a body's layout), documented on the field. `compute_line_indent`'s tab=2 is left as-is: it is a *measurement* heuristic for comparing existing indentation, not a creation step, and threading config into its ~10 call sites (several without a config in scope) buys nothing here. Tests: `test_child_indent_*`.
 
 - **#DONE States are dynamic and config-driven** — `AgendaConfig` now owns `states` (cycle order) and `done_states`, with `state_next`/`state_prev`/`is_valid_state`/`is_done_state`. The old `TASK_STATES` const survives only as the default list `new()` seeds from; `grep.rs`/`query.rs`/`task.rs` all thread `config.states` instead of the const. New `agenda-core states` command emits `{ states, done }` so clients (nvim hardcodes `M.states`, web hardcodes its own) can read the vocabulary from core instead of duplicating it. Follow-ups: no config *file* loader in core yet, so custom states are set by constructing a different `AgendaConfig` (code) — a loader is a separate task; and `task_change_state` still does not auto-stamp `@doneAt` on entering a done state (clients do it), which `is_done_state` now makes trivial if wanted.
 
