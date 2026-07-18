@@ -1142,7 +1142,9 @@ mod cli_hyphen_values {
 mod files_crud {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::files::{file_content_get, file_content_set, files_list};
+    use crate::files::{
+        file_content_ensure, file_content_get, file_content_set, files_list,
+    };
 
     #[test]
     fn files_lists_markdown_files_recursively_sorted() {
@@ -1177,6 +1179,22 @@ mod files_crud {
         // A missing trailing newline is added; nothing else changes.
         assert_eq!(content, "- a #TODO\n  - b\n");
         assert_eq!(files_list(&config), vec!["new/file.md"]);
+    }
+
+    #[test]
+    fn file_ensure_creates_missing_empty_and_leaves_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        // Missing: created empty (with its parent directory) and read back "".
+        let created = file_content_ensure(&config, "daily/2026-07-18").unwrap();
+        assert_eq!(created, "");
+        assert!(dir.path().join("daily/2026-07-18").exists());
+
+        // Existing: content is returned untouched — ensure never clobbers.
+        file_content_set(&config, "daily/2026-07-18", "- wrote something #TODO").unwrap();
+        let kept = file_content_ensure(&config, "daily/2026-07-18").unwrap();
+        assert_eq!(kept, "- wrote something #TODO\n");
     }
 
     #[test]

@@ -53,6 +53,22 @@ pub fn file_content_get(config: &AgendaConfig, path: &str) -> Result<String, Str
     fs::read_to_string(&full).map_err(|e| format!("Cannot read {}: {}", path, e))
 }
 
+/// Ensures the file exists, creating it empty (with parent directories) when
+/// missing, and returns its content. A file that is already there is left
+/// exactly as it is — this never clobbers. Used to open a note that should
+/// exist to type into (a daily note) without a missing-file error first.
+pub fn file_content_ensure(config: &AgendaConfig, path: &str) -> Result<String, String> {
+    let full = resolve_vault_path(config, path)?;
+    if full.exists() {
+        return fs::read_to_string(&full).map_err(|e| format!("Cannot read {}: {}", path, e));
+    }
+    if let Some(parent) = full.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {}", path, e))?;
+    }
+    fs::write(&full, "").map_err(|e| format!("Cannot write {}: {}", path, e))?;
+    Ok(String::new())
+}
+
 /// Replaces the file's content wholesale, creating the file (and parent
 /// directories) when missing. A trailing newline is ensured — vault files are
 /// line-based, and every other writer ends them with one.

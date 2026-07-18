@@ -1,7 +1,7 @@
 use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
-use crate::files::{file_content_get, file_content_set, files_list};
+use crate::files::{file_content_ensure, file_content_get, file_content_set, files_list};
 use crate::grep::task_state_next;
 use crate::grep::task_state_prev;
 use crate::query::{analyze_query, parse_and_filter, parse_query, strategy_regex, GrepStrategy};
@@ -133,6 +133,12 @@ pub enum Commands {
     Files {},
     /// Reads a whole vault file, verbatim.
     FileGet {
+        #[arg(long)]
+        path: String,
+    },
+    /// Ensures a vault file exists (creating it empty when missing) and reads
+    /// it — opening a note that should exist to type into without erroring.
+    FileEnsure {
         #[arg(long)]
         path: String,
     },
@@ -475,6 +481,13 @@ fn handle_file_get(config: &AgendaConfig, path: &str) -> Value {
     }
 }
 
+fn handle_file_ensure(config: &AgendaConfig, path: &str) -> Value {
+    match file_content_ensure(config, path) {
+        Ok(content) => json!({"code": 200, "path": path, "content": content}),
+        Err(e) => json!({"code": 400, "error": e}),
+    }
+}
+
 fn handle_file_set(config: &AgendaConfig, path: &str, content: Option<&str>) -> Value {
     match file_content_set(config, path, content.unwrap_or("")) {
         Ok(()) => json!({"code": 200, "message": "file written", "path": path}),
@@ -587,6 +600,7 @@ pub fn get_output() -> Value {
         } => handle_capture(&config, title, target.as_deref(), state.as_deref(), property, tag),
         Commands::Files {} => handle_files(&config),
         Commands::FileGet { path } => handle_file_get(&config, path),
+        Commands::FileEnsure { path } => handle_file_ensure(&config, path),
         Commands::FileSet { path, content } => {
             handle_file_set(&config, path, content.as_deref())
         }
