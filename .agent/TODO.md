@@ -33,12 +33,14 @@ turns out wrong — a wrong one is worse than none.
 - LATER **Fold `collect_backlinks_using_index` into the `_with_duplicates` variant** @effort(low) @priority(C)
   - Only tests call the non-duplicates one. See the TODO in `backlinks.rs`.
 
-- **`TaskRepository::save_tasks` is a no-op stub** @effort(low) @priority(C)
-  - Implement it, or remove it, once a caller actually needs whole-vault writes.
-  - decide whether this is a good direction. delete the task if it is not
-
 * States should be dynamic and config driven. Define all states
     * define which states are considered "done" (DONE, ARCHIVED, CANCELED)
+
+## Done
+
+- **#DONE `TaskRepository::save_tasks` was a no-op stub** — removed. Zero callers (whole-vault writes go nowhere); the trait now carries only `load_tasks`. YAGNI over a stub that pretends to persist.
+
+- **#DONE `Fold collect_backlinks_using_index` into `_with_duplicates`** — investigated, deliberately NOT folded. The variants are not equivalent: `extract_blocks_for_source` already returns *every* matching block per source, so `_with_duplicates` (which iterates one source per link occurrence and extends) double-counts when a source links the target more than once. `test_collect_backlinks_index_partial_matches` expects 2 blocks; the dup path would yield 4. Folding is a real semantics decision (which is production correct?), not the low-effort rename the TODO assumed — left in place, and flags a likely over-count in the production dup path worth a separate look.
 
 ## Ideas
 

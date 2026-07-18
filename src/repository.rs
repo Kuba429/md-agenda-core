@@ -9,7 +9,6 @@ use std::collections::HashSet;
 
 pub trait TaskRepository: Send + Sync {
     fn load_tasks(&self) -> Result<Vec<Task>, String>;
-    fn save_tasks(&self, tasks: &[Task]) -> Result<(), String>;
 }
 
 pub struct MarkdownTaskRepository {
@@ -138,9 +137,5 @@ impl MarkdownTaskRepository {
 impl TaskRepository for MarkdownTaskRepository {
     fn load_tasks(&self) -> Result<Vec<Task>, String> {
         self.load_all_tasks(false)
-    }
-
-    fn save_tasks(&self, _tasks: &[Task]) -> Result<(), String> {
-        Ok(())
     }
 }
