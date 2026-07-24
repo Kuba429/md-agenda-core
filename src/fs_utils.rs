@@ -1,6 +1,6 @@
 use std::fs::{self, File};
 use std::io::Result;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::Path;
 
 pub fn file_lines_get(filename: &str) -> Vec<String> {
@@ -11,10 +11,42 @@ pub fn file_lines_get(filename: &str) -> Vec<String> {
 }
 
 pub fn file_lines_get_result(filename: &str) -> Result<Vec<String>> {
-    let file = File::open(filename)?;
-    let reader = BufReader::new(file);
-    let lines: Vec<String> = reader.lines().filter_map(Result::ok).collect();
-    Ok(lines)
+    Ok(split_lines_lossy(&fs::read(filename)?))
+}
+
+/// Splits a file's bytes into lines, decoding each one lossily.
+///
+/// Deliberately *not* `BufRead::lines()`. That yields an `Err` for a line which
+/// is not valid UTF-8, and the `filter_map(Result::ok)` this used to end in
+/// silently **dropped** such a line. Since `TaskFileRef` holds every line of a
+/// file and writes all of them back on any mutation, a line dropped at read time
+/// is a line deleted from the user's vault the next time any task in that file
+/// changes — and nothing else holds a copy of it.
+///
+/// Decoding lossily keeps the line: one bad byte becomes U+FFFD, which is
+/// visible and recoverable, where a missing line is neither. It is still a
+/// change to the bytes on a rewrite — reading and writing byte-exactly would
+/// mean giving up `Vec<String>` as the file representation, which is a larger
+/// question than this bug (see `.agent/TODO.md`).
+///
+/// Line splitting matches `BufRead::lines()` exactly: `\r\n` and `\n` both end a
+/// line, a trailing newline ends the last line rather than starting an empty
+/// one, and an empty file has no lines at all.
+fn split_lines_lossy(bytes: &[u8]) -> Vec<String> {
+    if bytes.is_empty() {
+        return vec![];
+    }
+
+    let mut lines: Vec<String> = bytes
+        .split(|b| *b == b'\n')
+        .map(|line| String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line)).into_owned())
+        .collect();
+
+    if bytes.last() == Some(&b'\n') {
+        lines.pop();
+    }
+
+    lines
 }
 
 /// Writes lines back to a file, one per line with a trailing newline.
@@ -92,6 +124,58 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::NamedTempFile;
+
+    /// A line the reader cannot decode must not vanish.
+    ///
+    /// `file_lines_get` feeds `TaskFileRef`, which holds the whole file in
+    /// `lines` and writes all of it back on any mutation. So a line silently
+    /// dropped at read time is a line **deleted from the user's vault** the next
+    /// time any task in that file changes state — the file is the source of
+    /// truth, and nothing else holds a copy of what was dropped.
+    #[test]
+    fn test_undecodable_line_survives_a_read() {
+        let mut file = NamedTempFile::new().unwrap();
+        // 0xFF is not valid UTF-8 in any position.
+        file.write_all(b"- #TODO first\n- caf\xFF latin-1\n- #TODO third\n")
+            .unwrap();
+        file.flush().unwrap();
+
+        let lines = file_lines_get(file.path().to_str().unwrap());
+
+        assert_eq!(
+            lines.len(),
+            3,
+            "a file of three lines must read back as three lines, got {:?}",
+            lines
+        );
+        assert_eq!(lines[0], "- #TODO first");
+        assert_eq!(lines[2], "- #TODO third");
+    }
+
+    /// Line splitting must stay byte-for-byte what `BufRead::lines()` did, or
+    /// every file in the vault gains or loses a trailing line on the next write.
+    #[test]
+    fn test_line_splitting_matches_bufread() {
+        let cases: &[(&[u8], &[&str])] = &[
+            (b"", &[]),
+            (b"a", &["a"]),
+            (b"a\n", &["a"]),
+            (b"a\nb", &["a", "b"]),
+            (b"a\nb\n", &["a", "b"]),
+            (b"\n", &[""]),
+            (b"a\n\nb\n", &["a", "", "b"]),
+            (b"a\r\nb\r\n", &["a", "b"]),
+        ];
+
+        for (bytes, expected) in cases {
+            assert_eq!(
+                split_lines_lossy(bytes),
+                *expected,
+                "input {:?}",
+                String::from_utf8_lossy(bytes)
+            );
+        }
+    }
 
     #[test]
     fn test_bullet_indent_level() {
