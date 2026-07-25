@@ -2,6 +2,14 @@
 
 Named, repeatable workflows an agent can be asked to run by name.
 
+## Intake
+
+Turning something the user asked for into filed work. Written out in full at the top of
+`web/frontend/.agent/TODO.md` under "Intake", because that is the file it governs and the one the user reads.
+In short: ground it in the code, split out what only they can answer into Needs Decision
+with a recommendation, check it against decisions already made, say what it breaks, route
+by who is blocked, number stably, then do whatever is unblocked in the same pass.
+
 ## Task sprint
 
 A batch pass over this vault's backlog.
