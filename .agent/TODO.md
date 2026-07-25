@@ -31,7 +31,7 @@ turns out wrong — a wrong one is worse than none.
 
 ## Done
 
-- **#DONE A line that will not decode is no longer dropped** — `file_lines_get_result` ended in `filter_map(Result::ok)`, which silently discards any line that is not valid UTF-8. Since `TaskFileRef` holds every line of a file and writes all of them back on any mutation, a dropped line was a line **deleted from the user's vault** the next time any task in that file changed state — proven by a failing test first (a three-line file read back as two). Now reads bytes and decodes each line lossily: the bad byte becomes U+FFFD, which is visible and recoverable, where a missing line is neither. Splitting is pinned to match `BufRead::lines()` exactly (CRLF, trailing newline, empty file). The wider question this exposes — whether a file should round-trip byte-exactly at all — is C1 under Needs Decision.
+- **#DONE A line that will not decode is no longer dropped** — `file_lines_get_result` ended in `filter_map(Result::ok)`, which silently discards any line that is not valid UTF-8. Since `TaskFileRef` holds every line of a file and writes all of them back on any mutation, a dropped line was a line **deleted from the user's vault** the next time any task in that file changed state — proven by a failing test first (a three-line file read back as two). Now reads bytes and decodes each line lossily: the bad byte becomes U+FFFD, which is visible and recoverable, where a missing line is neither. Splitting is pinned to match `BufRead::lines()` exactly (CRLF, trailing newline, empty file). The wider question this exposes — whether a file should round-trip byte-exactly at all — was answered as C1 below: it should not, and the normalisation is now documented on the `fs_utils` module.
 
 - **#DONE Unify the three notions of indent width** — new subtasks now infer their indent from the file's own convention: `task::child_indent` copies the parent's existing child-bullet indentation and only falls back to `config.subtask_indent` when the parent has no child to copy (both `task_add` and capture-under-parent use it). Body rendering keeps `tab_width` — a deliberately separate concern (a sibling's step vs. a body's layout), documented on the field. `compute_line_indent`'s tab=2 is left as-is: it is a *measurement* heuristic for comparing existing indentation, not a creation step, and threading config into its ~10 call sites (several without a config in scope) buys nothing here. Tests: `test_child_indent_*`.
 
@@ -41,21 +41,14 @@ turns out wrong — a wrong one is worse than none.
 
 - **#DONE `Fold collect_backlinks_using_index` into `_with_duplicates`** — investigated, deliberately NOT folded. The variants are not equivalent: `extract_blocks_for_source` already returns *every* matching block per source, so `_with_duplicates` (which iterates one source per link occurrence and extends) double-counts when a source links the target more than once. `test_collect_backlinks_index_partial_matches` expects 2 blocks; the dup path would yield 4. Folding is a real semantics decision (which is production correct?), not the low-effort rename the TODO assumed — left in place, and flags a likely over-count in the production dup path worth a separate look.
 
-## Needs Decision
+## Decisions — answered 2026-07-25
 
-- **C1 · Should a file round-trip byte-exactly?** @effort(high) @priority(B)
-  - A file is read into `Vec<String>` and written back whole by `TaskFileRef`, so the
-    representation *is* the format. The undecodable-line bug (fixed 2026-07-25) was one
-    consequence; the general one is that anything `Vec<String>` cannot hold is normalised on
-    the next write. Today that means: a byte that is not valid UTF-8 becomes U+FFFD, CRLF
-    endings become LF, and a file with no trailing newline gains one (`file_lines_write`
-    always `writeln!`s).
-  - **(a) Accept normalisation, document it.** *Recommended* — it is what the crate already
-    does, it keeps `Vec<String>` (which every module is written against), and a markdown vault
-    is text. Write the guarantee down so clients can rely on it.
-  - (b) Preserve bytes and line endings exactly. Correct for any file, but means carrying the
-    original bytes alongside the lines and rewriting only the span that changed — a change to
-    the crate's central data structure, and to every caller that indexes `lines`.
+- **C1 · Should a file round-trip byte-exactly?** → **No change.** A file normalises on
+  write (LF endings, a trailing newline, `U+FFFD` for undecodable bytes) and that is now a
+  written guarantee rather than an accident — see the module doc on `fs_utils`. What *is*
+  guaranteed is the part that matters: the number of lines and their order never change, so
+  a line is never lost. Rebuilding the representation to preserve bytes would mean giving up
+  `Vec<String>`, which every module is written against.
 
 ## Ideas
 

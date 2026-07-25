@@ -1,3 +1,26 @@
+//! Reading and writing vault files as lines.
+//!
+//! # What a write guarantees
+//!
+//! A file is read into `Vec<String>` and written back whole (`TaskFileRef` holds
+//! every line and rewrites all of them when any task in the file changes), so the
+//! representation *is* the format. Anything a `Vec<String>` cannot carry is
+//! normalised on the next write, and this is deliberate — the alternative is
+//! keeping the original bytes beside the lines and rewriting only the changed
+//! span, which would change the crate's central data structure and every caller
+//! that indexes `lines`. A markdown vault is text; the trade is worth naming
+//! rather than hiding:
+//!
+//! - **Line endings become `\n`.** A CRLF file is read correctly (the `\r` is
+//!   stripped) and written back with LF.
+//! - **The file ends with a newline.** `file_lines_write` terminates every line,
+//!   so a file that had no final newline gains one.
+//! - **Undecodable bytes become `U+FFFD`.** They are *not* dropped — see
+//!   `split_lines_lossy`, where that bug lived.
+//!
+//! What is guaranteed is the thing that matters: the **number of lines and their
+//! order never change** across a read/write cycle. A line is never lost.
+
 use std::fs::{self, File};
 use std::io::Result;
 use std::io::Write;
