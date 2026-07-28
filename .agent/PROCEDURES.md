@@ -2,6 +2,21 @@
 
 Named, repeatable workflows an agent can be asked to run by name.
 
+## Commits
+
+**Always, not only during a sprint.** This was previously written under "Task sprint", and
+being nested there was read as making it conditional — it is not.
+
+- **One line.** A commit message is an *anchor*: what you read while skimming
+  `git log --oneline`, or scanning for where something changed. Nothing below the first line.
+- **No body.** What changed is in the diff. *Why* belongs where it will be found again — a
+  comment beside the code it explains, or a curated entry in `LOG.md`. A paragraph in a commit
+  body is the one place nobody greps, and it rots unnoticed because nothing points at it.
+- **No `Co-Authored-By`, no session link.** Tool co-authorship is not information, and a
+  session URL rots.
+- Follow this subtree's format (`verb: namespace - short description` — see `AGENTS.md`).
+
+
 ## Intake
 
 Turning something the user asked for into filed work. Written out in full at the top of
@@ -21,13 +36,6 @@ A batch pass over this vault's backlog.
 5. Do one task.
 6. When it is done: commit, then mark that task done in `TODO.md` (remove it or move it to a done section, per this vault's convention).
 7. Repeat from step 5 until no `NEXT` items remain.
-
-### Commit rules for the sprint
-
-- One commit per finished task (follow this subtree's commit format in `AGENTS.md`).
-- Keep messages very short.
-- Do **not** add a `Co-Authored-By` trailer.
-- Do **not** add a session link.
 
 ## Maintenance review
 
