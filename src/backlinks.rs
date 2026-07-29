@@ -148,21 +148,22 @@ impl Backlink {
 
 pub fn scan_vault_files(vault_path: &Path) -> Vec<(String, std::path::PathBuf)> {
     let mut files = Vec::new();
-    scan_dir_recursive(vault_path, vault_path, &mut files);
+    scan_dir_recursive(vault_path, &mut files);
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
 }
 
-fn scan_dir_recursive(
-    dir: &Path,
-    vault_path: &Path,
-    files: &mut Vec<(String, std::path::PathBuf)>,
-) {
+/// Every `.md` file under `dir`, keyed by its **basename stem** — not its
+/// vault-relative path, which is what `files::collect_markdown_files` builds.
+/// That is deliberate: a `[[link]]` names a file by its stem alone, so the key
+/// has to be what the link says. (It also means two files with the same stem in
+/// different directories collide; see the note in `.agent/TODO.md`.)
+fn scan_dir_recursive(dir: &Path, files: &mut Vec<(String, std::path::PathBuf)>) {
     if let Ok(entries) = dir.read_dir() {
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
             if path.is_dir() {
-                scan_dir_recursive(&path, vault_path, files);
+                scan_dir_recursive(&path, files);
             } else if path.extension().is_some_and(|ext| ext == "md")
                 && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
             {
