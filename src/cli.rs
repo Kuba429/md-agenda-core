@@ -28,6 +28,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
@@ -535,8 +536,75 @@ pub enum CliOutput {
     Error(String),
 }
 
+/// Invoked with exactly this and nothing else, the arguments are read from
+/// stdin instead of argv.
+pub const ARGS_STDIN_FLAG: &str = "--args-stdin";
+
+/// Decodes the JSON array a caller writes to stdin under [`ARGS_STDIN_FLAG`].
+///
+/// Kept separate from the reading so the decoding rule can be tested without a
+/// process: what counts as a usable argument list, and what the caller is told
+/// when it is not one.
+pub fn args_from_json(raw: &str) -> Result<Vec<String>, String> {
+    let parsed: Value = serde_json::from_str(raw)
+        .map_err(|e| format!("{ARGS_STDIN_FLAG}: stdin is not valid JSON: {e}"))?;
+
+    let items = parsed
+        .as_array()
+        .ok_or_else(|| format!("{ARGS_STDIN_FLAG}: expected a JSON array of strings"))?;
+
+    let mut args = Vec::with_capacity(items.len());
+    for item in items {
+        let text = item.as_str().ok_or_else(|| {
+            format!("{ARGS_STDIN_FLAG}: every argument must be a string, got {item}")
+        })?;
+        args.push(text.to_string());
+    }
+    Ok(args)
+}
+
+/// The arguments this run was given: argv normally, a JSON array on stdin when
+/// the caller asked for that.
+///
+/// Stdin exists as a route because argv does not stretch: the kernel caps a
+/// single argument at ~128 KB (`MAX_ARG_STRLEN`), and a task body is ordinary
+/// user text that can exceed it. Passing it as an argument fails at the OS
+/// boundary, before any code here runs, with an error nobody can act on.
+///
+/// `file-put` is refused deliberately: it already reads its bytes from stdin,
+/// and stdin cannot carry both. Saying so beats consuming the bytes as
+/// arguments and hanging.
+fn read_args() -> Result<Args, String> {
+    let argv: Vec<String> = std::env::args().collect();
+
+    if argv.len() != 2 || argv[1] != ARGS_STDIN_FLAG {
+        return Ok(Args::parse());
+    }
+
+    let mut raw = String::new();
+    std::io::stdin()
+        .read_to_string(&mut raw)
+        .map_err(|e| format!("{ARGS_STDIN_FLAG}: could not read stdin: {e}"))?;
+
+    let mut full = vec![argv[0].clone()];
+    full.extend(args_from_json(&raw)?);
+
+    let args = Args::try_parse_from(full).map_err(|e| e.to_string())?;
+
+    if matches!(args.command, Commands::FilePut { .. }) {
+        return Err(format!(
+            "{ARGS_STDIN_FLAG} cannot carry `file-put`: its bytes come from stdin too"
+        ));
+    }
+
+    Ok(args)
+}
+
 pub fn get_output() -> CliOutput {
-    let args = Args::parse();
+    let args = match read_args() {
+        Ok(args) => args,
+        Err(message) => return CliOutput::Error(message),
+    };
     let config = AgendaConfig::new(get_vault_dir(&args));
 
     // Binary I/O is handled apart from the JSON dispatch below: its output is
@@ -657,4 +725,55 @@ pub fn get_output() -> CliOutput {
     };
 
     CliOutput::Json(value)
+}
+
+#[cfg(test)]
+mod args_stdin_tests {
+    use super::args_from_json;
+
+    #[test]
+    fn test_args_from_json_reads_an_array_of_strings() {
+        let args = args_from_json(r#"["set","--id","a.md:1","--body","- hi"]"#).unwrap();
+        assert_eq!(args, vec!["set", "--id", "a.md:1", "--body", "- hi"]);
+    }
+
+    /// The whole point: an argument may hold anything a user can type, because
+    /// nothing between here and the caller is trying to tokenize it.
+    #[test]
+    fn test_args_from_json_keeps_quotes_backslashes_and_newlines() {
+        let args =
+            args_from_json(r#"["set","--body","- const re = /\\d+/g;\n- say(\"hi\")"]"#).unwrap();
+        assert_eq!(args[2], "- const re = /\\d+/g;\n- say(\"hi\")");
+    }
+
+    #[test]
+    fn test_args_from_json_accepts_an_empty_argument() {
+        // An empty string is a real argument — the old string protocol dropped it.
+        let args = args_from_json(r#"["file-set","--path","a.md","--content",""]"#).unwrap();
+        assert_eq!(args.len(), 5);
+        assert_eq!(args[4], "");
+    }
+
+    #[test]
+    fn test_args_from_json_accepts_an_empty_array() {
+        assert_eq!(args_from_json("[]").unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_args_from_json_rejects_a_non_array() {
+        let err = args_from_json(r#"{"args":["get"]}"#).unwrap_err();
+        assert!(err.contains("expected a JSON array"), "{}", err);
+    }
+
+    #[test]
+    fn test_args_from_json_rejects_a_non_string_argument() {
+        let err = args_from_json(r#"["get","--sort",3]"#).unwrap_err();
+        assert!(err.contains("must be a string"), "{}", err);
+    }
+
+    #[test]
+    fn test_args_from_json_rejects_malformed_json() {
+        let err = args_from_json("[\"get\"").unwrap_err();
+        assert!(err.contains("not valid JSON"), "{}", err);
+    }
 }
