@@ -54,25 +54,15 @@ unblocked in the same pass. The user should never have to restate this.
 
 ### Pending
 
-- #TODO 33 clippy warnings, 25 of them auto-fixable @effort(low) @priority(C)
-  - `cargo clippy --fix --lib -p agenda-core` applies 25 of them mechanically. The bulk is
-    `collapsible_if` (10), `or_insert_with` where `or_default` says it (4), `needless_borrow`
-    (3), `&Vec` where `&[_]` would do (2), `map_or` simplifications (2).
-  - Worth doing in one commit *on its own*, with the full suite either side, so that the diff
-    is reviewable as "no behaviour change" — mixing it into a feature commit is what makes a
-    mechanical change unreviewable.
-
-- #TODO two functions take 9 and 10 arguments @effort(medium) @priority(C)
-  - `cli.rs:396 handle_set` (10) and `task.rs:723 task_set_fields` (9). Both are the same
-    shape: a config, an id, and a run of `Option<&str>` fields that must be passed positionally
-    — so adding a field means touching every caller, and a call site says nothing about which
-    `Option` is which. A `TaskFields` struct with named fields would make both self-describing
-    and make the CLI→task hand-off one value instead of eight.
-
-- #TODO `backlinks.rs:158` — `vault_path` is only used to pass itself down @effort(low) @priority(D)
-  - `scan_dir_recursive` threads `vault_path` through the recursion and never reads it.
-    Either it was meant to be used (a relative-path calculation that got dropped?) or it is
-    dead weight on the signature. Read it before deleting — clippy cannot tell which.
+- #TODO two files with the same stem in different directories collide in the backlink index
+  @effort(medium) @priority(C)
+  - Found while deleting `scan_dir_recursive`'s dead `vault_path`. `scan_vault_files` keys on
+    the **basename stem**, and `files_map` is a `HashMap<String, PathBuf>`, so `a/notes.md` and
+    `b/notes.md` are one key and the later scan wins — one of them silently has no backlinks.
+  - The key is right for the syntax: a `[[link]]` names a file by its stem alone, so an index
+    keyed on the vault-relative path could not be looked up from a link. The question is what
+    an *ambiguous* link should do — pick the nearest, pick both, or report the collision — and
+    that is a syntax decision, not an implementation one. Decide before changing anything.
 
 ## Decisions — answered 2026-07-25
 
@@ -84,6 +74,12 @@ unblocked in the same pass. The user should never have to restate this.
   `Vec<String>`, which every module is written against.
 
 ## Done
+
+- **#DONE Clippy sweep, 32 warnings down to 5** — `cargo clippy --fix` applied 24 mechanically (`collapsible_if`, `or_insert_with`→`or_default`, `needless_borrow`, `push_str` of a one-char literal, `map_or`→`is_some_and`, a manual `strip_suffix`, an elided lifetime), on its own commit with the 253-test suite green either side. Two things worth knowing for next time: **`clippy --fix` leaves the bodies of collapsed `if let … && …` blocks over-indented**, and they had to be re-indented by hand — because **core is not rustfmt-clean to begin with** (129 `cargo fmt --check` diffs across files nobody touched, including `integration_tests.rs`, `grep.rs`, `main.rs`), so running `cargo fmt` to fix the indentation would have buried a 7-file diff in a 12-file one. Deciding whether core adopts rustfmt wholesale is its own task.
+
+- **#DONE `task_set_fields` takes a named struct** — `TaskFields<'a>` (`title`, `state`, `properties`, `tags`, `clear_tags`, `clear_properties`, `body`, `#[derive(Default, Clone, Copy)]`) replaces the run of seven positional options; `task_set_fields` is 3 arguments and `handle_set` is 4, both clippy-clean. The `has_fields` check moved onto the struct as `TaskFields::any_set()`. One subtlety preserved deliberately: `properties` is `Some` exactly when the `--property` flag was *given*, not when parsing produced a non-empty map — whether a field was asked for is what decides the `--line` conflict, and a `--property` value core could not parse is still an asked-for field. Test call sites went from nine positional `None`s to `&TaskFields { body: Some(…), ..Default::default() }`. Verified live on a scratch vault: title+property+tag, state, and all three 400 paths (line/field conflict, no field, invalid state).
+
+- **#DONE `scan_dir_recursive`'s `vault_path` deleted** — read before deleting, as the note asked: it was threaded through the recursion and never read, and nothing was missing. The keys are basename stems on purpose, because that is what a `[[link]]` names; documented on the function. The same read turned up the stem-collision hazard, now filed above.
 
 - **#DONE A line that will not decode is no longer dropped** — `file_lines_get_result` ended in `filter_map(Result::ok)`, which silently discards any line that is not valid UTF-8. Since `TaskFileRef` holds every line of a file and writes all of them back on any mutation, a dropped line was a line **deleted from the user's vault** the next time any task in that file changed state — proven by a failing test first (a three-line file read back as two). Now reads bytes and decodes each line lossily: the bad byte becomes U+FFFD, which is visible and recoverable, where a missing line is neither. Splitting is pinned to match `BufRead::lines()` exactly (CRLF, trailing newline, empty file). The wider question this exposes — whether a file should round-trip byte-exactly at all — was answered as C1 below: it should not, and the normalisation is now documented on the `fs_utils` module.
 
