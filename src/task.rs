@@ -720,17 +720,54 @@ pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> Result<Stri
     Ok(line.to_string())
 }
 
+/// What a `set` writes, named rather than positional.
+///
+/// Every field is optional in its own way — `None` means "leave it alone", and
+/// the two `clear_*` flags mean "empty it", which is a different instruction
+/// from writing an empty list. As a run of positional `Option<&str>` arguments
+/// these were indistinguishable at a call site: seven of them in a row, and
+/// adding one meant touching every caller to add another `None`.
+#[derive(Default, Clone, Copy)]
+pub struct TaskFields<'a> {
+    pub title: Option<&'a str>,
+    pub state: Option<&'a str>,
+    pub properties: Option<&'a std::collections::HashMap<String, String>>,
+    pub tags: Option<&'a [String]>,
+    pub clear_tags: bool,
+    pub clear_properties: bool,
+    pub body: Option<&'a str>,
+}
+
+impl TaskFields<'_> {
+    /// Whether anything at all was asked for. A `set` naming no field has
+    /// nothing to do, and one naming a field *and* a whole line is ambiguous —
+    /// both are refused by the caller, which needs to ask this to tell them apart.
+    pub fn any_set(&self) -> bool {
+        self.title.is_some()
+            || self.state.is_some()
+            || self.properties.is_some()
+            || self.tags.is_some()
+            || self.clear_tags
+            || self.clear_properties
+            || self.body.is_some()
+    }
+}
+
 pub fn task_set_fields(
     config: &AgendaConfig,
     task_id: &str,
-    title: Option<&str>,
-    state: Option<&str>,
-    properties: Option<&std::collections::HashMap<String, String>>,
-    tags: Option<&[String]>,
-    clear_tags: bool,
-    clear_properties: bool,
-    body: Option<&str>,
+    fields: &TaskFields,
 ) -> Result<Task, String> {
+    let TaskFields {
+        title,
+        state,
+        properties,
+        tags,
+        clear_tags,
+        clear_properties,
+        body,
+    } = *fields;
+
     if let Some(s) = state
         && !config.is_valid_state(s)
     {

@@ -628,7 +628,7 @@ mod include_children {
 mod task_set_body {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::task::task_set_fields;
+    use crate::task::{task_set_fields, TaskFields};
 
     #[test]
     fn test_set_body_replaces_existing_body() {
@@ -640,8 +640,12 @@ mod task_set_body {
         let task_id = "tasks.md:1";
 
         let result = task_set_fields(
-            &config, task_id, None, None, None, None, false, false,
-            Some("replaced body"),
+            &config,
+            task_id,
+            &TaskFields {
+                body: Some("replaced body"),
+                ..Default::default()
+            },
         )
         .unwrap();
 
@@ -660,8 +664,12 @@ mod task_set_body {
         let task_id = "tasks.md:5";
 
         let result = task_set_fields(
-            &config, task_id, None, None, None, None, false, false,
-            Some("added body"),
+            &config,
+            task_id,
+            &TaskFields {
+                body: Some("added body"),
+                ..Default::default()
+            },
         )
         .unwrap();
 
@@ -681,8 +689,12 @@ mod task_set_body {
         let task_id = "tasks.md:1";
 
         let result = task_set_fields(
-            &config, task_id, None, None, None, None, false, false,
-            Some("line one\nline two"),
+            &config,
+            task_id,
+            &TaskFields {
+                body: Some("line one\nline two"),
+                ..Default::default()
+            },
         )
         .unwrap();
 
@@ -730,7 +742,7 @@ mod body_blank_lines {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::task_set_fields;
+    use crate::task::{task_set_fields, TaskFields};
 
     fn load() -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("body-blank-lines"));
@@ -766,13 +778,10 @@ mod body_blank_lines {
         let result = task_set_fields(
             &config,
             "tasks.md:1",
-            None,
-            None,
-            None,
-            None,
-            false,
-            false,
-            Some("replaced"),
+            &TaskFields {
+                body: Some("replaced"),
+                ..Default::default()
+            },
         )
         .unwrap();
 
@@ -799,13 +808,10 @@ mod body_blank_lines {
         task_set_fields(
             &config,
             "tasks.md:1",
-            None,
-            None,
-            None,
-            None,
-            false,
-            false,
-            Some("para one\n\npara two"),
+            &TaskFields {
+                body: Some("para one\n\npara two"),
+                ..Default::default()
+            },
         )
         .unwrap();
 

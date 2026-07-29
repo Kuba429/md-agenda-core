@@ -18,7 +18,7 @@ use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
 use crate::task::tasks_filter_by_title;
 use crate::task::{
-    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields,
+    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields, TaskFields,
     tasks_attach_ancestors, tasks_resolve_trees, Task,
 };
 use crate::task::{tasks_sort, tasks_sort_by};
@@ -397,21 +397,9 @@ fn handle_set(
     config: &AgendaConfig,
     id: Option<&str>,
     line: Option<&str>,
-    title: Option<&str>,
-    state: Option<&str>,
-    property: &Option<Vec<String>>,
-    tag: &Option<Vec<String>>,
-    remove_tags: bool,
-    remove_properties: bool,
-    body: Option<&str>,
+    fields: &TaskFields,
 ) -> Value {
-    let has_fields = title.is_some()
-        || state.is_some()
-        || property.is_some()
-        || tag.is_some()
-        || remove_tags
-        || remove_properties
-        || body.is_some();
+    let has_fields = fields.any_set();
 
     if line.is_some() && has_fields {
         return json!({"code": 400, "error": "Cannot use --line with field arguments (--title, --state, --property, --tag, --body). They are mutually exclusive."});
@@ -433,20 +421,7 @@ fn handle_set(
         return json!({"code": 400, "error": "Either --line or at least one field argument (--title, --state, --property, --tag, --body) is required."});
     }
 
-    let properties = parse_property_args(property);
-    let tags: Option<Vec<String>> = tag.as_ref().map(|t| t.to_vec());
-
-    match task_set_fields(
-        config,
-        id,
-        title,
-        state,
-        if properties.is_empty() { None } else { Some(&properties) },
-        tags.as_deref(),
-        remove_tags,
-        remove_properties,
-        body,
-    ) {
+    match task_set_fields(config, id, fields) {
         Ok(task) => json!({"code": 200, "message": "task updated", "task": task}),
         Err(e) => json!({"code": 400, "error": e}),
     }
@@ -633,18 +608,22 @@ pub fn get_output() -> CliOutput {
             remove_tags,
             remove_properties,
             body,
-        } => handle_set(
-            &config,
-            id.as_deref(),
-            line.as_deref(),
-            title.as_deref(),
-            state.as_deref(),
-            property,
-            tag,
-            *remove_tags,
-            *remove_properties,
-            body.as_deref(),
-        ),
+        } => {
+            let properties = parse_property_args(property);
+            // `Some` exactly when the flag was given, empty map or not: whether a
+            // field was *asked for* is what decides the `--line` conflict, and a
+            // `--property` clap could not parse is still an asked-for field.
+            let fields = TaskFields {
+                title: title.as_deref(),
+                state: state.as_deref(),
+                properties: property.as_ref().map(|_| &properties),
+                tags: tag.as_deref(),
+                clear_tags: *remove_tags,
+                clear_properties: *remove_properties,
+                body: body.as_deref(),
+            };
+            handle_set(&config, id.as_deref(), line.as_deref(), &fields)
+        }
         Commands::Add { title, task_id } => handle_add(&config, title, task_id.as_deref()),
         Commands::Change {
             task_id,
