@@ -108,8 +108,7 @@ fn tokenize_word(word: &str) -> Result<Vec<Token>, QueryError> {
         }
     }
 
-    if word.ends_with(':') {
-        let prefix = &word[..word.len() - 1];
+    if let Some(prefix) = word.strip_suffix(':') {
         if is_known_prefix(prefix) {
             result.push(prefix_token(prefix));
             return Ok(result);
@@ -293,7 +292,7 @@ impl<'a> ParserState<'a> {
                         Ok(expr)
                     }
                     Some(tok) => Err(QueryError {
-                        message: format!("expected ')' but got {:?}", token_name(&tok)),
+                        message: format!("expected ')' but got {:?}", token_name(tok)),
                         pos: self.pos,
                     }),
                     None => Err(QueryError {

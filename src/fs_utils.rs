@@ -27,10 +27,7 @@ use std::io::Write;
 use std::path::Path;
 
 pub fn file_lines_get(filename: &str) -> Vec<String> {
-    match file_lines_get_result(filename) {
-        Ok(lines) => lines,
-        Err(_) => vec![],
-    }
+    file_lines_get_result(filename).unwrap_or_default()
 }
 
 pub fn file_lines_get_result(filename: &str) -> Result<Vec<String>> {
@@ -129,10 +126,10 @@ pub fn file_line_insert(
 pub fn ensure_file_exists(filename: &str) -> Result<()> {
     let path = Path::new(filename);
 
-    if let Some(parent) = path.parent() {
-        if !parent.exists() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.exists()
+    {
+        fs::create_dir_all(parent)?;
     }
 
     if !path.exists() {

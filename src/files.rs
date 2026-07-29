@@ -31,10 +31,10 @@ fn collect_markdown_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
         }
         if path.is_dir() {
             collect_markdown_files(&path, base, out);
-        } else if path.extension().is_some_and(|ext| ext == "md") {
-            if let Ok(rel) = path.strip_prefix(base) {
-                out.push(rel.to_string_lossy().replace('\\', "/"));
-            }
+        } else if path.extension().is_some_and(|ext| ext == "md")
+            && let Ok(rel) = path.strip_prefix(base)
+        {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
         }
     }
 }

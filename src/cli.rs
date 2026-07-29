@@ -465,10 +465,10 @@ fn handle_change(
     state: Option<&str>,
     property: Option<&Vec<String>>,
 ) -> Value {
-    if let Some(s) = state {
-        if let Err(e) = task_change_state(config, task_id, s) {
-            return json!({"code": 400, "error": e});
-        }
+    if let Some(s) = state
+        && let Err(e) = task_change_state(config, task_id, s)
+    {
+        return json!({"code": 400, "error": e});
     }
     if let Some(prop) = property {
         let key = &prop[0];

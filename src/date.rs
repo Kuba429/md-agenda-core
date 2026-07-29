@@ -78,10 +78,10 @@ fn to_gnu_expression(expr: &str) -> Option<String> {
 /// So the anchored run answers a question the plain one cannot, and its failure
 /// is the signal to fall back to the plain one and keep the time.
 fn resolve_via_gnu_date(expr: &str) -> Option<String> {
-    if let Some(anchored) = run_gnu_date(&format!("00:00 {expr}")) {
-        if let Some(day) = anchored.strip_suffix("T00:00") {
-            return Some(day.to_string());
-        }
+    if let Some(anchored) = run_gnu_date(&format!("00:00 {expr}"))
+        && let Some(day) = anchored.strip_suffix("T00:00")
+    {
+        return Some(day.to_string());
     }
 
     let resolved = run_gnu_date(expr)?;

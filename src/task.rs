@@ -42,7 +42,7 @@ pub struct Task {
 impl Task {
     pub fn tags_populate(&mut self) {
         TAG_RE.find_iter(&self.raw).for_each(|i| {
-            let tag = (&(i.as_str())[1..]).to_string();
+            let tag = (i.as_str())[1..].to_string();
             if is_state_tag(&tag) {
                 self.state = tag;
             } else {
@@ -358,11 +358,11 @@ pub fn tasks_attach_ancestors(config: &AgendaConfig, mut tasks: Vec<Task>) -> Ve
 
     for (_, mut task) in all_tasks {
         task.children = Vec::new();
-        if let Some(ref parent_id) = task.parent {
-            if all_ids.contains(parent_id) {
-                children_map.entry(parent_id.clone()).or_default().push(task);
-                continue;
-            }
+        if let Some(ref parent_id) = task.parent
+            && all_ids.contains(parent_id)
+        {
+            children_map.entry(parent_id.clone()).or_default().push(task);
+            continue;
         }
         roots.push(task);
     }
@@ -392,7 +392,7 @@ fn attach_children(
     }
 }
 
-pub fn flatten_and_collect<'a>(tasks: &'a [Task]) -> (Vec<&'a Task>, HashSet<&'a str>) {
+pub fn flatten_and_collect(tasks: &[Task]) -> (Vec<&Task>, HashSet<&str>) {
     let mut flat: Vec<&Task> = Vec::with_capacity(tasks.len());
     let mut child_ids: HashSet<&str> = HashSet::new();
     let mut stack: Vec<&Task> = tasks.iter().collect();
@@ -564,9 +564,9 @@ pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, V
     let mut acc: IndexMap<String, Vec<&str>> = IndexMap::new();
 
     for task_id in task_ids {
-        acc.entry(task_filename_get(&task_id))
-            .or_insert_with(Vec::new)
-            .push(&task_id);
+        acc.entry(task_filename_get(task_id))
+            .or_default()
+            .push(task_id);
     }
 
     acc
@@ -731,10 +731,10 @@ pub fn task_set_fields(
     clear_properties: bool,
     body: Option<&str>,
 ) -> Result<Task, String> {
-    if let Some(s) = state {
-        if !config.is_valid_state(s) {
-            return Err(format!("Invalid state: {}", s));
-        }
+    if let Some(s) = state
+        && !config.is_valid_state(s)
+    {
+        return Err(format!("Invalid state: {}", s));
     }
 
     let mut file = TaskFileRef::load(config, task_id)?;
@@ -902,12 +902,10 @@ pub fn task_change_property(
             new_content = prop_re
                 .replace_all(&new_content, format!("@{}({})", key, val))
                 .to_string();
+        } else if new_content.ends_with(' ') {
+            new_content.push_str(&format!("@{}({})", key, val));
         } else {
-            if new_content.ends_with(' ') {
-                new_content.push_str(&format!("@{}({})", key, val));
-            } else {
-                new_content.push_str(&format!(" @{}({})", key, val));
-            }
+            new_content.push_str(&format!(" @{}({})", key, val));
         }
     } else {
         // remove the property if value is None

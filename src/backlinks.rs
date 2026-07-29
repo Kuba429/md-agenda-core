@@ -60,7 +60,7 @@ impl LinkIndex {
                     index
                         .links_to_sources
                         .entry(link.target.clone())
-                        .or_insert_with(Vec::new)
+                        .or_default()
                         .push(filename.clone());
 
                     links_in_file.push(link.target);
@@ -163,10 +163,10 @@ fn scan_dir_recursive(
             let path = entry.path();
             if path.is_dir() {
                 scan_dir_recursive(&path, vault_path, files);
-            } else if path.extension().map_or(false, |ext| ext == "md") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    files.push((stem.to_string(), path));
-                }
+            } else if path.extension().is_some_and(|ext| ext == "md")
+                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            {
+                files.push((stem.to_string(), path));
             }
         }
     }
@@ -299,7 +299,7 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
 
         for (block_idx, block) in backlink.blocks.iter().enumerate() {
             if block_idx > 0 {
-                section.push_str("\n");
+                section.push('\n');
             }
 
             let first_line = block.lines.first().map(|s| s.as_str()).unwrap_or("");
@@ -312,7 +312,7 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                 section.push_str("- [[");
                 section.push_str(&backlink.source_file);
                 section.push_str("]]");
-                section.push_str("\n");
+                section.push('\n');
                 section.push_str(&" ".repeat(multi_link_indent));
                 section.push_str(first_line.trim());
                 link_line_indent = multi_link_indent;
@@ -370,12 +370,13 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
             let first_link_pos = block.lines.iter().position(|l| l.contains("[["));
 
             for (j, line) in block.lines.iter().skip(1).enumerate() {
-                if let Some(first_link) = first_link_pos {
-                    if first_link > 0 && j < first_link {
-                        let has_link_later = block.lines[j..].iter().any(|l| l.contains("[["));
-                        if !has_link_later {
-                            continue;
-                        }
+                if let Some(first_link) = first_link_pos
+                    && first_link > 0
+                    && j < first_link
+                {
+                    let has_link_later = block.lines[j..].iter().any(|l| l.contains("[["));
+                    if !has_link_later {
+                        continue;
                     }
                 }
 
@@ -409,11 +410,11 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
                     let mut prev_link_indent = link_line_indent;
                     for k in (0..j).rev() {
                         let pl = &block.lines[k];
-                        if pl.trim_start().starts_with('*') || pl.trim_start().starts_with('-') {
-                            if pl.contains("[[") {
-                                prev_link_indent = pl.len() - pl.trim_start().len();
-                                break;
-                            }
+                        if (pl.trim_start().starts_with('*') || pl.trim_start().starts_with('-'))
+                            && pl.contains("[[")
+                        {
+                            prev_link_indent = pl.len() - pl.trim_start().len();
+                            break;
                         }
                     }
 
@@ -584,10 +585,7 @@ fn collect_backlinks_parallel(
         std::collections::HashMap::new();
 
     for (filename, blocks) in file_results {
-        backlinks_map
-            .entry(filename)
-            .or_insert_with(Vec::new)
-            .extend(blocks);
+        backlinks_map.entry(filename).or_default().extend(blocks);
     }
 
     backlinks_from_blocks(backlinks_map)
@@ -668,7 +666,7 @@ pub fn collect_backlinks_using_index_with_duplicates(
         if !blocks.is_empty() {
             backlinks_map
                 .entry(source.to_string())
-                .or_insert_with(Vec::new)
+                .or_default()
                 .extend(blocks);
         }
     }
@@ -681,19 +679,19 @@ fn extract_blocks_for_source(
     target_filename: &str,
     files_map: &std::collections::HashMap<String, PathBuf>,
 ) -> Vec<Block> {
-    if let Some(path) = files_map.get(source_file) {
-        if let Ok(content) = read_file_content(path) {
-            let clean_content = skip_backlink_section(&content);
-            return extract_blocks(&clean_content, source_file)
-                .into_iter()
-                .filter(|block| {
-                    block
-                        .extract_links()
-                        .iter()
-                        .any(|l| l.target == target_filename)
-                })
-                .collect();
-        }
+    if let Some(path) = files_map.get(source_file)
+        && let Ok(content) = read_file_content(path)
+    {
+        let clean_content = skip_backlink_section(&content);
+        return extract_blocks(&clean_content, source_file)
+            .into_iter()
+            .filter(|block| {
+                block
+                    .extract_links()
+                    .iter()
+                    .any(|l| l.target == target_filename)
+            })
+            .collect();
     }
 
     Vec::new()
