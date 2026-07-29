@@ -27,6 +27,25 @@ Set the vault directory before using the API:
 std::env::set_var("AGENDA_VAULT_DIR", "/path/to/your/vault");
 ```
 
+## Arguments on stdin
+
+Invoked as `agenda-core --args-stdin` — with that flag and nothing else — the CLI
+reads its arguments as a JSON array of strings on stdin instead of from argv:
+
+```bash
+echo '["set","--id","notes.md:1","--body","- const re = /\\d+/g;"]' \
+  | agenda-core --args-stdin
+```
+
+It behaves identically either way; this exists because argv does not stretch. The
+kernel caps a single argument at roughly 128 KB (`MAX_ARG_STRLEN`), and a task
+body is ordinary user text that can exceed it — passing it as an argument then
+fails at the OS boundary with an error no caller can act on. The web backend
+switches to this route past 64 KB.
+
+`file-put` is refused on this route: its bytes already come from stdin, and stdin
+cannot carry both.
+
 ## API Overview
 
 ### Task States
