@@ -48,11 +48,7 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
 
 ### Discovery
 
-- `README.md`'s "Task State Management" section lists 6 states (`TODO, IN_PROGRESS, DONE, NEXT, WAIT, LATER`), but `grep::TASK_STATES` (`src/grep.rs`) actually has 7 — `ARCHIVED` was added later and `task_state_next`/`task_state_prev` cycle through it. The README is stale on this point; don't trust it as the source of truth for the state list, check `TASK_STATES` in code instead.
-
-### Lesson
-
-- `MarkdownTaskRepository::load_tasks_with_filter` is `#[deprecated(note = "use load_all_tasks() and apply filters explicitly instead")]` but still has one caller in `cli.rs` under `#[allow(deprecated)]`. When touching CLI filtering code, prefer migrating that remaining call to `load_tasks_for_query` (which drives off `GrepStrategy`/`analyze_query`) over adding new logic on top of the deprecated path.
+- **The state list is config, not a constant.** `AgendaConfig` owns `states` (cycle order) and `done_states`; `grep::TASK_STATES` survives only as the default list `new()` seeds from — 9 states, the last three of which (`LATER`, `CANCELLED`, `ARCHIVED`) `README.md` still does not list. Never read the state list out of the README; read the config, or ask `agenda-core states`.
 
 ## 2026-07-11 (refactor pass)
 
@@ -80,12 +76,26 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
 
 - The two-phase query design means flag-based filtering only needs a *superset* grep: `TaskFilters::apply` re-checks everything precisely in memory, so `TaskFilters::strategy()` can pick any single narrowing strategy (include-states beats tag beats property beats exclude) without correctness risk. This is what made deleting `load_tasks_with_filter` safe.
 
+## Rust housekeeping
+
+### Lesson
+
+- **Core is not rustfmt-clean** — 129 `cargo fmt --check` diffs across files nobody has touched, `integration_tests.rs` and `grep.rs` among them. So `cargo fmt` cannot be used to tidy up after a change: it buries a 7-file diff in a 12-file one. Whether core adopts rustfmt wholesale is its own task, and until it is decided, format by hand.
+- **`clippy --fix` leaves the bodies of collapsed `if let … && …` blocks over-indented.** Re-indent by hand after a sweep; see above for why `cargo fmt` is not the answer.
+
+### Lesson
+
+- **A refusal is cheaper than a half-supported path.** `--args-stdin` refuses `file-put` outright with a clear message rather than letting its bytes be eaten as arguments — stdin cannot carry both.
+- **Options that only make sense together belong in a struct.** `task_set_fields` took seven positional options; `TaskFields<'a>` (with `Default`) replaced them, and the test call sites went from nine positional `None`s to naming the one field they meant. One subtlety worth preserving: `properties` is `Some` exactly when the flag was *given*, not when parsing produced a non-empty map — whether a field was asked for is what decides the `--line` conflict.
+- **`filter_map(Result::ok)` over file lines deletes the user's data.** `file_lines_get_result` dropped any line that was not valid UTF-8, and since `TaskFileRef` writes every line back on any mutation, that line was gone from the vault the next time a task in the file changed state. Lines are decoded lossily now: U+FFFD is visible and recoverable, a missing line is neither.
+- **A "fold these two functions together" note can be a semantics decision in disguise.** `collect_backlinks_using_index` and its `_with_duplicates` variant are not equivalent — `extract_blocks_for_source` already returns every matching block per source, so the dup path double-counts when a source links the target twice. Left unfolded; the over-count in the production dup path is worth its own look.
+
 ## 2026-07-12 — How the backlog is kept
 
 ### Decision
 
 - **Every TODO item carries `@effort(low|medium|high)` and `@priority(A|B|C|D)`**, in the app's own property syntax. `low` is under an hour, `medium` a session, `high` spans sessions or crosses the `core`/`web` boundary; `A` is user-facing or blocking, `B` worth doing, `C` hygiene, `D` nice to have. The scales are different in kind on purpose — words for effort, letters for priority — so a line can never be misread as to which is which, and letters sort without a lookup table. `web/frontend/.agent/TODO.md` follows the same convention, and its `LOG.md` carries the reasoning.
-- Done work leaves the backlog for `## Done`, one line each: the outcome is kept, the plan that produced it is not.
+- **Done work is deleted from the backlog, not archived in it.** What shipped is in the code and in `git log`; anything worth keeping about *why* becomes a lesson here. A list of finished plans only buries the live items.
 
 ### Lesson
 
