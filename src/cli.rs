@@ -394,7 +394,7 @@ pub(crate) fn handle_get_filtered_tasks(
     json!(tasks)
 }
 
-fn handle_set(
+pub(crate) fn handle_set(
     config: &AgendaConfig,
     id: Option<&str>,
     line: Option<&str>,
@@ -422,8 +422,14 @@ fn handle_set(
         return json!({"code": 400, "error": "Either --line or at least one field argument (--title, --state, --property, --tag, --body) is required."});
     }
 
+    // Re-read the written task rather than returning the one just built in
+    // memory, exactly as `change` does. `task_set_fields` knows the line it
+    // wrote and nothing else, so its task carries an empty body and no
+    // children — a client that caches the answer would take that as "this task
+    // has no subtasks" and stop being able to act on the ones it is showing.
+    // One task shape for every command that returns a task.
     match task_set_fields(config, id, fields) {
-        Ok(task) => json!({"code": 200, "message": "task updated", "task": task}),
+        Ok(_) => json!({"code": 200, "message": "task updated", "task": task_get_by_id(config, id)}),
         Err(e) => json!({"code": 400, "error": e}),
     }
 }

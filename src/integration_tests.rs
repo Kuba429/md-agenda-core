@@ -1227,3 +1227,55 @@ mod files_crud {
         assert!(file_content_set(&config, "/tmp/evil.md", "x").is_err());
     }
 }
+
+/// `set` answers with the same task shape as `get` and `change`.
+///
+/// It used to answer with the task it had just built in memory from the line it
+/// wrote: no body, no children. A client that caches what a command returns
+/// therefore learned "this task has no subtasks" the moment a tag or a title was
+/// changed, and every action that resolves a body bullet back to its task —
+/// opening a subtask, its context menu — silently stopped working until the next
+/// full fetch.
+#[cfg(test)]
+mod cli_set_response {
+    use super::scenarios::*;
+    use crate::cli::handle_set;
+    use crate::config::AgendaConfig;
+    use crate::task::TaskFields;
+
+    #[test]
+    fn set_answers_with_the_body_and_children_resolved() {
+        let vault = vault_path("set-returns-tree");
+        let tasks_file = vault.join("tasks.md");
+        let original = std::fs::read_to_string(&tasks_file).unwrap();
+
+        let config = AgendaConfig::new(vault);
+        let tags = vec!["urgent".to_string()];
+        let response = handle_set(
+            &config,
+            Some("tasks.md:1"),
+            None,
+            &TaskFields {
+                tags: Some(&tags),
+                ..Default::default()
+            },
+        );
+
+        std::fs::write(&tasks_file, original).unwrap();
+
+        let task = &response["task"];
+        assert_eq!(task["tags"][0], "urgent");
+        assert!(
+            task["body"].as_str().unwrap().contains("child one"),
+            "body should be the task's own body, was {:?}",
+            task["body"]
+        );
+
+        let children = task["children"].as_array().unwrap();
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0]["title"], "child one");
+        assert_eq!(children[1]["title"], "child two");
+        // The tree is resolved all the way down, as `get` resolves it.
+        assert_eq!(children[0]["children"][0]["title"], "grandchild");
+    }
+}
