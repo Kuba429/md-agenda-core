@@ -16,6 +16,7 @@
 //! line — are not the same task, so every repeat after the first is reissued.
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use crate::config::AgendaConfig;
 use crate::fs_utils::file_lines_write;
@@ -43,33 +44,87 @@ impl IndexReport {
     }
 }
 
-/// A new identity: ten base36 characters, which is short enough to sit in a
-/// line a human reads and wide enough that a vault will not see a collision.
-/// Generated ids are checked against the ones already seen regardless, since
-/// that check has to exist for copy-pasted lines anyway.
-fn new_id() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
+/// Where the last id handed out for a vault is remembered between runs.
+///
+/// A **hint, never the truth.** The authority is the vault itself: every id in
+/// it is collected before anything is handed out, and a candidate that is taken
+/// is skipped. Losing this file, or running against a vault it knows nothing
+/// about, costs a slower first allocation and nothing else.
+///
+/// Keyed by the vault's path so two vaults do not push each other's numbering
+/// up, and kept in the temp directory because it is a cache: it must never be
+/// something a user has to back up, sync or reason about.
+fn sequence_cache_path(vault_dir: &Path) -> PathBuf {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
 
-    // Seeded from the clock and the address of a fresh allocation: enough
-    // spread for ids minted in one pass, with no dependency added for it.
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let boxed = Box::new(0u8);
-    let addr = (&*boxed as *const u8) as u64;
+    let mut hasher = DefaultHasher::new();
+    vault_dir.hash(&mut hasher);
+    std::env::temp_dir().join(format!("agenda-core-ids-{:016x}", hasher.finish()))
+}
 
-    let mut state = nanos ^ addr.rotate_left(17) ^ 0x9E3779B97F4A7C15;
-    let mut id = String::with_capacity(10);
-    for _ in 0..10 {
-        // xorshift64*, enough for identifiers that are checked for collision.
-        state ^= state >> 12;
-        state ^= state << 25;
-        state ^= state >> 27;
-        let digit = (state.wrapping_mul(0x2545F4914F6CDD1D) >> 33) % 36;
-        id.push(char::from_digit(digit as u32, 36).unwrap_or('0'));
+fn read_last_id(path: &Path) -> u64 {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Best-effort: a cache that cannot be written costs the next run one scan
+/// upward, which is not a reason to fail an index that already succeeded.
+fn write_last_id(path: &Path, last: u64) {
+    let _ = std::fs::write(path, last.to_string());
+}
+
+/// Hands out the next free id in the sequence.
+///
+/// Ids count upward rather than being random, so they stay short and are the
+/// same shape everywhere. Two rules make that safe:
+///
+/// - **A number already in the vault is skipped**, however it got there — a
+///   hand-typed id, a copied line, or a vault indexed by a build that numbered
+///   differently. `taken` holds every id found in the *whole* vault before the
+///   first one is handed out, which is why indexing reads everything first: a
+///   candidate must be checked against ids further down the vault, not only
+///   against the ones already passed.
+/// - **The counter never goes backwards.** It starts past the highest id the
+///   vault holds and past the cached last one, so deleting a task does not put
+///   its number back into circulation — a number that meant one task last week
+///   must not silently come to mean another.
+struct IdSequence {
+    next: u64,
+    taken: HashSet<String>,
+}
+
+impl IdSequence {
+    fn new(taken: HashSet<String>, cached_last: u64) -> Self {
+        // Past anything the vault already uses, so an unindexed vault carrying
+        // hand-written numbers does not spend the first allocations colliding.
+        let highest = taken
+            .iter()
+            .filter_map(|id| id.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        IdSequence {
+            next: highest.max(cached_last) + 1,
+            taken,
+        }
     }
-    id
+
+    fn allocate(&mut self) -> String {
+        loop {
+            let candidate = self.next.to_string();
+            self.next += 1;
+            if self.taken.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
+    }
+
+    /// The last id handed out, for the cache.
+    fn last(&self) -> u64 {
+        self.next.saturating_sub(1)
+    }
 }
 
 /// Whether a line is a task line — a bullet carrying a state.
@@ -103,46 +158,67 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
         return Err("the vault cannot be written to".to_string());
     }
 
-    let mut report = IndexReport::default();
-    let mut seen: HashSet<String> = HashSet::new();
-
+    // Read once, keep the lines: the whole vault has to be known before the
+    // first id is handed out, or a sequential candidate could be given to one
+    // task while an existing task further down already wears it.
+    let mut files: Vec<(String, Vec<String>)> = Vec::new();
     for filename in config.source.list_files() {
-        let Some(mut lines) = config.source.read_lines(&filename) else {
-            continue;
-        };
-        let mut touched = false;
+        if let Some(lines) = config.source.read_lines(&filename) {
+            files.push((filename, lines));
+        }
+    }
 
-        for line in lines.iter_mut() {
+    let mut report = IndexReport::default();
+    let mut taken: HashSet<String> = HashSet::new();
+    // Which task lines must be rewritten, as (file index, line index). A line
+    // is here because it has no id, or because a task above it already had the
+    // same one — the first claim keeps it, so the answer never depends on the
+    // order files happen to be read in.
+    let mut needs_id: Vec<(usize, usize)> = Vec::new();
+
+    for (file_index, (_, lines)) in files.iter().enumerate() {
+        for (line_index, line) in lines.iter().enumerate() {
             if !is_task_line(line) {
                 continue;
             }
             report.tasks += 1;
 
             match Task::from_string(line, "").uid {
-                // First claim on an id keeps it; every repeat is a different
-                // task wearing a copied line.
-                Some(uid) if seen.insert(uid.clone()) => continue,
+                Some(uid) if taken.insert(uid.clone()) => continue,
                 Some(_) => report.reassigned += 1,
                 None => report.written += 1,
             }
-
-            let fresh = loop {
-                let candidate = new_id();
-                if seen.insert(candidate.clone()) {
-                    break candidate;
-                }
-            };
-            *line = line_with_id(line, &fresh);
-            touched = true;
-        }
-
-        if touched {
-            let path = config.vault_dir.join(&filename);
-            file_lines_write(path.to_string_lossy().as_ref(), &lines)
-                .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
-            report.files += 1;
+            needs_id.push((file_index, line_index));
         }
     }
+
+    if needs_id.is_empty() {
+        return Ok(report);
+    }
+
+    let cache = sequence_cache_path(&config.vault_dir);
+    let mut sequence = IdSequence::new(taken, read_last_id(&cache));
+
+    let mut touched: HashSet<usize> = HashSet::new();
+    for (file_index, line_index) in needs_id {
+        let fresh = sequence.allocate();
+        let line = &mut files[file_index].1[line_index];
+        *line = line_with_id(line, &fresh);
+        touched.insert(file_index);
+    }
+
+    for file_index in 0..files.len() {
+        if !touched.contains(&file_index) {
+            continue;
+        }
+        let (filename, lines) = &files[file_index];
+        let path = config.vault_dir.join(filename);
+        file_lines_write(path.to_string_lossy().as_ref(), lines)
+            .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
+        report.files += 1;
+    }
+
+    write_last_id(&cache, sequence.last());
 
     Ok(report)
 }
@@ -181,13 +257,65 @@ mod tests {
         );
     }
 
+    /// Ids count upward, so they stay short and read the same everywhere.
     #[test]
-    fn generated_ids_are_ten_base36_characters() {
-        for _ in 0..50 {
-            let id = new_id();
-            assert_eq!(id.len(), 10, "{}", id);
-            assert!(id.chars().all(|c| c.is_ascii_alphanumeric()), "{}", id);
-        }
+    fn ids_are_handed_out_in_order() {
+        let mut sequence = IdSequence::new(HashSet::new(), 0);
+
+        assert_eq!(sequence.allocate(), "1");
+        assert_eq!(sequence.allocate(), "2");
+        assert_eq!(sequence.allocate(), "3");
+        assert_eq!(sequence.last(), 3);
+    }
+
+    /// A number already worn by a task further down the vault is skipped, not
+    /// handed to a second task.
+    #[test]
+    fn a_taken_number_is_skipped() {
+        let taken: HashSet<String> = ["2".to_string(), "3".to_string()].into_iter().collect();
+        let mut sequence = IdSequence::new(taken, 0);
+
+        // The counter starts past the highest number the vault already holds.
+        assert_eq!(sequence.allocate(), "4");
+    }
+
+    /// Ids of deleted tasks are not put back into circulation: a number that
+    /// meant one task last week must not quietly come to mean another.
+    #[test]
+    fn the_cache_stops_the_sequence_going_backwards() {
+        let mut sequence = IdSequence::new(HashSet::new(), 40);
+
+        assert_eq!(sequence.allocate(), "41");
+    }
+
+    /// The cache is a hint. A vault it knows nothing about must still be given
+    /// ids that do not collide with the ones already in it.
+    #[test]
+    fn the_vault_outranks_a_stale_cache() {
+        let taken: HashSet<String> = ["9".to_string()].into_iter().collect();
+        let mut sequence = IdSequence::new(taken, 2);
+
+        assert_eq!(sequence.allocate(), "10");
+    }
+
+    /// Ids that are not numbers at all — hand-written, or from an older build —
+    /// are still respected as taken.
+    #[test]
+    fn a_non_numeric_id_is_still_taken() {
+        let taken: HashSet<String> = ["kdy6wpkcq8".to_string(), "1".to_string()]
+            .into_iter()
+            .collect();
+        let mut sequence = IdSequence::new(taken, 0);
+
+        assert_eq!(sequence.allocate(), "2");
+    }
+
+    #[test]
+    fn the_cache_is_keyed_by_vault() {
+        assert_ne!(
+            sequence_cache_path(Path::new("/one/vault")),
+            sequence_cache_path(Path::new("/another/vault"))
+        );
     }
 
     #[test]

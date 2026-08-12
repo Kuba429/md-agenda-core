@@ -1504,6 +1504,70 @@ mod index_vault {
         assert!(!content.contains("@priority"), "was {:?}", content);
     }
 
+    /// Ids count upward, so a freshly indexed vault reads 1, 2, 3 rather than
+    /// carrying ten random characters on every line.
+    #[test]
+    fn a_fresh_vault_is_numbered_from_one() {
+        let dir = vault(&[("a.md", "- one #TODO\n- two #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        index_vault(&config).unwrap();
+
+        let content = read(&dir, "a.md");
+        assert!(content.contains("- one #TODO @id(1)"), "was {:?}", content);
+        assert!(content.contains("- two #TODO @id(2)"), "was {:?}", content);
+    }
+
+    /// The vault is the authority, not the counter: a number worn by a task
+    /// **further down** must not be handed to one above it, which is why the
+    /// whole vault is read before the first id is allocated.
+    #[test]
+    fn a_number_already_used_later_in_the_vault_is_not_reused() {
+        let dir = vault(&[("a.md", "- needs one #TODO\n- has one #TODO @id(1)\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        index_vault(&config).unwrap();
+
+        let content = read(&dir, "a.md");
+        assert!(content.contains("- has one #TODO @id(1)"), "was {:?}", content);
+        assert!(content.contains("- needs one #TODO @id(2)"), "was {:?}", content);
+    }
+
+    /// A task added after an index continues the sequence rather than restarting
+    /// it — and keeps going even though the earlier numbers are still in use.
+    #[test]
+    fn a_later_task_continues_the_sequence() {
+        let dir = vault(&[("a.md", "- one #TODO\n- two #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        index_vault(&config).unwrap();
+
+        std::fs::write(
+            dir.path().join("a.md"),
+            "- one #TODO @id(1)\n- two #TODO @id(2)\n- three #TODO\n",
+        )
+        .unwrap();
+        index_vault(&config).unwrap();
+
+        assert!(read(&dir, "a.md").contains("- three #TODO @id(3)"));
+    }
+
+    /// A deleted task's number does not come back: it meant that task, and
+    /// reusing it would make a stored version and a current one disagree about
+    /// which task an id names.
+    #[test]
+    fn a_deleted_tasks_number_is_not_handed_out_again() {
+        let dir = vault(&[("a.md", "- one #TODO\n- two #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        index_vault(&config).unwrap();
+
+        // "two" (id 2) is gone, and a new task takes its place in the file.
+        std::fs::write(dir.path().join("a.md"), "- one #TODO @id(1)\n- new #TODO\n").unwrap();
+        index_vault(&config).unwrap();
+
+        let content = read(&dir, "a.md");
+        assert!(content.contains("- new #TODO @id(3)"), "was {:?}", content);
+    }
+
     /// Content handed in has nowhere to be written back to; writing to a
     /// directory instead would put the ids somewhere nobody named.
     #[test]
