@@ -1615,3 +1615,77 @@ mod index_vault {
         assert!(index_vault(&config).is_err());
     }
 }
+
+/// Resolving a task by its durable id.
+///
+/// The whole reason ids exist: an address (`path:line`) says where a task was a
+/// moment ago, and this says which task it *is*. Anything comparing two versions
+/// of a vault has to be able to ask the second question.
+#[cfg(test)]
+mod get_by_uid {
+    use crate::config::AgendaConfig;
+    use crate::index::index_vault;
+    use crate::repository::MarkdownTaskRepository;
+    use tempfile::TempDir;
+
+    fn indexed(content: &str) -> (TempDir, AgendaConfig) {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.md"), content).unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        index_vault(&config).unwrap();
+        (dir, config)
+    }
+
+    fn uid_of(config: &AgendaConfig, title: &str) -> String {
+        let repo = MarkdownTaskRepository::new(config.clone());
+        repo.load_all_tasks(false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title == title)
+            .and_then(|task| task.uid)
+            .expect("task should have been indexed")
+    }
+
+    /// The point of the whole exercise: the id still finds the task after every
+    /// address in the file has moved.
+    #[test]
+    fn a_task_is_found_after_its_address_changed() {
+        let (dir, config) = indexed("- alpha #TODO\n- target #TODO\n");
+        let uid = uid_of(&config, "target");
+        let before = MarkdownTaskRepository::new(config.clone())
+            .load_all_tasks(false)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.title == "target")
+            .unwrap()
+            .id;
+
+        // Two lines inserted above it: every address below moves.
+        let content = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+        std::fs::write(
+            dir.path().join("a.md"),
+            format!("- new one #TODO\n- new two #TODO\n{}", content),
+        )
+        .unwrap();
+
+        let found = MarkdownTaskRepository::new(config.clone())
+            .load_all_tasks(false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.uid.as_deref() == Some(uid.as_str()))
+            .expect("the id should still find it");
+
+        assert_eq!(found.title, "target");
+        assert_ne!(found.id, before, "its address should have moved");
+    }
+
+    /// A subtask carries one too, so a click on a nested row can be resolved.
+    #[test]
+    fn a_subtask_carries_its_own_id() {
+        let (_dir, config) = indexed("- parent #TODO\n    - child #TODO\n");
+
+        let uid = uid_of(&config, "child");
+
+        assert!(!uid.is_empty());
+    }
+}

@@ -60,6 +60,11 @@ pub enum Commands {
     Get {
         #[arg(short, long)]
         task_id: Option<String>,
+        /// Resolves a task by its durable `@id(...)` rather than by its
+        /// `path:line` address, which changes whenever a line moves above it.
+        /// The one way to find *the same task* in a vault that has been edited.
+        #[arg(long)]
+        uid: Option<String>,
         #[arg(long)]
         next_state: Option<String>,
         #[arg(long)]
@@ -384,6 +389,25 @@ fn handle_index(config: &AgendaConfig) -> Value {
     }
 }
 
+/// The task wearing this durable id, resolved like `get --task-id` once found.
+///
+/// A whole-vault scan, deliberately: a `@id(...)` can be anywhere, and the point
+/// of asking by id rather than by address is that the caller does *not* know
+/// where the task is any more.
+fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
+    let repo = MarkdownTaskRepository::new(config.clone());
+    let found = repo
+        .load_all_tasks(false)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|task| task.uid.as_deref() == Some(wanted));
+
+    match found {
+        Some(task) => json!({ "task": task_get_by_id(config, &task.id) }),
+        None => json!({ "code": 404, "error": format!("No task with id {}", wanted) }),
+    }
+}
+
 fn handle_get_parent(config: &AgendaConfig, child_id: &str) -> Value {
     json!({ "task": task_parent_get(config, child_id) })
 }
@@ -701,6 +725,7 @@ pub fn get_output() -> CliOutput {
     let value = match &args.command {
         Commands::Get {
             task_id,
+            uid,
             next_state,
             previous_state,
             parent_of,
@@ -728,6 +753,8 @@ pub fn get_output() -> CliOutput {
 
             if let Some(q) = query_debug {
                 handle_query_debug(&config, q)
+            } else if let Some(wanted) = uid {
+                handle_get_by_uid(&config, wanted)
             } else if let Some(id) = task_id {
                 handle_get_by_id(&config, id)
             } else if let Some(ns) = next_state {
