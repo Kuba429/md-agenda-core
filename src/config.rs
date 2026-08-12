@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+use crate::source::VaultSource;
 
 /// All knobs the library reads at runtime. Everything that used to be a magic
 /// literal scattered through the modules (default file, capture target,
@@ -7,6 +10,10 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub struct AgendaConfig {
     pub vault_dir: PathBuf,
+    /// Where content is read from. `Dir(vault_dir)` normally; `Memory` when the
+    /// caller handed the content in. Every reader goes through this, so the two
+    /// cannot answer differently about the same text — see `source.rs`.
+    pub source: VaultSource,
     /// File that `task_add` appends top-level tasks to.
     pub default_file: PathBuf,
     /// File (relative to the vault) that `task_capture` targets when no
@@ -36,9 +43,23 @@ pub struct AgendaConfig {
 
 impl AgendaConfig {
     pub fn new(vault_dir: PathBuf) -> Self {
+        let source = VaultSource::Dir(vault_dir.clone());
+        Self::with_source(vault_dir, source)
+    }
+
+    /// A config reading content handed in rather than a directory. `vault_dir`
+    /// is still set (paths in ids stay vault-relative and the states/indent
+    /// knobs are unchanged), but nothing reads from it — and nothing may write,
+    /// which the CLI enforces before a write command ever gets here.
+    pub fn from_content(files: BTreeMap<String, String>) -> Self {
+        Self::with_source(PathBuf::from("."), VaultSource::Memory(files))
+    }
+
+    fn with_source(vault_dir: PathBuf, source: VaultSource) -> Self {
         let default_file = vault_dir.join("agenda.md");
         AgendaConfig {
             vault_dir,
+            source,
             default_file,
             capture_file: "capture.md".to_string(),
             default_state: "TODO".to_string(),

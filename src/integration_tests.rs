@@ -1279,3 +1279,109 @@ mod cli_set_response {
         assert_eq!(children[0]["children"][0]["title"], "grandchild");
     }
 }
+
+/// Reading content that was handed in, rather than a directory.
+///
+/// The one thing worth proving is that there are not two answers. A second
+/// loader beside the filesystem one is only safe while it reports the *same*
+/// tasks for the same text — ids are `path:line`, so a single line split
+/// differently is a different task id, and the diff view comparing a stored
+/// version against a working one would then show changes nobody made.
+#[cfg(test)]
+mod input_source {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::repository::MarkdownTaskRepository;
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    /// Every markdown file of a scenario, as the `--input` map would carry it.
+    fn scenario_content(scenario: &str) -> BTreeMap<String, String> {
+        let root = vault_path(scenario);
+        let mut files = BTreeMap::new();
+        collect(&root, &root, &mut files);
+        files
+    }
+
+    fn collect(dir: &Path, base: &Path, out: &mut BTreeMap<String, String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect(&path, base, out);
+            } else if path.extension().is_some_and(|e| e == "md") {
+                let rel = path.strip_prefix(base).unwrap().to_string_lossy().to_string();
+                out.insert(rel, std::fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+
+    fn tasks_as_json(config: &AgendaConfig) -> String {
+        let repo = MarkdownTaskRepository::new(config.clone());
+        let tasks = repo.load_all_tasks(true).unwrap();
+        serde_json::to_string_pretty(&tasks).unwrap()
+    }
+
+    /// The anti-divergence test: the same content, read both ways, is the same
+    /// tasks — same ids, same bodies, same parents, same order.
+    #[test]
+    fn handed_in_content_reads_the_same_as_the_directory() {
+        for scenario in [
+            "basic",
+            "filter",
+            "query",
+            "include-body",
+            "body-blank-lines",
+            "include-children-nested",
+        ] {
+            let from_dir = AgendaConfig::new(vault_path(scenario));
+            let from_content = AgendaConfig::from_content(scenario_content(scenario));
+
+            assert_eq!(
+                tasks_as_json(&from_content),
+                tasks_as_json(&from_dir),
+                "scenario {} read differently from content than from disk",
+                scenario
+            );
+        }
+    }
+
+    /// The query DSL is applied after loading, so it must work identically —
+    /// this is what lets the memory side keep one candidate scan instead of a
+    /// per-strategy reimplementation.
+    #[test]
+    fn queries_filter_handed_in_content() {
+        let config = AgendaConfig::from_content(
+            [(
+                "notes.md".to_string(),
+                "- one #TODO #work\n- two #TODO #home\n- three #DONE #work\n".to_string(),
+            )]
+            .into_iter()
+            .collect(),
+        );
+
+        let repo = MarkdownTaskRepository::new(config.clone());
+        let tasks = repo.load_all_tasks(false).unwrap();
+        let matched = crate::query::parse_and_filter("tag:work AND state:TODO", &tasks).unwrap();
+
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].title, "one");
+    }
+
+    /// A file absent from the input is absent, not empty — an id pointing into
+    /// it must fail rather than resolve against nothing.
+    #[test]
+    fn a_file_not_handed_in_does_not_exist() {
+        let config = AgendaConfig::from_content(
+            [("a.md".to_string(), "- one #TODO\n".to_string())]
+                .into_iter()
+                .collect(),
+        );
+
+        let repo = MarkdownTaskRepository::new(config.clone());
+        let tasks = repo.load_all_tasks(false).unwrap();
+
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].id, "a.md:1");
+        assert!(crate::task::task_get_flat(&config, "b.md:1").is_none());
+    }
+}

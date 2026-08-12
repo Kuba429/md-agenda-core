@@ -18,39 +18,22 @@ fn resolve_vault_path(config: &AgendaConfig, path: &str) -> Result<PathBuf, Stri
     Ok(config.vault_dir.join(rel))
 }
 
-fn collect_markdown_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') {
-            continue;
-        }
-        if path.is_dir() {
-            collect_markdown_files(&path, base, out);
-        } else if path.extension().is_some_and(|ext| ext == "md")
-            && let Ok(rel) = path.strip_prefix(base)
-        {
-            out.push(rel.to_string_lossy().replace('\\', "/"));
-        }
-    }
-}
-
 /// Every markdown file in the vault, as sorted vault-relative paths.
 pub fn files_list(config: &AgendaConfig) -> Vec<String> {
-    let mut files = Vec::new();
-    collect_markdown_files(&config.vault_dir, &config.vault_dir, &mut files);
-    files.sort();
-    files
+    config.source.list_files()
 }
 
 /// The file's full content, verbatim.
 pub fn file_content_get(config: &AgendaConfig, path: &str) -> Result<String, String> {
-    let full = resolve_vault_path(config, path)?;
-    fs::read_to_string(&full).map_err(|e| format!("Cannot read {}: {}", path, e))
+    // Resolved first even for a handed-in source: the containment rule ("no
+    // absolute paths, no `..`") is about what a client is allowed to *ask for*,
+    // and dropping it for one source would make the same request legal in one
+    // mode and refused in the other.
+    resolve_vault_path(config, path)?;
+    config
+        .source
+        .read_string(path)
+        .ok_or_else(|| format!("Cannot read {}", path))
 }
 
 /// Ensures the file exists, creating it empty (with parent directories) when

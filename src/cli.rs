@@ -27,7 +27,7 @@ use clap::Subcommand;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -39,6 +39,19 @@ pub struct Args {
 
     #[arg(short, long)]
     pub vault_dir: Option<String>,
+
+    /// Read the vault's content from here instead of from a directory: a JSON
+    /// object of vault-relative path → file content.
+    ///
+    /// For content that has no directory — a file's previous version, which
+    /// lives only inside git. **Read-only**: parsing must never create files,
+    /// since many readers run at once for unrelated reasons, so a write command
+    /// given `--input` is refused rather than being pointed somewhere.
+    ///
+    /// Size is not a concern: this is an ordinary argument, and anything past
+    /// the argv limit already travels over `--args-stdin`.
+    #[arg(long, allow_hyphen_values = true)]
+    pub input: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -178,6 +191,43 @@ pub enum Commands {
     /// so a client reads the recognised states and which are terminal from here
     /// instead of hardcoding its own copy.
     States {},
+}
+
+/// Whether a command changes the vault. `--input` is refused for every one of
+/// them: handed-in content has nowhere to be written back to, and silently
+/// writing to the *directory* instead would put the answer somewhere the caller
+/// never named.
+fn command_writes(command: &Commands) -> bool {
+    matches!(
+        command,
+        Commands::Set { .. }
+            | Commands::Add { .. }
+            | Commands::Change { .. }
+            | Commands::Capture { .. }
+            | Commands::Backlinks { .. }
+            | Commands::FileEnsure { .. }
+            | Commands::FilePut { .. }
+            | Commands::FileSet { .. }
+    )
+}
+
+/// The config a run reads through: a directory, or content handed in.
+fn build_config(args: &Args) -> Result<AgendaConfig, String> {
+    let Some(input) = &args.input else {
+        return Ok(AgendaConfig::new(get_vault_dir(args)));
+    };
+
+    if args.vault_dir.is_some() {
+        return Err("--input and --vault-dir name two different vaults".to_string());
+    }
+    if command_writes(&args.command) {
+        return Err("--input is read-only".to_string());
+    }
+
+    let files: BTreeMap<String, String> = serde_json::from_str(input)
+        .map_err(|e| format!("--input must be a JSON object of path to content: {}", e))?;
+
+    Ok(AgendaConfig::from_content(files))
 }
 
 fn get_vault_dir(args: &Args) -> PathBuf {
@@ -611,7 +661,10 @@ pub fn get_output() -> CliOutput {
         Ok(args) => args,
         Err(message) => return CliOutput::Error(message),
     };
-    let config = AgendaConfig::new(get_vault_dir(&args));
+    let config = match build_config(&args) {
+        Ok(config) => config,
+        Err(message) => return CliOutput::Json(json!({"code": 400, "error": message})),
+    };
 
     // Binary I/O is handled apart from the JSON dispatch below: its output is
     // not a `Value`, and its input (for `FilePut`) is stdin, not an argument.

@@ -433,7 +433,7 @@ impl TaskFileRef {
         let filename = task_filename_get(task_id);
         let line_nr = task_line_get(task_id);
         let full_path = config.vault_dir.join(&filename);
-        let lines = file_lines_get(full_path.to_string_lossy().as_ref());
+        let lines = config.source.read_lines(&filename).unwrap_or_default();
         if line_nr == 0 || line_nr > lines.len() {
             return Err(format!("Invalid task ID: {}", task_id));
         }

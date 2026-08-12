@@ -1,11 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
-use std::path::Path;
 use std::process::Command;
 
 use rayon::prelude::*;
+use regex::Regex;
 
 use crate::config::AgendaConfig;
+use crate::fs_utils::split_lines_lossy;
+use crate::source::VaultSource;
 
 pub const TASK_STATES: &[&str] = &[
     "TODO",
@@ -149,32 +151,61 @@ fn group_matches_by_file(rg_stdout: &str) -> HashMap<String, Vec<(usize, String)
     by_file
 }
 
-/// The single grep engine behind every `tasks_grep*` function: runs rg over
-/// the vault, drops matches inside backlinks sections, applies the line check,
-/// and returns matches as `file:line:content` lines.
+/// The candidate matches, before any filtering: `rg` over the vault, or the
+/// same pattern run over content that was handed in.
+///
+/// The in-memory side is one scan for every caller rather than a per-strategy
+/// reimplementation, and that is safe for a documented reason: `GrepStrategy` is
+/// only a *superset prefilter* (see `query.rs`) — correctness lives in
+/// `TaskFilters::apply` and `parse_and_filter`, which are pure and already run
+/// on whatever this returns. A prefilter that returns too much is slow; one that
+/// returns too little is wrong, and matching the pattern per line cannot.
+fn candidate_matches(
+    config: &AgendaConfig,
+    pattern: &str,
+) -> Result<HashMap<String, Vec<(usize, String)>>, Box<dyn Error>> {
+    let VaultSource::Memory(files) = &config.source else {
+        let output = Command::new("rg")
+            .args(["-H", "-n", "--multiline", pattern, "."])
+            .current_dir(config.vault_dir_string())
+            .output()?;
+        return Ok(group_matches_by_file(&String::from_utf8_lossy(
+            &output.stdout,
+        )));
+    };
+
+    let regex = Regex::new(pattern)?;
+    let mut by_file: HashMap<String, Vec<(usize, String)>> = HashMap::new();
+    for (filename, content) in files {
+        let matches: Vec<(usize, String)> = split_lines_lossy(content.as_bytes())
+            .into_iter()
+            .enumerate()
+            .filter(|(_, line)| regex.is_match(line))
+            .map(|(index, line)| (index + 1, line))
+            .collect();
+        if !matches.is_empty() {
+            by_file.insert(filename.clone(), matches);
+        }
+    }
+    Ok(by_file)
+}
+
+/// The single grep engine behind every `tasks_grep*` function: collects
+/// candidate matches from the source, drops matches inside backlinks sections,
+/// applies the line check, and returns matches as `file:line:content` lines.
 fn grep_task_lines(
     config: &AgendaConfig,
     pattern: &str,
     check: &LineCheck,
 ) -> Result<String, Box<dyn Error>> {
-    let vault_str = config.vault_dir_string();
-
-    let output = Command::new("rg")
-        .args(["-H", "-n", "--multiline", pattern, "."])
-        .current_dir(&vault_str)
-        .output()?;
-
     let matches_by_file: Vec<(String, Vec<(usize, String)>)> =
-        group_matches_by_file(&String::from_utf8_lossy(&output.stdout))
-            .into_iter()
-            .collect();
+        candidate_matches(config, pattern)?.into_iter().collect();
 
     let kept_per_file: Vec<Vec<(usize, String)>> = matches_by_file
         .par_iter()
         .map(|(filename, matches)| {
-            let full_path = Path::new(&vault_str).join(filename);
-            let (backlink_start_line, file_content) = match std::fs::read_to_string(&full_path) {
-                Ok(content) => {
+            let (backlink_start_line, file_content) = match config.source.read_string(filename) {
+                Some(content) => {
                     let bl_start = content
                         .lines()
                         .enumerate()
@@ -182,7 +213,7 @@ fn grep_task_lines(
                         .map(|(i, _)| i + 1);
                     (bl_start, Some(content))
                 }
-                Err(_) => (None, None),
+                None => (None, None),
             };
 
             matches

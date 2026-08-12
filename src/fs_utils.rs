@@ -52,7 +52,7 @@ pub fn file_lines_get_result(filename: &str) -> Result<Vec<String>> {
 /// Line splitting matches `BufRead::lines()` exactly: `\r\n` and `\n` both end a
 /// line, a trailing newline ends the last line rather than starting an empty
 /// one, and an empty file has no lines at all.
-fn split_lines_lossy(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn split_lines_lossy(bytes: &[u8]) -> Vec<String> {
     if bytes.is_empty() {
         return vec![];
     }

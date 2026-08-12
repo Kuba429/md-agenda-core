@@ -70,8 +70,6 @@ impl MarkdownTaskRepository {
     }
 
     fn parse_task_ids(&self, rg_result: String, include_body: bool) -> Result<Vec<Task>, String> {
-        use crate::fs_utils::file_lines_get_result;
-
         let task_ids: HashSet<String> = rg_result
             .lines()
             .filter_map(|line| {
@@ -84,7 +82,7 @@ impl MarkdownTaskRepository {
 
         let grouped = tasks_group_by_filename(&task_ids);
 
-        let vault_dir = self.config.vault_dir.clone();
+        let source = &self.config.source;
 
         let mut filenames: Vec<_> = grouped.keys().cloned().collect();
         filenames.sort();
@@ -94,11 +92,7 @@ impl MarkdownTaskRepository {
             .enumerate()
             .filter_map(|(idx, filename)| {
                 let tasks = grouped.get(filename)?;
-                let full_path = vault_dir.join(filename);
-                let lines = match file_lines_get_result(full_path.to_string_lossy().as_ref()) {
-                    Ok(l) => l,
-                    Err(_) => return None,
-                };
+                let lines = source.read_lines(filename)?;
 
                 let mut sorted_tasks: Vec<String> =
                     tasks.iter().map(|s| (*s).to_string()).collect();
