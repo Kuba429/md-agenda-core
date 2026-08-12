@@ -63,6 +63,9 @@ fn sequence_cache_path(vault_dir: &Path) -> PathBuf {
     std::env::temp_dir().join(format!("agenda-core-ids-{:016x}", hasher.finish()))
 }
 
+/// Read only by the incremental path (`IdSequence::resuming`), which is not
+/// built yet — an index pass deliberately ignores this file and deletes it.
+#[allow(dead_code)]
 fn read_last_id(path: &Path) -> u64 {
     std::fs::read_to_string(path)
         .ok()
@@ -74,6 +77,14 @@ fn read_last_id(path: &Path) -> u64 {
 /// upward, which is not a reason to fail an index that already succeeded.
 fn write_last_id(path: &Path, last: u64) {
     let _ = std::fs::write(path, last.to_string());
+}
+
+/// Thrown away at the start of an index pass. An index rebuilds the numbering
+/// from the vault itself, so a remembered high-water mark would only stop it
+/// filling the gaps it is there to fill — and a pass that dies half way through
+/// must not leave a number behind that the next one would trust.
+fn forget_last_id(path: &Path) {
+    let _ = std::fs::remove_file(path);
 }
 
 /// The digits an id is written in: `1`-`9` then `a`-`z`, and **no zero**.
@@ -126,19 +137,35 @@ fn decode_id(id: &str) -> Option<u64> {
 ///   first one is handed out, which is why indexing reads everything first: a
 ///   candidate must be checked against ids further down the vault, not only
 ///   against the ones already passed.
-/// - **The counter never goes backwards.** It starts past the highest id the
-///   vault holds and past the cached last one, so deleting a task does not put
-///   its number back into circulation — a number that meant one task last week
-///   must not silently come to mean another.
+/// - **An index pass starts from the smallest free number.** `1` if `1` is free,
+///   then upward, skipping whatever is taken — so the numbering stays dense and
+///   a vault of forty tasks does not carry four-character ids because of tasks
+///   that were deleted years ago. The cost is deliberate and worth naming: a
+///   number freed by a deleted task can be handed to a different task, so two
+///   *commits* either side of an index can disagree about which task an id
+///   names. Within one diff (stored version against working tree) that only
+///   bites when the reuse happened in between.
 struct IdSequence {
     next: u64,
     taken: HashSet<String>,
 }
 
 impl IdSequence {
-    fn new(taken: HashSet<String>, cached_last: u64) -> Self {
-        // Past anything the vault already uses, so a vault carrying ids written
-        // by hand does not spend the first allocations colliding with them.
+    /// From the smallest free number upward — what an index pass uses. Gaps in
+    /// the numbering are filled rather than stepped over.
+    fn from_start(taken: HashSet<String>) -> Self {
+        IdSequence { next: 1, taken }
+    }
+
+    /// Continuing past everything already handed out — for adding one task to a
+    /// vault that is already indexed, where re-deriving the whole numbering
+    /// would be absurd and the remembered high-water mark is the point.
+    ///
+    /// Nothing writes an id incrementally yet: `index` is still the only writer.
+    /// This is the seam that path will use, kept beside the pass it has to agree
+    /// with rather than invented separately later.
+    #[allow(dead_code)]
+    fn resuming(taken: HashSet<String>, cached_last: u64) -> Self {
         let highest = taken
             .iter()
             .filter_map(|id| decode_id(id))
@@ -148,6 +175,17 @@ impl IdSequence {
             next: highest.max(cached_last) + 1,
             taken,
         }
+    }
+
+    /// The highest number anything in the vault now spells — what an index pass
+    /// leaves in the cache, so an incremental add starts above everything rather
+    /// than walking into a gap the index deliberately left alone.
+    fn high_water(&self) -> u64 {
+        self.taken
+            .iter()
+            .filter_map(|id| decode_id(id))
+            .max()
+            .unwrap_or(0)
     }
 
     fn allocate(&mut self) -> String {
@@ -160,7 +198,9 @@ impl IdSequence {
         }
     }
 
-    /// The last id handed out, for the cache.
+    /// The last id handed out. Not what goes in the cache — see `high_water`,
+    /// which is about the whole vault rather than about this pass.
+    #[allow(dead_code)]
     fn last(&self) -> u64 {
         self.next.saturating_sub(1)
     }
@@ -235,8 +275,11 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
         return Ok(report);
     }
 
+    // The vault is the only authority for an index pass: the cache goes first,
+    // so the numbering is rebuilt from what is actually there.
     let cache = sequence_cache_path(&config.vault_dir);
-    let mut sequence = IdSequence::new(taken, read_last_id(&cache));
+    forget_last_id(&cache);
+    let mut sequence = IdSequence::from_start(taken);
 
     let mut touched: HashSet<usize> = HashSet::new();
     for (file_index, line_index) in needs_id {
@@ -257,7 +300,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
         report.files += 1;
     }
 
-    write_last_id(&cache, sequence.last());
+    write_last_id(&cache, sequence.high_water());
 
     Ok(report)
 }
@@ -299,12 +342,11 @@ mod tests {
     /// Ids count upward, so they stay short and read the same everywhere.
     #[test]
     fn ids_are_handed_out_in_order() {
-        let mut sequence = IdSequence::new(HashSet::new(), 0);
+        let mut sequence = IdSequence::from_start(HashSet::new());
 
         assert_eq!(sequence.allocate(), "1");
         assert_eq!(sequence.allocate(), "2");
         assert_eq!(sequence.allocate(), "3");
-        assert_eq!(sequence.last(), 3);
     }
 
     /// Digits run out at 9 and letters carry on from there; `z` is the last
@@ -348,22 +390,24 @@ mod tests {
         assert_eq!(decode_id(""), None);
     }
 
-    /// A number already worn by a task further down the vault is skipped, not
-    /// handed to a second task.
+    /// An index pass starts at the smallest free number and fills the gaps,
+    /// skipping whatever is already worn — so a vault does not grow long ids
+    /// because of tasks that no longer exist.
     #[test]
-    fn a_taken_number_is_skipped() {
+    fn an_index_pass_fills_the_gaps_from_the_smallest() {
         let taken: HashSet<String> = ["2".to_string(), "3".to_string()].into_iter().collect();
-        let mut sequence = IdSequence::new(taken, 0);
+        let mut sequence = IdSequence::from_start(taken);
 
-        // The counter starts past the highest number the vault already holds.
+        assert_eq!(sequence.allocate(), "1");
         assert_eq!(sequence.allocate(), "4");
+        assert_eq!(sequence.allocate(), "5");
     }
 
-    /// Ids of deleted tasks are not put back into circulation: a number that
-    /// meant one task last week must not quietly come to mean another.
+    /// The cache belongs to the incremental path: adding one task to an indexed
+    /// vault continues past everything rather than re-deriving the numbering.
     #[test]
-    fn the_cache_stops_the_sequence_going_backwards() {
-        let mut sequence = IdSequence::new(HashSet::new(), 40);
+    fn resuming_continues_past_the_remembered_mark() {
+        let mut sequence = IdSequence::resuming(HashSet::new(), 40);
 
         assert_eq!(sequence.allocate(), encode_id(41));
     }
@@ -373,7 +417,7 @@ mod tests {
     #[test]
     fn the_vault_outranks_a_stale_cache() {
         let taken: HashSet<String> = ["9".to_string()].into_iter().collect();
-        let mut sequence = IdSequence::new(taken, 2);
+        let mut sequence = IdSequence::resuming(taken, 2);
 
         // Ten is `a`, not `10` — the vault's own `9` is what sets the floor.
         assert_eq!(sequence.allocate(), "a");
@@ -389,9 +433,21 @@ mod tests {
         let taken: HashSet<String> = ["notes-2024".to_string(), "1".to_string()]
             .into_iter()
             .collect();
-        let mut sequence = IdSequence::new(taken, 0);
+        let mut sequence = IdSequence::from_start(taken);
 
         assert_eq!(sequence.allocate(), "2");
+    }
+
+    /// What an index leaves behind is the whole vault's high-water mark, not
+    /// the last number this pass happened to hand out — an incremental add must
+    /// start above everything, not in a gap the index chose to leave.
+    #[test]
+    fn the_cache_is_left_at_the_vaults_high_water_mark() {
+        let taken: HashSet<String> = ["9".to_string()].into_iter().collect();
+        let mut sequence = IdSequence::from_start(taken);
+
+        assert_eq!(sequence.allocate(), "1");
+        assert_eq!(sequence.high_water(), 9);
     }
 
     #[test]

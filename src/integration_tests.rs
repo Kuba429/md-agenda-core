@@ -1551,11 +1551,15 @@ mod index_vault {
         assert!(read(&dir, "a.md").contains("- three #TODO @id(3)"));
     }
 
-    /// A deleted task's number does not come back: it meant that task, and
-    /// reusing it would make a stored version and a current one disagree about
-    /// which task an id names.
+    /// An index pass rebuilds the numbering from the vault, so a gap left by a
+    /// deleted task is filled rather than stepped over — that is what keeps ids
+    /// short in a vault that has churned.
+    ///
+    /// The price, chosen deliberately: a number can come to mean a different
+    /// task than it did before the pass, so two commits either side of an index
+    /// disagree about what `@id(2)` names.
     #[test]
-    fn a_deleted_tasks_number_is_not_handed_out_again() {
+    fn a_gap_left_by_a_deleted_task_is_filled() {
         let dir = vault(&[("a.md", "- one #TODO\n- two #TODO\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
         index_vault(&config).unwrap();
@@ -1565,7 +1569,37 @@ mod index_vault {
         index_vault(&config).unwrap();
 
         let content = read(&dir, "a.md");
-        assert!(content.contains("- new #TODO @id(3)"), "was {:?}", content);
+        assert!(content.contains("- new #TODO @id(2)"), "was {:?}", content);
+    }
+
+    /// The smallest free number wins, even when higher ones are in use — a
+    /// vault whose early ids were freed does not keep growing its id width.
+    #[test]
+    fn indexing_starts_at_one_when_one_is_free() {
+        let dir = vault(&[("a.md", "- keeps #TODO @id(5)\n- needs #TODO\n- also #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        index_vault(&config).unwrap();
+
+        let content = read(&dir, "a.md");
+        assert!(content.contains("- keeps #TODO @id(5)"), "was {:?}", content);
+        assert!(content.contains("- needs #TODO @id(1)"), "was {:?}", content);
+        assert!(content.contains("- also #TODO @id(2)"), "was {:?}", content);
+    }
+
+    /// A cache left by an earlier pass must not stop the next one filling gaps:
+    /// the vault is the authority, and the file is thrown away before the walk.
+    #[test]
+    fn a_stale_cache_does_not_hold_the_numbering_up() {
+        let dir = vault(&[("a.md", "- one #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        index_vault(&config).unwrap();
+
+        // Everything is renumbered from scratch on the next pass.
+        std::fs::write(dir.path().join("a.md"), "- fresh #TODO\n").unwrap();
+        index_vault(&config).unwrap();
+
+        assert!(read(&dir, "a.md").contains("- fresh #TODO @id(1)"));
     }
 
     /// Content handed in has nowhere to be written back to; writing to a
