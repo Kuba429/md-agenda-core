@@ -49,6 +49,20 @@ unblocked in the same pass. The user should never have to restate this.
 - LATER **Fold `collect_backlinks_using_index` into the `_with_duplicates` variant** @effort(low) @priority(C)
   - Only tests call the non-duplicates one. See the TODO in `backlinks.rs`.
 
+- #TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
+  - Every id in the API is `path:line` — built in `repository.rs`, `task.rs` (children,
+    `compute_parent`), split back apart by `task_filename_get` / `task_line_get`. It is an
+    *address*, not an identity: inserting a line at the top of a file changes the address of
+    every task below it, so an id handed out by one call can be stale by the next, and no two
+    versions of a file can be compared by it.
+  - Tasks now also carry `@id(...)` → `Task.uid`, written by `agenda-core index`. It was added
+    **beside** the address deliberately, so nothing broke: `web`'s cache keys, its URLs
+    (`?task=notes.md:7`) and `nvim`'s Store registry are all `path:line` today.
+  - Replacing it is the real fix and is a cross-repo change: core would resolve a `uid` to a
+    file and line at every entry point, and both clients would move off addresses. The part
+    that needs deciding first is what happens to a task with **no** uid — an unindexed vault, or
+    a task typed by hand between index runs — since under this scheme it becomes unaddressable.
+
 ## Ideas
 
 - _(none)_
