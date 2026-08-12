@@ -76,6 +76,45 @@ fn write_last_id(path: &Path, last: u64) {
     let _ = std::fs::write(path, last.to_string());
 }
 
+/// The digits an id is written in: `1`-`9` then `a`-`z`, and **no zero**.
+///
+/// Thirty-five symbols with no zero makes this bijective numeration: every
+/// number has exactly one spelling and no spelling has a leading zero to lose,
+/// so `9` is followed by `a`, `z` by `11`, and there is never an `id(01)` that
+/// might or might not be `id(1)`.
+const ID_DIGITS: &[u8] = b"123456789abcdefghijklmnopqrstuvwxyz";
+
+/// The `n`th id, counting from 1.
+fn encode_id(mut n: u64) -> String {
+    let base = ID_DIGITS.len() as u64;
+    let mut out = Vec::new();
+    while n > 0 {
+        // Bijective: the digit set has no zero, so the remainder is taken of
+        // `n - 1` and the carry divides `n - 1` too.
+        let index = ((n - 1) % base) as usize;
+        out.push(ID_DIGITS[index]);
+        n = (n - 1) / base;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Which number an id spells, or `None` for one this alphabet cannot express —
+/// a hand-written word, or an id from a build that numbered differently. Such an
+/// id is still **taken**; it just cannot say where the sequence has got to.
+fn decode_id(id: &str) -> Option<u64> {
+    if id.is_empty() {
+        return None;
+    }
+    let base = ID_DIGITS.len() as u64;
+    let mut value: u64 = 0;
+    for byte in id.bytes() {
+        let index = ID_DIGITS.iter().position(|d| *d == byte)?;
+        value = value.checked_mul(base)?.checked_add(index as u64 + 1)?;
+    }
+    Some(value)
+}
+
 /// Hands out the next free id in the sequence.
 ///
 /// Ids count upward rather than being random, so they stay short and are the
@@ -98,11 +137,11 @@ struct IdSequence {
 
 impl IdSequence {
     fn new(taken: HashSet<String>, cached_last: u64) -> Self {
-        // Past anything the vault already uses, so an unindexed vault carrying
-        // hand-written numbers does not spend the first allocations colliding.
+        // Past anything the vault already uses, so a vault carrying ids written
+        // by hand does not spend the first allocations colliding with them.
         let highest = taken
             .iter()
-            .filter_map(|id| id.parse::<u64>().ok())
+            .filter_map(|id| decode_id(id))
             .max()
             .unwrap_or(0);
         IdSequence {
@@ -113,7 +152,7 @@ impl IdSequence {
 
     fn allocate(&mut self) -> String {
         loop {
-            let candidate = self.next.to_string();
+            let candidate = encode_id(self.next);
             self.next += 1;
             if self.taken.insert(candidate.clone()) {
                 return candidate;
@@ -268,6 +307,47 @@ mod tests {
         assert_eq!(sequence.last(), 3);
     }
 
+    /// Digits run out at 9 and letters carry on from there; `z` is the last
+    /// single character, and the next id is two characters, not `10`.
+    #[test]
+    fn the_alphabet_runs_one_to_nine_then_a_to_z() {
+        let cases = [
+            (1, "1"),
+            (9, "9"),
+            (10, "a"),
+            (11, "b"),
+            (35, "z"),
+            (36, "11"),
+            (37, "12"),
+            (44, "19"),
+            (45, "1a"),
+            (70, "1z"),
+            (71, "21"),
+        ];
+
+        for (n, expected) in cases {
+            assert_eq!(encode_id(n), expected, "encode({})", n);
+        }
+    }
+
+    /// Every id spells exactly one number, which is what lets the sequence
+    /// resume from whatever the vault already holds.
+    #[test]
+    fn an_id_reads_back_as_the_number_it_spells() {
+        for n in 1..2000u64 {
+            assert_eq!(decode_id(&encode_id(n)), Some(n), "round trip {}", n);
+        }
+    }
+
+    /// No zero in the alphabet, so there is no second spelling of a number and
+    /// nothing to strip: `01` is not an id at all.
+    #[test]
+    fn an_id_this_alphabet_cannot_spell_is_not_a_number() {
+        assert_eq!(decode_id("01"), None);
+        assert_eq!(decode_id("a b"), None);
+        assert_eq!(decode_id(""), None);
+    }
+
     /// A number already worn by a task further down the vault is skipped, not
     /// handed to a second task.
     #[test]
@@ -285,7 +365,7 @@ mod tests {
     fn the_cache_stops_the_sequence_going_backwards() {
         let mut sequence = IdSequence::new(HashSet::new(), 40);
 
-        assert_eq!(sequence.allocate(), "41");
+        assert_eq!(sequence.allocate(), encode_id(41));
     }
 
     /// The cache is a hint. A vault it knows nothing about must still be given
@@ -295,14 +375,18 @@ mod tests {
         let taken: HashSet<String> = ["9".to_string()].into_iter().collect();
         let mut sequence = IdSequence::new(taken, 2);
 
-        assert_eq!(sequence.allocate(), "10");
+        // Ten is `a`, not `10` — the vault's own `9` is what sets the floor.
+        assert_eq!(sequence.allocate(), "a");
     }
 
     /// Ids that are not numbers at all — hand-written, or from an older build —
     /// are still respected as taken.
+    /// A hand-written id this alphabet cannot spell still holds its place: it
+    /// cannot say where the sequence has got to, but it must not be handed out
+    /// to somebody else either.
     #[test]
-    fn a_non_numeric_id_is_still_taken() {
-        let taken: HashSet<String> = ["kdy6wpkcq8".to_string(), "1".to_string()]
+    fn an_unspellable_id_is_still_taken() {
+        let taken: HashSet<String> = ["notes-2024".to_string(), "1".to_string()]
             .into_iter()
             .collect();
         let mut sequence = IdSequence::new(taken, 0);
