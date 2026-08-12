@@ -24,6 +24,15 @@ pub fn is_false(v: &bool) -> bool {
     !v
 }
 
+/// The property a task's durable identity is written as, `@id(...)`.
+///
+/// A task's address is `path:line`, which changes the moment a line is inserted
+/// above it — fine for reaching a task *now*, useless for saying that this task
+/// and that one are the same task in two versions of a file. This is the second
+/// thing, written into the line so it survives every edit, every reorder and a
+/// move between files, and it is written **only** by `agenda-core index`.
+pub const ID_PROPERTY: &str = "id";
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Task {
     pub title: String,
@@ -35,6 +44,13 @@ pub struct Task {
     pub parent: Option<String>,
     pub children: Vec<Task>,
     pub properties: IndexMap<String, String>,
+    /// The task's durable identity, when it has been indexed. Hoisted out of
+    /// `properties` rather than left in it: as a property it would render as a
+    /// chip in every client, need hiding in each of them separately, and be
+    /// wiped by `--remove-properties`. As a field it is invisible by default and
+    /// nothing has to remember it exists.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub uid: Option<String>,
     #[serde(skip_serializing_if = "is_false", default)]
     pub _ancestor: bool,
 }
@@ -58,6 +74,7 @@ impl Task {
                 props.insert(key, value);
             }
         });
+        self.uid = props.shift_remove(ID_PROPERTY);
         self.properties = props;
     }
 
@@ -73,6 +90,7 @@ impl Task {
             parent: None,
             children: vec![],
             properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
         };
         t.tags_populate();
@@ -455,16 +473,26 @@ impl TaskFileRef {
     }
 }
 
-/// Renders a task back into its markdown line: bullet, state, title, then
-/// properties (sorted by key for deterministic output), then tags.
+/// Renders a task back into its markdown line: bullet, state, title, the
+/// identity when there is one, then properties (sorted by key for deterministic
+/// output), then tags.
+///
+/// `uid` is written back first and separately because it is not in
+/// `properties` — a rewrite that forgot it would silently strip a task's
+/// identity, which is worse than never having given it one.
 fn task_line_render<'a>(
     bullet: &str,
     state: &str,
     title: &str,
+    uid: Option<&str>,
     properties: impl Iterator<Item = (&'a String, &'a String)>,
     tags: &[String],
 ) -> String {
     let mut line = format!("{} #{} {}", bullet, state, title);
+
+    if let Some(uid) = uid {
+        line.push_str(&format!(" @{}({})", ID_PROPERTY, uid));
+    }
 
     let mut sorted_props: Vec<(&str, &str)> =
         properties.map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -572,7 +600,7 @@ pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, V
     acc
 }
 
-fn is_line_bullet(line: &str) -> bool {
+pub fn is_line_bullet(line: &str) -> bool {
     let trimmed = line.trim_start();
     trimmed.starts_with("* ") || trimmed.starts_with("- ") || trimmed.starts_with("+ ")
 }
@@ -820,7 +848,14 @@ pub fn task_set_fields(
     let new_line = format!(
         "{}{}",
         indent,
-        task_line_render(bullet, &task.state, &task.title, task.properties.iter(), &task.tags)
+        task_line_render(
+            bullet,
+            &task.state,
+            &task.title,
+            task.uid.as_deref(),
+            task.properties.iter(),
+            &task.tags,
+        )
     );
 
     file.lines[file.line_nr - 1] = new_line.clone();
@@ -972,7 +1007,10 @@ pub fn task_capture(
         None => config.default_state.clone(),
     };
 
-    let task_line = task_line_render("*", &resolved_state, task_title, properties.iter(), tags);
+    // A captured task has no identity yet: ids are written only by `index`, so
+    // that a write command never has to be able to mint one.
+    let task_line =
+        task_line_render("*", &resolved_state, task_title, None, properties.iter(), tags);
 
     // A target containing ':' is a parent task id; otherwise it's a filename.
     if target.contains(':') {
@@ -1301,6 +1339,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1313,6 +1352,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1325,6 +1365,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
         ];
@@ -1354,6 +1395,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1366,6 +1408,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1381,6 +1424,7 @@ mod tests {
                     "scheduled".to_string(),
                     "2026-04-09T14:00".to_string(),
                 )]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1393,6 +1437,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("scheduled".to_string(), "2026-04-09".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
         ];
@@ -1444,6 +1489,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1456,6 +1502,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1468,6 +1515,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1480,6 +1528,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
         ];
@@ -1510,6 +1559,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1522,6 +1572,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "2".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1534,6 +1585,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
         ];
@@ -1559,6 +1611,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1571,6 +1624,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1583,6 +1637,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
         ];
@@ -1607,6 +1662,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "2".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1619,6 +1675,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1631,6 +1688,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "1".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
         ];
@@ -1655,6 +1713,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("scheduled".to_string(), "2024-02-01".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1667,6 +1726,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("scheduled".to_string(), "2024-01-15".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
         ];
@@ -1690,6 +1750,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1702,6 +1763,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1714,6 +1776,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
         ];
@@ -1742,6 +1805,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "high".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1754,6 +1818,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
             Task {
@@ -1766,6 +1831,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::from([("priority".to_string(), "high".to_string())]),
+                uid: None,
                 _ancestor: false,
             },
             Task {
@@ -1778,6 +1844,7 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
+            uid: None,
             _ancestor: false,
             },
         ];

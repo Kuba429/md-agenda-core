@@ -585,6 +585,7 @@ use crate::task::Task;
                 }
                 map
             },
+            uid: None,
             _ancestor: false,
         }
     }

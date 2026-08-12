@@ -1,6 +1,7 @@
 use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
+use crate::index::index_vault;
 use crate::files::{
     file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
     file_content_set, files_list,
@@ -191,6 +192,12 @@ pub enum Commands {
     /// so a client reads the recognised states and which are terminal from here
     /// instead of hardcoding its own copy.
     States {},
+    /// Gives every task in the vault a durable `@id(...)`, and reissues any id
+    /// two tasks share (the normal result of copying a task line).
+    ///
+    /// The only thing that writes one. Running it twice changes nothing, and
+    /// `written`/`reassigned` both zero means there is nothing to record.
+    Index {},
 }
 
 /// Whether a command changes the vault. `--input` is refused for every one of
@@ -208,6 +215,7 @@ fn command_writes(command: &Commands) -> bool {
             | Commands::FileEnsure { .. }
             | Commands::FilePut { .. }
             | Commands::FileSet { .. }
+            | Commands::Index {}
     )
 }
 
@@ -358,6 +366,22 @@ fn handle_states(config: &AgendaConfig) -> Value {
         .filter(|s| config.is_done_state(s))
         .collect();
     json!({ "states": config.states, "done": done })
+}
+
+/// Answers with what the pass changed, not with a message: the caller decides
+/// whether to record it, and "nothing changed" is the answer that stops a
+/// commit from being made for no reason.
+fn handle_index(config: &AgendaConfig) -> Value {
+    match index_vault(config) {
+        Ok(report) => json!({
+            "code": 200,
+            "written": report.written,
+            "reassigned": report.reassigned,
+            "tasks": report.tasks,
+            "files": report.files,
+        }),
+        Err(error) => json!({ "code": 400, "error": error }),
+    }
 }
 
 fn handle_get_parent(config: &AgendaConfig, child_id: &str) -> Value {
@@ -781,6 +805,7 @@ pub fn get_output() -> CliOutput {
         Commands::FilePut { .. } | Commands::FileBytes { .. } => unreachable!(),
         Commands::Date { expr } => handle_date(expr),
         Commands::States {} => handle_states(&config),
+        Commands::Index {} => handle_index(&config),
     };
 
     CliOutput::Json(value)

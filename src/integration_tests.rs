@@ -1385,3 +1385,135 @@ mod input_source {
         assert!(crate::task::task_get_flat(&config, "b.md:1").is_none());
     }
 }
+
+/// Giving tasks a durable identity.
+///
+/// The pass has to be safe to run on a whole vault of someone's notes, so what
+/// is pinned here is mostly what it must *not* do: not touch a line that is not
+/// a task, not reformat the ones it does touch, and not do anything at all the
+/// second time.
+#[cfg(test)]
+mod index_vault {
+    use crate::config::AgendaConfig;
+    use crate::index::index_vault;
+    use tempfile::TempDir;
+
+    fn vault(files: &[(&str, &str)]) -> TempDir {
+        let dir = TempDir::new().unwrap();
+        for (name, content) in files {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        }
+        dir
+    }
+
+    fn read(dir: &TempDir, name: &str) -> String {
+        std::fs::read_to_string(dir.path().join(name)).unwrap()
+    }
+
+    #[test]
+    fn every_task_gains_an_id_and_nothing_else_does() {
+        let dir = vault(&[(
+            "notes.md",
+            "# A heading\n- Buy milk #TODO\nsome prose\n    - sub one #TODO\n",
+        )]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_vault(&config).unwrap();
+
+        assert_eq!((report.written, report.tasks, report.files), (2, 2, 1));
+        let lines: Vec<String> = read(&dir, "notes.md").lines().map(String::from).collect();
+        assert_eq!(lines[0], "# A heading");
+        assert_eq!(lines[2], "some prose");
+        assert!(lines[1].starts_with("- Buy milk #TODO @id("));
+        assert!(lines[3].starts_with("    - sub one #TODO @id("));
+    }
+
+    /// A button the user can press twice must be safe to press twice.
+    #[test]
+    fn running_it_again_changes_nothing() {
+        let dir = vault(&[("notes.md", "- Buy milk #TODO\n- Call Ana #DONE\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        index_vault(&config).unwrap();
+        let after_first = read(&dir, "notes.md");
+        let second = index_vault(&config).unwrap();
+
+        assert!(!second.changed(), "second pass reported {:?}", second);
+        assert_eq!(second.files, 0, "a second pass must not rewrite a file");
+        assert_eq!(read(&dir, "notes.md"), after_first);
+    }
+
+    /// Copying a task line copies its id, and two tasks are not one task. The
+    /// first occurrence keeps it so the answer does not depend on the run.
+    #[test]
+    fn a_copied_id_is_reissued_and_the_first_one_keeps_it() {
+        let dir = vault(&[(
+            "notes.md",
+            "- original #TODO @id(same00)\n- the copy #TODO @id(same00)\n",
+        )]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_vault(&config).unwrap();
+
+        assert_eq!((report.written, report.reassigned), (0, 1));
+        let content = read(&dir, "notes.md");
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines[0], "- original #TODO @id(same00)");
+        assert!(lines[1].starts_with("- the copy #TODO @id("));
+        assert!(!lines[1].contains("same00"));
+    }
+
+    /// An index pass is not a reformat: it must not reorder properties or
+    /// restyle a line, or the first run would rewrite the whole vault's text.
+    #[test]
+    fn an_indexed_line_is_otherwise_untouched() {
+        let dir = vault(&[("notes.md", "+ Odd   spacing #TODO @z(1) @a(2) #tag\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        index_vault(&config).unwrap();
+
+        let content = read(&dir, "notes.md");
+        assert!(
+            content.starts_with("+ Odd   spacing #TODO @z(1) @a(2) #tag @id("),
+            "was {:?}",
+            content
+        );
+    }
+
+    /// Identity is not a property, so the flag that clears properties must not
+    /// take it with them.
+    #[test]
+    fn removing_every_property_keeps_the_identity() {
+        use crate::task::{task_set_fields, TaskFields};
+
+        let dir = vault(&[("notes.md", "- Buy milk #TODO @priority(A) @id(keep01)\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        task_set_fields(
+            &config,
+            "notes.md:1",
+            &TaskFields {
+                clear_properties: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let content = read(&dir, "notes.md");
+        assert!(content.contains("@id(keep01)"), "was {:?}", content);
+        assert!(!content.contains("@priority"), "was {:?}", content);
+    }
+
+    /// Content handed in has nowhere to be written back to; writing to a
+    /// directory instead would put the ids somewhere nobody named.
+    #[test]
+    fn handed_in_content_cannot_be_indexed() {
+        let config = AgendaConfig::from_content(
+            [("a.md".to_string(), "- one #TODO\n".to_string())]
+                .into_iter()
+                .collect(),
+        );
+
+        assert!(index_vault(&config).is_err());
+    }
+}

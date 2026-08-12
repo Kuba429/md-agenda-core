@@ -5,6 +5,7 @@ pub mod date;
 pub mod files;
 pub mod fs_utils;
 pub mod grep;
+pub mod index;
 pub mod integration_tests;
 pub mod query;
 pub mod repository;
