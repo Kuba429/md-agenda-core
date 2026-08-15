@@ -18,8 +18,10 @@ When add new feature:
 
 2. Add unit/integration tests
 
-   * Write tests in `src/backlinks.rs`
-   * Use `#[cfg(test)]`
+   * Unit tests go in a `#[cfg(test)]` module in the file being changed (`grep.rs`, `task.rs`,
+     `query.rs`, `backlinks.rs`, …) — beside the code they test, never in some other module
+   * A scenario test goes in `src/integration_tests.rs`, one function per `test-vault` case
+     (see "Integration tests" below)
    * Tests must check new behavior
 
 3. Start code
