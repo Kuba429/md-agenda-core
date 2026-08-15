@@ -69,7 +69,10 @@ Tooling before opinion. Anything a tool can tell you is not worth reading for.
 
 ### 3. Confirm before filing
 
-Every finding names `file:line` and the case that breaks. Prefer proving it as a
+Every finding names the **symbol** — the function, struct or const — and the case that breaks. A
+bare line number is a hint that expires: `cli.rs:145` named a `// TODO` that had been gone for
+weeks by the time anyone read the entry, and nothing in the file said so. Write
+`task.rs::body_end (:203)`, never `:203` alone. Prefer proving it as a
 **scenario test** — a folder under `test-vault/` with a `## Test Case` header and one
 test fn in `src/integration_tests.rs`, per this crate's TDD convention. A finding that
 could not be confirmed is filed as a *suspicion* and says so.
