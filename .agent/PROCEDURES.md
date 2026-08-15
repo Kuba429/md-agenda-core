@@ -34,7 +34,7 @@ A batch pass over this vault's backlog.
 3. Sort the selected items by `@order`, then by `@priority` as a tiebreaker.
 4. Batch similar tasks together (same file/module/theme) and do a batch at a time.
 5. Do one task.
-6. When it is done: commit, then mark that task done in `TODO.md` (remove it or move it to a done section, per this vault's convention).
+6. When it is done: commit, then **delete** the item from `TODO.md` — this vault keeps live work, not finished plans (`LOG.md`, 2026-07-12). Anything worth keeping about *why* goes to `LOG.md` as a rule; an answered question goes to `TODO.md`'s Decisions table.
 7. Repeat from step 5 until no `NEXT` items remain.
 
 ## Maintenance review
