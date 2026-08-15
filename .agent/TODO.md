@@ -54,6 +54,11 @@ unblocked in the same pass. The user should never have to restate this.
   - Tasks now also carry `@id(...)` → `Task.uid`, written by `agenda-core index`. It was added
     **beside** the address deliberately, so nothing broke: `web`'s cache keys, its URLs
     (`?task=notes.md:7`) and `nvim`'s Store registry are all `path:line` today.
+  - **One entry point already resolves one**: `get --uid` (`handle_get_by_uid`, `cli.rs:397`),
+    which the web's diff view uses to open a task from a past commit rather than trusting the
+    address it wore then (`web/frontend/.agent/TODO.md` D30). It answers by loading every task
+    and scanning for the id — fine for one click, not for a hot path, since the CLI is spawned
+    per HTTP request. Anything that resolves uids in bulk needs an index, not this in a loop.
   - Replacing it is the real fix and is a cross-repo change: core would resolve a `uid` to a
     file and line at every entry point, and both clients would move off addresses. The part
     that needs deciding first is what happens to a task with **no** uid — an unindexed vault, or
