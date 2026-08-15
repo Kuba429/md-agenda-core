@@ -38,10 +38,6 @@ unblocked in the same pass. The user should never have to restate this.
 
 ## Planned
 
-- **Natural-language date resolution** @effort(high) @priority(B)
-  - A `date` subcommand (`agenda-core date --expr "next friday"`): pass `2025-09-29` / `2025-09-29T15:49` through unchanged, resolve `today` / `today+3` / `today-7` natively, otherwise shell out to GNU `date -d` (argv, never a shell string). Answer `{ input, date }`, with `date: null` when it does not resolve — a null is a normal answer here, not an error.
-  - This is half a feature: the frontend drives it, and the full plan is in `web/frontend/.agent/TODO.md` item 2.
-
 - **Make `tasks_sort`'s default criteria config-driven** @effort(medium) @priority(C)
   - `scheduled`, `priority` are hardcoded in `task.rs`. Blocked on `tasks_sort` not taking a config parameter — the signature ripples into tests and callers.
   - also make it possible to sort by tag - tasks that have the tag come before those that don't
