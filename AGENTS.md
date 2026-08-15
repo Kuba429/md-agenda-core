@@ -79,6 +79,8 @@ Each test case = one test function. Don't add extra tests.
 ## What is a task
 
 * A task is a bullet line (-, *, +) that has a state tag
-* State tags: #TODO, #IN_PROGRESS, #DONE, #NEXT, #WAIT, #LATER
+* The state vocabulary is `AgendaConfig::states`, seeded from `grep::TASK_STATES` — ask
+  `agenda-core states` rather than copying a list here, which is how the six-state list this
+  line used to carry fell three states behind the code
 * A bullet with only non-state tags (e.g., #foo, #bug) is NOT a task
 * A non-bullet line with a state tag is NOT a task
