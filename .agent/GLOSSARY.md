@@ -12,7 +12,11 @@ The user's directory of markdown files where tasks live (source of truth). Alway
 
 ## Task
 
-A parsed representation of one bullet line with a state tag (`Task` struct in `task.rs`): `content`, `state`, `nest_level`, `tags`, `body` (raw line), `id` (`"filename:line"`), `parent`/`children`, `properties` (`IndexMap`, insertion-ordered so property order round-trips). A bullet with only non-state tags, or a non-bullet line with a state tag, is not a task — see `is_only_meta`/`has_state` in `task.rs`.
+A parsed representation of one bullet line with a state tag (`Task` struct in `task.rs`): `title` (the text with state, tags and properties lifted out), `state`, `tags`, `raw` (the original line verbatim), `body` (the lines nested under it), `id` (`"filename:line"`), `parent`/`children`, `properties` (`IndexMap`, insertion-ordered so property order round-trips), and `uid` (present only once indexed). A bullet with only non-state tags, or a non-bullet line with a state tag, is not a task — see `is_only_meta`/`has_state` in `task.rs`.
+
+**Field names are the contract, and no client typechecks them.** The plugin rendered every task
+with an empty title for months because it read `task.content`, a field that had been renamed to
+`title`. When touching a field name, read the struct — do not trust existing client code.
 
 ## Grep strategy
 
