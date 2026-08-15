@@ -146,55 +146,11 @@ let grouped = tasks_group_by_filename(&ids);
 // Returns IndexMap<String, Vec<&str>>: {"file.md" -> ["file.md:3", "file.md:5"]}
 ```
 
-#### `tasks_group_date`
-
-Group tasks by their `@scheduled` date (date only, not time).
-
-```rust
-use agenda_core::task::{tasks_get, tasks_group_date};
-
-let tasks = tasks_get();
-let by_date = tasks_group_date(&tasks);
-// Returns IndexMap<String, Vec<&Task>>: {"2024-01-15" -> [task1, task2]}
-```
-
-#### `tasks_group_tag`
-
-Group tasks by their custom tags.
-
-```rust
-use agenda_core::task::{tasks_get, tasks_group_tag};
-
-let tasks = tasks_get();
-let by_tag = tasks_group_tag(&tasks);
-// Returns IndexMap<String, Vec<&Task>>: {"bug" -> [task1], "feature" -> [task2]}
-// Tasks without tags are grouped under "NO TAG"
-```
-
-#### `tasks_group_by_property`
-
-Group tasks by any property dynamically.
-
-```rust
-use agenda_core::task::{tasks_get, tasks_group_by_property};
-
-let tasks = tasks_get();
-let by_priority = tasks_group_by_property(&tasks, "priority");
-// Returns IndexMap<String, Vec<&Task>>: {"1" -> [task1], "2" -> [task2]}
-// Only includes tasks that have the specified property
-```
-
-#### `tasks_group_by_date_and_tag`
-
-Single-pass grouping by both date and tag.
-
-```rust
-use agenda_core::task::{tasks_get, tasks_group_by_date_and_tag};
-
-let tasks = tasks_get();
-let (by_date, by_tag) = tasks_group_by_date_and_tag(&tasks);
-// Returns (IndexMap, IndexMap)
-```
+Grouping is **client-side now.** `tasks_group_date`, `tasks_group_tag`,
+`tasks_group_by_property` and `tasks_group_by_date_and_tag` were removed along with the CLI's
+`--group` flag: every client already had to group its own way, and a second grouping rule in core
+could only drift from theirs. `tasks_group_by_filename` survives because `repository.rs` needs it
+to read one file once.
 
 ### Task Modification
 
