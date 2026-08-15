@@ -50,12 +50,16 @@ cannot carry both.
 
 ### Task States
 
-```rust
-use agenda_core::grep::{TASK_STATES, task_state_next, task_state_prev};
+The cycle belongs to the **config**, not to a constant: `AgendaConfig::states` holds the order and
+`grep::TASK_STATES` is only the default it is seeded from. Ask `agenda-core states` rather than
+copying the list.
 
-// Available states: TODO, IN_PROGRESS, DONE, NEXT, WAIT, DELEGATED, LATER, CANCELLED, ARCHIVED
-assert_eq!(task_state_next("TODO"), "IN_PROGRESS");
-assert_eq!(task_state_prev("TODO"), "LATER");
+```rust
+use agenda_core::config::AgendaConfig;
+
+let config = AgendaConfig::new(vault_dir);
+assert_eq!(config.state_next("TODO"), "IN_PROGRESS");
+assert_eq!(config.state_prev("TODO"), "ARCHIVED"); // the cycle wraps
 ```
 
 ### Grep Functions
