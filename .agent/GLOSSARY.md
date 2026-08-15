@@ -50,6 +50,53 @@ A **tag** (`#tagname`) is a free-form label with no built-in meaning. A **proper
 
 `grep.rs`-internal enum describing what a grepped line must satisfy beyond the rg pattern (`PatternOnly` / `TaskLine` / `TaggedTaskLine`). The intent parameter of the single `grep_task_lines` engine behind all public `tasks_grep*` functions.
 
+## VaultSource
+
+`source.rs` — the one loader every read goes through, and the reason `--vault-dir` and `--input`
+cannot answer differently about the same text. A `Directory` source reads the user's vault; an
+`Input` source is a JSON map of path to content handed in on the command line, used by clients
+that have the text but do not want it on disk. **Parsing never writes**, which is why `--input`
+exists at all: copying a vault to a temp directory per read would be both a write and a race, with
+many readers running at once for unrelated reasons. `is_writable()` is what refuses a mutation
+against an `Input` source. An anti-divergence test reads every scenario both ways and diffs the JSON.
+
+## uid vs id
+
+A task's `id` is `"filename:line"` — an **address**, which changes the moment a line is inserted
+above it. Its `uid` is its **identity**: an `@id(...)` in the line itself, hoisted out of
+`properties` into `Task.uid` so it renders as nothing in any client and no client has to hide it.
+`get --uid` resolves one back to a task. Written only by `index`; a vault that has never been
+indexed has none, and every id in the API is still the address.
+
+## Index
+
+`index.rs` — `index_vault` walks every file and writes an `@id(...)` into every task line that has
+none, answering an `IndexReport`. Ids are spelled in a bijective `1`-`9` `a`-`z` alphabet (no zero,
+so every number has exactly one spelling and `z` is followed by `11`), handed out from the smallest
+free number so gaps left by deleted tasks are refilled. The whole vault is read before the first id
+is allocated, because a candidate must be checked against ids further down the vault too. It
+rewrites every file, so callers treat it as a deliberate act, never a side effect of reading.
+
+## TaskFields
+
+`task.rs` — the options `task_set_fields` writes, bundled in one struct with `Default` instead of
+seven positional `Option`s. A field is `Some` exactly when the **flag was given**, not when parsing
+produced something non-empty: whether the caller asked for a field is what decides the `--line`
+conflict.
+
+## body_end
+
+`task.rs` — the single definition of where a task's body stops, shared by the reader
+(`parse_task_body`) and the writer (`task_set_fields`). A blank line *inside* a body is content;
+a blank line ends the body only when no deeper-indented line follows. Reader and writer must agree
+or a `--body` write drains the wrong range and orphans lines in the file.
+
+## `--args-stdin`
+
+`cli.rs` — argv caps near 128 KB (`MAX_ARG_STRLEN`) and a task body reaches it, so the whole
+argument vector can arrive as a JSON array on stdin instead. `file-put` is **refused** outright
+under it rather than half-supported: stdin cannot carry both the arguments and the bytes.
+
 ## TaskFilters
 
 `cli.rs` struct bundling the `get` command's filter flags (state, exclude-state, tag, property, title, query). `apply()` runs them all in-memory; `strategy()` picks the grep pre-filter. Handlers take one of these instead of six loose parameters.
