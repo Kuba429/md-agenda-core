@@ -19,7 +19,7 @@ Add to your `Cargo.toml`:
 agenda-core = "0.1.0"
 ```
 
-## Environment Variables
+## Pointing it at a vault
 
 Every library entry point takes an `&AgendaConfig`, which carries the vault directory — nothing
 reads a global. Build one, and pass it:
