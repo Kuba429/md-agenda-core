@@ -38,7 +38,7 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
 ### Lesson
 
 - Use MVP methodology: prefer iterating fast over building perfectly the first time, consistent with the test-first workflow in `AGENTS.md` (write the failing test, then the minimum code to pass it).
-- When a step can be legitimately deferred, leave a `// TODO:` comment marking it (see `cli.rs:145`, left mid-refactor with a note on what still needs reimplementing) rather than silently shipping a half-behavior.
+- When a step can be legitimately deferred, leave a `// TODO:` comment marking it (see `task.rs:203`, where the indent width is fixed at 2 with a note that it should be config) rather than silently shipping a half-behavior.
 - Guardrail: never sacrifice correctness for speed on parsing/mutation logic that touches the user's actual vault files — those are hard to reverse if wrong. Test-vault-only mistakes are cheap; vault-corrupting mistakes are not.
 
 ### Lesson
@@ -80,7 +80,7 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
 
 ### Lesson
 
-- **Core is not rustfmt-clean** — 129 `cargo fmt --check` diffs across files nobody has touched, `integration_tests.rs` and `grep.rs` among them. So `cargo fmt` cannot be used to tidy up after a change: it buries a 7-file diff in a 12-file one. Whether core adopts rustfmt wholesale is its own task, and until it is decided, format by hand.
+- **Core is not rustfmt-clean** — ~130 `cargo fmt --check` diffs across files nobody has touched (126 on 2026-08-15), `integration_tests.rs` and `grep.rs` among them. So `cargo fmt` cannot be used to tidy up after a change: it buries a 7-file diff in a 12-file one. Whether core adopts rustfmt wholesale is its own task, and until it is decided, format by hand.
 - **`clippy --fix` leaves the bodies of collapsed `if let … && …` blocks over-indented.** Re-indent by hand after a sweep; see above for why `cargo fmt` is not the answer.
 
 ### Lesson
