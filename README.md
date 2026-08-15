@@ -108,15 +108,16 @@ let tasks = tasks_get();
 
 ```rust
 pub struct Task {
-    pub content: String,      // Task text without tags/properties
-    pub state: String,        // TODO, IN_PROGRESS, etc.
-    pub nest_level: u8,       // Indentation level
+    pub title: String,        // Task text without state/tags/properties
+    pub state: String,        // one of the configured states
     pub tags: Vec<String>,    // Custom tags
-    pub body: String,         // Raw line content
-    pub id: String,           // "filename:line" identifier
+    pub raw: String,          // the original line, verbatim
+    pub body: String,         // the task's body (the lines nested under it)
+    pub id: String,           // "filename:line" — an address, not an identity
     pub parent: Option<String>, // Parent task ID
     pub children: Vec<Task>,  // Child tasks
     pub properties: IndexMap<String, String>, // @property(value) pairs
+    pub uid: Option<String>,  // durable identity, written by `index`; omitted when absent
 }
 ```
 
