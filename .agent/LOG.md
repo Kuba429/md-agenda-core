@@ -48,7 +48,7 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
 
 ### Discovery
 
-- **The state list is config, not a constant.** `AgendaConfig` owns `states` (cycle order) and `done_states`; `grep::TASK_STATES` survives only as the default list `new()` seeds from — 9 states, the last three of which (`LATER`, `CANCELLED`, `ARCHIVED`) `README.md` still does not list. Never read the state list out of the README; read the config, or ask `agenda-core states`.
+- **The state list is config, not a constant.** `AgendaConfig` owns `states` (cycle order) and `done_states`; `grep::TASK_STATES` survives only as the default list `new()` seeds from (`config.rs:66`) — 9 states. Never read the state list out of the README; read the config, or ask `agenda-core states`. The README has since caught up (it lists all nine as of 2026-08-15), which is the point: a copy that happens to agree today is still a copy.
 
 ## 2026-07-11 (refactor pass)
 

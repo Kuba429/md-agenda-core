@@ -36,7 +36,7 @@ The trait (`repository.rs`) abstracting task storage (`load_tasks`/`save_tasks`)
 
 ## State
 
-The completion stage of a task, written as a single ALL-CAPS hashtag. Current full set lives in `grep::TASK_STATES` — check the code, not the README, since it has drifted before (see `LOG.md`, 2026-07-11 discovery entry).
+The completion stage of a task, written as a single ALL-CAPS hashtag. The live set is `AgendaConfig::states` (with `done_states` beside it); `grep::TASK_STATES` is only the 9-state default `AgendaConfig::new` seeds from. Ask `agenda-core states` rather than reading either the constant or the README (see `LOG.md`, 2026-07-11 discovery entry).
 
 ## Tag vs Property
 
