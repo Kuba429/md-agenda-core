@@ -21,11 +21,17 @@ agenda-core = "0.1.0"
 
 ## Environment Variables
 
-Set the vault directory before using the API:
+Every library entry point takes an `&AgendaConfig`, which carries the vault directory — nothing
+reads a global. Build one, and pass it:
 
 ```rust
-std::env::set_var("AGENDA_VAULT_DIR", "/path/to/your/vault");
+use agenda_core::config::AgendaConfig;
+
+let config = AgendaConfig::new("/path/to/your/vault".into());
 ```
+
+The **CLI** takes the vault as `--vault-dir` (a top-level flag, before the subcommand) and falls
+back to the `AGENDA_VAULT_DIR` environment variable when the flag is absent.
 
 ## Arguments on stdin
 
@@ -77,7 +83,7 @@ let mut exclude = HashSet::new();
 exclude.insert("DONE".to_string());
 exclude.insert("CANCELLED".to_string());
 
-let result = tasks_grep(Some(&exclude)).unwrap();
+let result = tasks_grep(&config, Some(&exclude)).unwrap();
 println!("{}", result);
 // Output: file.md:3:- Task #TODO @scheduled(2024-01-15)
 //          file.md:5:- Another task #IN_PROGRESS
@@ -91,7 +97,7 @@ Searches for tasks with a specific property.
 use agenda_core::grep::tasks_grep_property;
 
 // Get all tasks with @scheduled property
-let result = tasks_grep_property("scheduled").unwrap();
+let result = tasks_grep_property(&config, "scheduled").unwrap();
 // Output: file.md:3:- Task #TODO @scheduled(2024-01-15)
 ```
 
@@ -104,7 +110,7 @@ Retrieves all tasks as structured `Task` objects.
 ```rust
 use agenda_core::task::tasks_get;
 
-let tasks = tasks_get();
+let tasks = tasks_get(&config);
 // Returns Vec<Task> with full task data
 ```
 
@@ -132,7 +138,7 @@ Get just task IDs (filename:line pairs).
 ```rust
 use agenda_core::task::tasks_ids_get;
 
-let ids = tasks_ids_get();
+let ids = tasks_ids_get(&config);
 // Returns HashSet<String> like {"file.md:3", "file.md:5"}
 ```
 
@@ -145,7 +151,7 @@ Group task IDs by their source file.
 ```rust
 use agenda_core::task::{tasks_ids_get, tasks_group_by_filename};
 
-let ids = tasks_ids_get();
+let ids = tasks_ids_get(&config);
 let grouped = tasks_group_by_filename(&ids);
 // Returns IndexMap<String, Vec<&str>>: {"file.md" -> ["file.md:3", "file.md:5"]}
 ```
@@ -166,10 +172,10 @@ Add a new task.
 use agenda_core::task::task_add;
 
 // Add top-level task
-task_add("Buy groceries", None);
+task_add(&config, "Buy groceries", None)?;
 
 // Add subtask to parent
-task_add("Buy milk", Some("file.md:3"));
+task_add(&config, "Buy milk", Some("file.md:3"))?;
 ```
 
 #### `task_change_state`
@@ -179,7 +185,7 @@ Change task state.
 ```rust
 use agenda_core::task::task_change_state;
 
-task_change_state("file.md:3", "DONE").unwrap();
+task_change_state(&config, "file.md:3", "DONE").unwrap();
 ```
 
 #### `task_change_property`
@@ -190,10 +196,10 @@ Set, update, or remove a property.
 use agenda_core::task::task_change_property;
 
 // Set property
-task_change_property("file.md:3", "scheduled", Some("2024-01-15")).unwrap();
+task_change_property(&config, "file.md:3", "scheduled", Some("2024-01-15")).unwrap();
 
 // Remove property
-task_change_property("file.md:3", "priority", None).unwrap();
+task_change_property(&config, "file.md:3", "priority", None).unwrap();
 ```
 
 ### Utility Functions
@@ -205,8 +211,8 @@ Sort tasks by scheduled date then priority.
 ```rust
 use agenda_core::task::{tasks_get, tasks_sort};
 
-let mut tasks = tasks_get();
-tasks_sort(&mut tasks);
+let mut tasks = tasks_get(&config);
+tasks_sort(&mut tasks); // scheduled, then priority — `tasks_sort_by` takes its own criteria
 ```
 
 #### `flatten_and_collect`
@@ -216,7 +222,7 @@ Flatten task tree and get all IDs.
 ```rust
 use agenda_core::task::{tasks_get, flatten_and_collect};
 
-let tasks = tasks_get();
+let tasks = tasks_get(&config);
 let (flat_tasks, child_ids) = flatten_and_collect(&tasks);
 ```
 
