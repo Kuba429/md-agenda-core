@@ -1,6 +1,22 @@
 # md-agenda-core CLI
 
-Manage tasks in markdown files. All output is JSON. Set `AGENDA_VAULT_DIR` to your vault path.
+Manage tasks in markdown files. All output is JSON, always on stdout, one object
+per invocation.
+
+This is the contract both clients — the web app and the neovim plugin — are
+written against. Neither parses markdown itself.
+
+## Global flags
+
+| Flag | Description |
+|------|-------------|
+| `--vault-dir <PATH>` | The vault to work in. Falls back to the `AGENDA_VAULT_DIR` environment variable. |
+| `--input <JSON>` | Read the vault's content from a JSON object of vault-relative path → content, instead of from a directory. **Read-only**: a command that writes is refused, because handed-in content has nowhere to be written back to. Used for a file's previous version, which lives only inside git. |
+| `--args-stdin` | Passed **alone**: the whole argument vector is read from stdin as a JSON array instead of from argv. The kernel caps one argument near 128 KB (`MAX_ARG_STRLEN`) and a task body reaches it. `file-put` is refused on this route — its bytes are already on stdin, and stdin cannot carry both. |
+
+```bash
+echo '["set","--id","notes.md:1","--body","- const re = /\d+/g;"]' | agenda-core --args-stdin
+```
 
 ## Task IDs
 
@@ -39,6 +55,7 @@ agenda-core get [FLAGS]
 | `--task-id <ID>` | Get single task by ID (with full child tree and body) |
 | `--next-state <STATE>` | Next state in cycle |
 | `--previous-state <STATE>` | Previous state in cycle |
+| `--uid <UID>` | The task wearing this durable id, wherever it has moved to. Answers `null` when nothing does. |
 | `--parent-of <ID>` | Parent task of given ID |
 | `--parent <ID>` | Get direct children of a task (returns partial tasks, no grandchildren) |
 | `--tag <TAG>` | Filter by tag |
@@ -215,6 +232,74 @@ agenda-core backlinks              # all files
 agenda-core backlinks "target.md"  # specific file
 ```
 
+## `index` — Give every task a durable id
+
+```bash
+agenda-core index      # {"code":200,"written":12,"reassigned":1,"tasks":40,"files":6}
+```
+
+Writes an `@id(...)` into every task line that has none, and reissues any id two
+tasks share — the normal result of copying a task line. Ids are spelled in a
+bijective `1`-`9` `a`-`z` alphabet (no zero, so every number has exactly one
+spelling and `z` is followed by `11`), handed out from the smallest free one, so
+a gap left by a deleted task is filled.
+
+It **rewrites every file in the vault**, so callers treat it as a deliberate act
+and never a side effect of reading. Running it twice changes nothing; `written`
+and `reassigned` both zero means there was nothing to record — which is what a
+client checks before making a commit out of it.
+
+`capture` and `add` also write an id, but only in a vault that already has some:
+see [Task IDs](#task-ids).
+
+## `date` — Resolve a written date
+
+```bash
+agenda-core date --expr "next friday"   # {"code":200,"input":"next friday","date":"2026-08-21"}
+agenda-core date --expr "today+3"       # {"code":200,"input":"today+3","date":"2026-08-19"}
+agenda-core date --expr "not a date"    # {"code":200,"input":"not a date","date":null}
+```
+
+Touches no vault. A date already in the app's format passes through unchanged;
+`today` / `today±N` resolve natively; anything else is handed to GNU `date -d`
+(as argv, never a shell string). **`date: null` is a normal answer**, not an
+error — the expression simply did not resolve.
+
+Core carries no clock dependency, which is why even the offsets go out to `date`.
+
+## `states` — The state vocabulary
+
+```bash
+agenda-core states
+# {"done":["DONE","CANCELLED","ARCHIVED"],
+#  "states":["TODO","IN_PROGRESS","DONE","NEXT","WAIT","DELEGATED","LATER","CANCELLED","ARCHIVED"]}
+```
+
+`states` is the cycle, in order; `done` is which of them are terminal. Ask this
+rather than hardcoding a copy — the list has drifted from every copy of it that
+has ever been written down.
+
+## Whole files
+
+Paths are vault-relative (`sub/notes.md`); absolute paths and `..` are refused.
+
+```bash
+agenda-core files                                     # {"code":200,"files":["a.md","sub/b.md"]} — sorted, .md only
+agenda-core file-get --path notes.md                  # {"code":200,"path":"notes.md","content":"..."} — verbatim
+agenda-core file-ensure --path notes.md               # same, but creates it empty when missing
+agenda-core file-set --path notes.md --content "- x"  # replaces the whole file, creating it and its parents
+agenda-core file-set --path notes.md                  # no --content: an empty file
+```
+
+Two more are **binary-safe**, for content that cannot travel as an argument:
+`file-put --path <p>` writes the raw bytes on stdin, and `file-bytes --path <p>`
+writes a file's raw bytes to stdout. Both are how an image reaches and leaves a
+vault; every other command answers JSON.
+
+A file **normalises on write**: LF endings, a trailing newline, and `U+FFFD` for
+bytes that are not valid UTF-8. What is guaranteed is what matters — the number
+of lines and their order never change, so a line is never lost.
+
 ## Error handling
 
 All errors are returned as JSON to stdout — nothing is written to stderr and the process never exits with a non-zero code or panic.
@@ -229,7 +314,7 @@ Every command returns exactly one JSON object (success or error). Clients should
 - `200` — success (additional fields vary by command)
 - `400` — error (the `error` field describes the problem)
 
-This applies to all commands: `get`, `add`, `change`, `set`, `capture`, and `backlinks`.
+This applies to every command. The two binary ones are the exception that proves it: `file-put` answers JSON, and `file-bytes` writes the file's bytes and nothing else.
 
 ## Output format
 
