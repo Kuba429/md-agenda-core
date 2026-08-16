@@ -91,6 +91,23 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
   unmarked and one that has gets every new task identified. There is no state to keep in sync and
   nothing to migrate — a vault becomes id-carrying by being indexed once.
 
+## Documentation
+
+### Decision
+
+- **`API.md` here is the one CLI reference; the clients document their own use of it.** Both
+  clients used to carry a copy, and all three drifted independently — `--content` after the flag
+  became `--title` (which broke nvim's capture outright), `--group` for a year after it was
+  removed (nvim was still *sending* it), and a six-state cycle in every copy. A client's `API.md`
+  now describes how that client talks to core and links here for the flags.
+- **A changelog inside a reference is sediment.** The "Recent Changes" section listed a finished
+  refactor, and two of its entries had themselves gone stale (`--include-ancestors` and
+  `--parent-of` were called unimplemented years after they worked). What is still true about
+  behaviour belongs in the section that documents that behaviour; what changed is in `git log`.
+- Same reasoning retired the function-by-function library reference in `README.md`: it named
+  fields the struct no longer had and left `&AgendaConfig` off every signature. A table of
+  *modules* cannot rot the same way, and `cargo doc` cannot rot at all.
+
 ## Rust housekeeping
 
 ### Lesson
