@@ -4,7 +4,7 @@ Project-specific terms that may be unclear to newcomers or agents. For task-synt
 
 ## Vault
 
-The user's directory of markdown files where tasks live (source of truth). Always addressed via `AGENDA_VAULT_DIR`, never hardcoded. See `AgendaConfig::vault_dir`.
+The user's directory of markdown files where tasks live (source of truth). Addressed via the top-level `--vault-dir` flag, which both clients pass, falling back to the `AGENDA_VAULT_DIR` environment variable. Never hardcoded. See `AgendaConfig::vault_dir`.
 
 ## AgendaConfig
 
@@ -36,7 +36,7 @@ Content between `<!-- BACKLINKS:START -->` and `<!-- BACKLINKS:END -->` markers 
 
 ## TaskRepository
 
-The trait (`repository.rs`) abstracting task storage (`load_tasks`/`save_tasks`). `MarkdownTaskRepository` is the only implementation — it composes `AgendaConfig` + the `grep`/`task` modules. Exists so callers (`cli.rs`) go through one seam rather than calling `grep`/`task` functions directly; also the extension point if a non-Markdown-file backend is ever added.
+The trait (`repository.rs`) abstracting task storage — one method, `load_tasks`. `MarkdownTaskRepository` is the only implementation, and carries the richer reads (`load_all_tasks`, `load_tasks_for_query`) as inherent methods — it composes `AgendaConfig` + the `grep`/`task` modules. Exists so callers (`cli.rs`) go through one seam rather than calling `grep`/`task` functions directly; also the extension point if a non-Markdown-file backend is ever added.
 
 ## State
 
@@ -44,7 +44,7 @@ The completion stage of a task, written as a single ALL-CAPS hashtag. The live s
 
 ## Tag vs Property
 
-A **tag** (`#tagname`) is a free-form label with no built-in meaning. A **property** (`@key(value)`) is a typed key/value pair — it's what powers sorting, date grouping (`tasks_group_date`), and property-keyed grouping (`tasks_group_by_property`). When adding a new queryable/orderable attribute, it should almost always be a property, not a tag.
+A **tag** (`#tagname`) is a free-form label with no built-in meaning. A **property** (`@key(value)`) is a typed key/value pair — which is what makes sorting, comparison and date arithmetic possible at all. When adding a new queryable or orderable attribute, it should almost always be a property, not a tag. (*Grouping* by one is the client's job: core sorts, and has no `--group`.)
 
 ## TaskFileRef
 
@@ -69,8 +69,9 @@ against an `Input` source. An anti-divergence test reads every scenario both way
 A task's `id` is `"filename:line"` — an **address**, which changes the moment a line is inserted
 above it. Its `uid` is its **identity**: an `@id(...)` in the line itself, hoisted out of
 `properties` into `Task.uid` so it renders as nothing in any client and no client has to hide it.
-`get --uid` resolves one back to a task. Written only by `index`; a vault that has never been
-indexed has none, and every id in the API is still the address.
+`get --uid` resolves one back to a task. Written by `index` for the whole vault and by `mint_id`
+for one task being created — but only in a vault that already has ids, so a vault that has never
+been indexed has none. Every id in the API is still the address.
 
 ## Index
 
