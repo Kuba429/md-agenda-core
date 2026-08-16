@@ -5,11 +5,18 @@
 //! and cannot answer "is this the same task as that one" — which is the question
 //! any comparison of two versions of a vault has to ask first.
 //!
-//! So a task carries an `@id(...)`, written into its line. This is the only
-//! thing that writes one. It is deliberately **not** done by the commands that
-//! create tasks, and never by a read: reads run concurrently and must not write,
-//! and a vault that gains ids as a side effect of being looked at is a vault
-//! whose history is full of edits nobody made.
+//! So a task carries an `@id(...)`, written into its line. Two things write one,
+//! and never a read: reads run concurrently and must not write, and a vault that
+//! gains ids as a side effect of being looked at is a vault whose history is
+//! full of edits nobody made.
+//!
+//! - `index_vault` — the pass over the whole vault, which renumbers from the
+//!   smallest free id and reissues duplicates.
+//! - `mint_id` — one id for one task being created, so a captured task is
+//!   identifiable straight away rather than at the next pass. It answers `None`
+//!   for a vault that has **no** ids at all: a vault whose owner has never asked
+//!   to be indexed does not start growing identities because they typed a task
+//!   (D2).
 //!
 //! Running it twice changes nothing, which is what makes it safe to offer as a
 //! button. Two lines carrying the same id — the normal result of copying a task
@@ -63,9 +70,8 @@ fn sequence_cache_path(vault_dir: &Path) -> PathBuf {
     std::env::temp_dir().join(format!("agenda-core-ids-{:016x}", hasher.finish()))
 }
 
-/// Read only by the incremental path (`IdSequence::resuming`), which is not
-/// built yet — an index pass deliberately ignores this file and deletes it.
-#[allow(dead_code)]
+/// Read by the incremental path (`mint_id`). An index pass deliberately ignores
+/// this file and deletes it.
 fn read_last_id(path: &Path) -> u64 {
     std::fs::read_to_string(path)
         .ok()
@@ -161,10 +167,9 @@ impl IdSequence {
     /// vault that is already indexed, where re-deriving the whole numbering
     /// would be absurd and the remembered high-water mark is the point.
     ///
-    /// Nothing writes an id incrementally yet: `index` is still the only writer.
-    /// This is the seam that path will use, kept beside the pass it has to agree
-    /// with rather than invented separately later.
-    #[allow(dead_code)]
+    /// Used by `mint_id`, which is what a capture calls: it must never hand out
+    /// a number an index pass already gave to something, so it starts above
+    /// everything rather than in a gap the pass left on purpose.
     fn resuming(taken: HashSet<String>, cached_last: u64) -> Self {
         let highest = taken
             .iter()
@@ -198,12 +203,67 @@ impl IdSequence {
         }
     }
 
-    /// The last id handed out. Not what goes in the cache — see `high_water`,
-    /// which is about the whole vault rather than about this pass.
-    #[allow(dead_code)]
+    /// The last id handed out. What the *incremental* path leaves in the cache;
+    /// an index pass leaves `high_water` instead, which is about the whole vault
+    /// rather than about one allocation.
     fn last(&self) -> u64 {
         self.next.saturating_sub(1)
     }
+}
+
+/// Every id the vault currently wears.
+///
+/// Read in full, always: a candidate must be checked against ids *below* the
+/// task being written as well as above it, and the cache is a hint that a
+/// hand-edit can already have overtaken.
+fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
+    let mut taken = HashSet::new();
+    for filename in config.source.list_files() {
+        let Some(lines) = config.source.read_lines(&filename) else {
+            continue;
+        };
+        for line in lines {
+            if !is_task_line(&line) {
+                continue;
+            }
+            if let Some(uid) = Task::from_string(&line, "").uid {
+                taken.insert(uid);
+            }
+        }
+    }
+    taken
+}
+
+/// One id for one task about to be written, or `None` when this vault should not
+/// be given ids at all yet.
+///
+/// **`None` for a vault with no ids in it** (D2). Indexing rewrites every file
+/// and is offered behind a confirmation for exactly that reason; a capture must
+/// not be the thing that quietly starts writing identities into notes whose
+/// owner never asked. Once a vault has been indexed even once, every task made
+/// afterwards gets one, which is the case that matters — a diff can then pair a
+/// task created since the last commit.
+///
+/// The number lands **above** everything the vault already spells, rather than
+/// in a gap: gaps belong to the index pass, which fills them deliberately after
+/// reading everything. A collision is still possible in principle — a hand-typed
+/// id further down could equal the candidate — so the whole vault's ids are read
+/// first and taken ones are skipped.
+pub fn mint_id(config: &AgendaConfig) -> Option<String> {
+    if !config.source.is_writable() {
+        return None;
+    }
+
+    let taken = taken_ids(config);
+    if taken.is_empty() {
+        return None;
+    }
+
+    let cache = sequence_cache_path(&config.vault_dir);
+    let mut sequence = IdSequence::resuming(taken, read_last_id(&cache));
+    let fresh = sequence.allocate();
+    write_last_id(&cache, sequence.last());
+    Some(fresh)
 }
 
 /// Whether a line is a task line — a bullet carrying a state.

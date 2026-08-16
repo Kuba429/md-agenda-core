@@ -892,7 +892,15 @@ pub fn task_set_fields(
 }
 
 pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Result<(), String> {
-    let line_to_insert = format!("* #{} {}", config.default_state, title);
+    // Same rule as `task_capture`: a task made in an indexed vault is born with
+    // an identity, and a vault with no ids stays that way until an index pass.
+    let line_to_insert = match crate::index::mint_id(config) {
+        Some(uid) => format!(
+            "* #{} {} @{}({})",
+            config.default_state, title, ID_PROPERTY, uid
+        ),
+        None => format!("* #{} {}", config.default_state, title),
+    };
 
     if let Some(parent_id) = parent {
         let file = TaskFileRef::load(config, parent_id)
@@ -1007,10 +1015,19 @@ pub fn task_capture(
         None => config.default_state.clone(),
     };
 
-    // A captured task has no identity yet: ids are written only by `index`, so
-    // that a write command never has to be able to mint one.
-    let task_line =
-        task_line_render("*", &resolved_state, task_title, None, properties.iter(), tags);
+    // Born with an identity, when the vault already has them: a task created
+    // between two index passes is otherwise unpairable in a diff until someone
+    // runs one. `mint_id` answers `None` for a vault that has never been indexed
+    // — see its doc for why a capture must not be what starts writing ids.
+    let uid = crate::index::mint_id(config);
+    let task_line = task_line_render(
+        "*",
+        &resolved_state,
+        task_title,
+        uid.as_deref(),
+        properties.iter(),
+        tags,
+    );
 
     // A target containing ':' is a parent task id; otherwise it's a filename.
     if target.contains(':') {

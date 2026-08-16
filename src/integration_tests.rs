@@ -1689,3 +1689,96 @@ mod get_by_uid {
         assert!(!uid.is_empty());
     }
 }
+
+/// A task made in an indexed vault is born with an identity, rather than waiting
+/// for the next index pass to be pairable in a diff. A vault with **no** ids is
+/// left alone: a capture must not be what starts writing identities into notes
+/// whose owner never asked for them (D2).
+#[cfg(test)]
+mod capture_ids {
+    use crate::config::AgendaConfig;
+    use crate::index::index_vault;
+    use crate::repository::MarkdownTaskRepository;
+    use crate::task::{task_add, task_capture};
+    use std::collections::HashMap;
+    use tempfile::TempDir;
+
+    fn vault(content: &str) -> (TempDir, AgendaConfig) {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.md"), content).unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        (dir, config)
+    }
+
+    fn capture(config: &AgendaConfig, title: &str) -> String {
+        task_capture(config, title, "a.md", None, &HashMap::new(), &[])
+            .expect("capture should succeed")
+    }
+
+    fn uid_of(config: &AgendaConfig, title: &str) -> Option<String> {
+        MarkdownTaskRepository::new(config.clone())
+            .load_all_tasks(false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title == title)
+            .expect("the captured task should be there")
+            .uid
+    }
+
+    #[test]
+    fn a_captured_task_is_born_with_an_id_in_an_indexed_vault() {
+        let (_dir, config) = vault("- alpha #TODO\n");
+        index_vault(&config).unwrap();
+
+        capture(&config, "beta");
+
+        assert!(uid_of(&config, "beta").is_some());
+    }
+
+    #[test]
+    fn a_vault_with_no_ids_is_left_without_them() {
+        let (_dir, config) = vault("- alpha #TODO\n");
+
+        capture(&config, "beta");
+
+        assert_eq!(uid_of(&config, "beta"), None);
+        assert_eq!(uid_of(&config, "alpha"), None);
+    }
+
+    /// The new id lands above everything the vault already spells, and never on
+    /// top of an id that is already in use — including one typed by hand.
+    #[test]
+    fn the_new_id_avoids_one_the_vault_already_wears() {
+        let (_dir, config) = vault("- alpha #TODO @id(1)\n- gamma #TODO @id(2)\n");
+
+        capture(&config, "beta");
+
+        let uid = uid_of(&config, "beta").expect("an indexed vault mints ids");
+        assert_ne!(uid, "1");
+        assert_ne!(uid, "2");
+    }
+
+    /// Two captures in a row do not collide with each other — the second reads
+    /// the first's id back out of the vault.
+    #[test]
+    fn two_captures_get_different_ids() {
+        let (_dir, config) = vault("- alpha #TODO @id(1)\n");
+
+        capture(&config, "beta");
+        capture(&config, "gamma");
+
+        let first = uid_of(&config, "beta").unwrap();
+        let second = uid_of(&config, "gamma").unwrap();
+        assert_ne!(first, second);
+    }
+
+    /// `add` writes a task line too, and follows the same rule.
+    #[test]
+    fn task_add_follows_the_same_rule() {
+        let (_dir, config) = vault("- alpha #TODO @id(1)\n");
+
+        task_add(&config, "beta", None).unwrap();
+
+        assert!(uid_of(&config, "beta").is_some());
+    }
+}
