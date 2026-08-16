@@ -8,7 +8,7 @@ The user's directory of markdown files where tasks live (source of truth). Alway
 
 ## AgendaConfig
 
-`config.rs` struct bundling `vault_dir`, `default_file` (`vault_dir/agenda.md`, used when no explicit file is given to `task_add`), and `tab_width` (indentation width used to compute `nest_level`, currently fixed at 4 — see the `// TODO: make tab width configurable` in `task.rs`).
+`config.rs` struct bundling `vault_dir`, `default_file` (`vault_dir/agenda.md`, used when no explicit file is given to `task_add`), and `tab_width` (how far a body is indented under its task line, and what a tab counts as when indentation is measured — fixed at 4 and 2 respectively; see the `// TODO: make tab width configurable` at `task.rs::compute_line_indent`).
 
 ## Task
 
