@@ -4,11 +4,29 @@ Manage tasks in markdown files. All output is JSON. Set `AGENDA_VAULT_DIR` to yo
 
 ## Task IDs
 
-Format: `<filename>:<line>` (e.g., `agenda.md:5`, `notes.md:10`)
+Format: `<filename>:<line>` (e.g., `agenda.md:5`, `notes.md:10`). This is an
+**address**: insert a line above a task and its id changes, so it answers "reach
+this task now" and cannot answer "is this the same task as that one".
+
+A task may also carry a durable **identity**, `@id(...)` in its own line, lifted
+out of `properties` into the response's `uid` field. `get --uid <id>` resolves
+one. Two things write it, and never a read:
+
+- `index` — the pass over the whole vault, which renumbers from the smallest
+  free id and reissues duplicates.
+- `capture` / `add` — a task created in a vault that **already has ids** is born
+  with one, so it can be paired in a diff before the next index pass. A vault
+  with no ids in it is left alone: indexing rewrites every file and is a
+  deliberate act, so creating a task is not what starts writing identities into
+  notes whose owner never asked.
 
 ## States
 
-TODO → IN_PROGRESS → DONE → NEXT → WAIT → LATER → (cycles back)
+The cycle is config (`AgendaConfig::states`), not a constant — ask
+`agenda-core states` rather than copying it. The bundled default is:
+
+TODO → IN_PROGRESS → DONE → NEXT → WAIT → DELEGATED → LATER → CANCELLED →
+ARCHIVED → (cycles back)
 
 ## `get` — Query tasks
 
