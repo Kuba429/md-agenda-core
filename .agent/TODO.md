@@ -26,7 +26,19 @@ unblocked in the same pass. The user should never have to restate this.
 
 ## Needs Decision
 
-- _(none)_
+- **D2 · What does a capture into a vault that has never been indexed do?** @blocks(a new task is
+  born with an id)
+  - Minting an id there means an unindexed vault starts growing ids one task at a time, from a
+    cache with nothing to check against; the first real `index` pass then renumbers from the
+    smallest free number and those tasks change identity.
+  - Options: **(a)** mint always — simple, and the renumber is the already-accepted cost of an
+    index pass (`D28`, web vault); **(b)** mint only when the vault already has at least one id,
+    so an unindexed vault stays untouched until the user asks; **(c)** mint always *and* stop
+    renumbering indexed-by-capture tasks, which means giving up gap-filling.
+  - **Recommendation: (b).** It keeps the promise that nothing writes an id into the user's files
+    until they ask for it once, and after that first pass every capture is stable. (a) writes
+    identities into a vault whose owner never opted in, and (c) trades a rule that is already
+    written down for a special case.
 
 ## Needs Review
 
@@ -37,6 +49,27 @@ unblocked in the same pass. The user should never have to restate this.
 - _(none)_
 
 ## Planned
+
+- #TODO a new task is born with an id @effort(medium) @priority(B) @blockedBy(D2)
+  - **Asked for 2026-08-16:** creating a task should give it its `@id(...)` there and then, rather
+    than leaving it identity-less until the next index pass. Every client benefits at once — the
+    diff can pair a task created since the last commit, and the web's changes view stops asking to
+    be indexed after every capture.
+  - `task_capture` (`task.rs:992`) writes the line through `task_line_render` with `None` for the
+    id, and says why in a comment: *"ids are written only by `index`, so that a write command never
+    has to be able to mint one."* This item reverses that deliberately, so the comment goes with it.
+    `task_add` is the same shape and should follow.
+  - The machinery is already there and is exactly what it was built for: `index.rs`'s sequence
+    cache is documented as belonging to the **incremental** path — "adding one task to an
+    already-indexed vault, where re-deriving everything would be absurd" — and an index pass leaves
+    it at the vault's high-water mark. What is missing is a public way to take the next id;
+    `index_vault` is the module's only `pub fn` today.
+  - **The cache is a hint, not an authority.** A vault edited by hand between runs can already wear
+    the id the cache would hand out, and two tasks may not share an identity. So a mint either
+    checks the vault first (a full scan, on a path spawned per HTTP request — too expensive for
+    every capture) or accepts that a collision is resolved at the next index pass, which already
+    reissues the second wearer. Take the second, and say so in the report.
+  - Decide **D2** first: what a capture does in a vault that has never been indexed.
 
 - **Make `tasks_sort`'s default criteria config-driven** @effort(medium) @priority(C)
   - `scheduled`, `priority` are hardcoded in `task.rs`. Blocked on `tasks_sort` not taking a config parameter — the signature ripples into tests and callers.
