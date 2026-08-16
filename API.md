@@ -64,7 +64,7 @@ agenda-core get [FLAGS]
 | `--state <STATE>...` | Include only these states |
 | `--exclude-state <STATE>...` | Exclude these states |
 | `--sort <CRITERIA>...` | Sort by criteria (`state`, `scheduled`, `priority`, etc.) |
-| `--include-children` | Include all children of matched tasks (full recursive subtree, deduplicated) |
+| `--include-children` | Include all children of matched tasks: the full recursive subtree, deduplicated (a child is removed from the root level). Children are **not** filtered — every one comes along, whatever its state or tags. |
 | `--include-ancestors` | Walk each matched task's parent chain to the root and return a tree: ancestors become the root tasks, with the matched tasks nested in their `children` |
 | `--include-body` | Populate each task's `body` (otherwise `""` on filtered gets) |
 | `--query <QUERY>` | Complex filter expression (see below) |
@@ -87,6 +87,10 @@ agenda-core get --query "tag:foo AND property:priority=high"  # complex query
 agenda-core get --parent "agenda.md:5"                        # direct children of task
 agenda-core get --parent "agenda.md:5" --tag bug             # children with tag bug
 ```
+
+**There is no `--group` flag.** Grouping is the client's: each groups its own way,
+and a second rule here could only drift from theirs. Sorting stays (`--sort`),
+because sorting is a property of the answer rather than of the presentation.
 
 ### `--query` DSL Syntax
 
@@ -318,6 +322,18 @@ This applies to every command. The two binary ones are the exception that proves
 
 ## Output format
 
+Notes on the fields, each of which has caught a client out:
+
+- **`title`** is the text with the state, tags and properties lifted out;
+  **`raw`** is the line exactly as it sits in the file.
+- **`body`** is the text below the task line, dedented so a direct child sits at
+  0. It is filled by `--task-id` or `--include-body`, and is `""` otherwise.
+- **`parent`** is set in list output too, by scanning back for the nearest
+  less-indented task bullet.
+- **`uid`** is present only on an indexed task, and is omitted entirely
+  otherwise — it is not `null`.
+- A **tab counts as two spaces** when indentation is measured.
+
 Task object (in list/filtered output — no children, no body):
 
 ```json
@@ -368,22 +384,3 @@ Mutations return a `code` field:
 - `400` on failure, e.g.: `{"code": 400, "error": "Invalid state: XYZ"}`
 
 All errors — including backlink generation failures and I/O errors — use this JSON format. No panics, no stderr-only messages, no non-zero exit codes.
-
-## Recent Changes
-
-### Parsing refactor
-
-- **`content` field renamed to `title`**: The `content` field has been renamed to `title` in both the Task JSON output and CLI flags (`--content` → `--title`). The query DSL also changed: `content:` → `title:`.
-- **`--title` filter replaces `--content`**: The `--content` CLI flag is now `--title`.
-- **`body` field change**: `body` now contains the multiline text below the task line (only populated in `--task-id` output). Indentation is relative to the task (minimum body indent is stripped so direct children have 0 indent). In list output, `body` is an empty string.
-- **New `raw` field**: Contains the original task line verbatim (e.g., `- Buy groceries #TODO @scheduled(2024-01-15) #bug`).
-- **`nest_level` removed**: This dead field has been removed entirely.
-- **`--group` removed**: Grouping is no longer server-side. Clients handle grouping themselves.
-- **`--include-children` reimplemented**: Uses new body-based parser (`resolve_task_tree`). Full recursive subtree, deduplicated (child tasks removed from root level). Children not affected by filters (all children included regardless of state/tags).
-- **`--include-ancestors` reimplemented**: `tasks_attach_ancestors` walks each match's parent chain, deduplicates by id, nests matches under their parent and returns only the roots. The web client's report views rely on it.
-- **`--parent-of` reimplemented**: answers `{ "task": … }` with the parent resolved through `task_parent_get`, or `null` when the task is top-level.
-- **`--task-id` resolves full recursive subtree**: Using `--task-id` now returns the complete child tree via the new body-based parser.
-- **New `--parent <ID>` flag**: Returns direct children of a task (partial parse, no grandchildren). Supports further filtering via `--tag`, `--state`, `--property`, `--title`, and `--query`.
-- **`parent` field populated in lists**: Bulk list output now sets `parent` by scanning backward for less-indented task bullets.
-- **Tab handling**: Tabs are treated as 2 spaces for indentation (configurable in the future).
-- **`--body` in `set`**: The `set` command now supports `--body` to replace the indented content below a task line. Body lines are indented by `task_indent + tab_width` (default 4). Empty `--body ""` clears body content.
