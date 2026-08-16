@@ -76,6 +76,21 @@ Durable project memory: decisions, lessons, discoveries, constraints, and wrong 
 
 - The two-phase query design means flag-based filtering only needs a *superset* grep: `TaskFilters::apply` re-checks everything precisely in memory, so `TaskFilters::strategy()` can pick any single narrowing strategy (include-states beats tag beats property beats exclude) without correctness risk. This is what made deleting `load_tasks_with_filter` safe.
 
+## Identity
+
+### Lesson
+
+- **Two writers of an id, and the difference between them is what each is allowed to assume.**
+  `index_vault` renumbers from the smallest free id after reading the whole vault, so it may fill
+  gaps; `mint_id` hands out **one** id for a task being created and must land above everything,
+  because it cannot know what a later pass will do with the gaps it would otherwise sit in. Both
+  read every id in the vault first — the sequence cache is a hint a hand-edit can already have
+  overtaken, never the authority.
+- **"Does this vault use ids?" is answered by the vault, not by a flag.** An empty set of ids is
+  what makes `mint_id` answer `None`, so a vault that has never been indexed keeps its notes
+  unmarked and one that has gets every new task identified. There is no state to keep in sync and
+  nothing to migrate — a vault becomes id-carrying by being indexed once.
+
 ## Rust housekeeping
 
 ### Lesson
