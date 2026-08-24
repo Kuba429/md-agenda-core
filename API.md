@@ -239,8 +239,16 @@ agenda-core backlinks "target.md"  # specific file
 ## `index` — Give every task a durable id
 
 ```bash
-agenda-core index      # {"code":200,"written":12,"reassigned":1,"tasks":40,"files":6}
+agenda-core index                          # {"code":200,"written":12,"reassigned":1,"tasks":40,"files":6}
+agenda-core index --task-id "notes.md:12"  # {"code":200,"uid":"7","written":true}
 ```
+
+`--task-id` gives **that one task** an id: the smallest free one, written into
+that line and no other, leaving every other file alone. A task that already has
+an id answers with it and writes nothing (`"written": false`), so asking twice is
+asking once. This is what a client wants when it needs one task to be
+identifiable — to record hours against it, to point at it from another document
+— and a whole-vault pass is not an acceptable price for that.
 
 Writes an `@id(...)` into every task line that has none, and reissues any id two
 tasks share — the normal result of copying a task line. Ids are spelled in a

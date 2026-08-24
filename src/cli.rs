@@ -1,7 +1,7 @@
 use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
-use crate::index::index_vault;
+use crate::index::{index_task, index_vault};
 use crate::files::{
     file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
     file_content_set, files_list,
@@ -202,7 +202,16 @@ pub enum Commands {
     ///
     /// The only thing that writes one. Running it twice changes nothing, and
     /// `written`/`reassigned` both zero means there is nothing to record.
-    Index {},
+    ///
+    /// With `--task-id`, it gives **that one task** an id instead: one line of
+    /// one file is written, and the answer is `{ "uid": ..., "written": ... }`.
+    /// A client that needs a task to be identifiable — to record hours against
+    /// it, to point at it from another document — asks for that, not for a pass
+    /// over every file in the vault.
+    Index {
+        #[arg(long)]
+        task_id: Option<String>,
+    },
 }
 
 /// Whether a command changes the vault. `--input` is refused for every one of
@@ -220,7 +229,7 @@ fn command_writes(command: &Commands) -> bool {
             | Commands::FileEnsure { .. }
             | Commands::FilePut { .. }
             | Commands::FileSet { .. }
-            | Commands::Index {}
+            | Commands::Index { .. }
     )
 }
 
@@ -384,6 +393,18 @@ fn handle_index(config: &AgendaConfig) -> Value {
             "reassigned": report.reassigned,
             "tasks": report.tasks,
             "files": report.files,
+        }),
+        Err(error) => json!({ "code": 400, "error": error }),
+    }
+}
+
+/// One task's id, minted if it had none.
+fn handle_index_task(config: &AgendaConfig, address: &str) -> Value {
+    match index_task(config, address) {
+        Ok(report) => json!({
+            "code": 200,
+            "uid": report.uid,
+            "written": report.written,
         }),
         Err(error) => json!({ "code": 400, "error": error }),
     }
@@ -832,7 +853,10 @@ pub fn get_output() -> CliOutput {
         Commands::FilePut { .. } | Commands::FileBytes { .. } => unreachable!(),
         Commands::Date { expr } => handle_date(expr),
         Commands::States {} => handle_states(&config),
-        Commands::Index {} => handle_index(&config),
+        Commands::Index { task_id } => match task_id {
+            Some(address) => handle_index_task(&config, address),
+            None => handle_index(&config),
+        },
     };
 
     CliOutput::Json(value)

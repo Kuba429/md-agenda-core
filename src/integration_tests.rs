@@ -1395,7 +1395,7 @@ mod input_source {
 #[cfg(test)]
 mod index_vault {
     use crate::config::AgendaConfig;
-    use crate::index::index_vault;
+    use crate::index::{index_task, index_vault};
     use tempfile::TempDir;
 
     fn vault(files: &[(&str, &str)]) -> TempDir {
@@ -1426,6 +1426,79 @@ mod index_vault {
         assert_eq!(lines[2], "some prose");
         assert!(lines[1].starts_with("- Buy milk #TODO @id("));
         assert!(lines[3].starts_with("    - sub one #TODO @id("));
+    }
+
+    /// One task, one line, one file.
+    ///
+    /// A pass over every file is the right answer to "make this vault
+    /// comparable" and an absurd one to "I want to record an hour against this
+    /// task" — which is what the web client was asking for, permission dialog
+    /// and all, because a whole pass was the only thing on offer.
+    #[test]
+    fn one_task_gains_an_id_and_the_rest_of_the_vault_is_untouched() {
+        let dir = vault(&[
+            ("notes.md", "- Buy milk #TODO\n- Call Ana #TODO\n"),
+            ("other.md", "- Elsewhere #TODO\n"),
+        ]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_task(&config, "notes.md:2").unwrap();
+
+        assert!(report.written);
+        let lines: Vec<String> = read(&dir, "notes.md").lines().map(String::from).collect();
+        assert_eq!(lines[0], "- Buy milk #TODO");
+        assert_eq!(lines[1], format!("- Call Ana #TODO @id({})", report.uid));
+        assert_eq!(read(&dir, "other.md"), "- Elsewhere #TODO\n");
+    }
+
+    /// It is the same allocation a pass makes — the smallest free id, with the
+    /// vault as the authority for what is taken.
+    #[test]
+    fn the_id_is_the_smallest_free_one() {
+        let dir = vault(&[("notes.md", "- taken #TODO @id(1)\n- next #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_task(&config, "notes.md:2").unwrap();
+
+        assert_eq!(report.uid, "2");
+    }
+
+    /// Asking twice is asking once: a task that already has an id answers with
+    /// it and nothing is written.
+    #[test]
+    fn a_task_that_already_has_an_id_keeps_it() {
+        let dir = vault(&[("notes.md", "- Buy milk #TODO @id(abc)\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_task(&config, "notes.md:1").unwrap();
+
+        assert_eq!(report.uid, "abc");
+        assert!(!report.written);
+        assert_eq!(read(&dir, "notes.md"), "- Buy milk #TODO @id(abc)\n");
+    }
+
+    /// Unlike `mint_id`, which refuses to start numbering a vault nobody asked
+    /// to index, this *is* somebody asking — for one task.
+    #[test]
+    fn it_gives_the_first_id_in_a_vault_that_has_none() {
+        let dir = vault(&[("notes.md", "- alone #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_task(&config, "notes.md:1").unwrap();
+
+        assert!(report.written);
+        assert!(read(&dir, "notes.md").contains(&format!("@id({})", report.uid)));
+    }
+
+    #[test]
+    fn an_address_that_names_no_task_is_an_error() {
+        let dir = vault(&[("notes.md", "# A heading\n- a task #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        assert!(index_task(&config, "notes.md:1").is_err(), "a heading");
+        assert!(index_task(&config, "notes.md:9").is_err(), "past the end");
+        assert!(index_task(&config, "nope.md:1").is_err(), "no such file");
+        assert!(index_task(&config, "notes.md").is_err(), "not an address");
     }
 
     /// A button the user can press twice must be safe to press twice.
@@ -1624,7 +1697,7 @@ mod index_vault {
 #[cfg(test)]
 mod get_by_uid {
     use crate::config::AgendaConfig;
-    use crate::index::index_vault;
+    use crate::index::{index_task, index_vault};
     use crate::repository::MarkdownTaskRepository;
     use tempfile::TempDir;
 
@@ -1697,7 +1770,7 @@ mod get_by_uid {
 #[cfg(test)]
 mod capture_ids {
     use crate::config::AgendaConfig;
-    use crate::index::index_vault;
+    use crate::index::{index_task, index_vault};
     use crate::repository::MarkdownTaskRepository;
     use crate::task::{task_add, task_capture};
     use std::collections::HashMap;

@@ -288,6 +288,88 @@ fn line_with_id(line: &str, uid: &str) -> String {
     format!("{}{}{}", &line[..start], stamp, &line[start + end + 1..])
 }
 
+/// What giving one task an id came to.
+pub struct TaskIndexReport {
+    /// The id the task now wears — the one it already had, or the fresh one.
+    pub uid: String,
+    /// Whether anything was written. False when the task already had an id.
+    pub written: bool,
+}
+
+/// Gives **one** task an id, and writes one line of one file.
+///
+/// The whole-vault pass is the right answer to "make this vault comparable"; it
+/// is an absurd answer to "I want to record an hour against this task", which is
+/// what asking for it there amounted to — rewriting every file in the vault, and
+/// asking permission first, so a person could start a clock only by consenting
+/// to a change across their notes.
+///
+/// The id is the smallest free one, exactly as a pass would hand out: the vault
+/// is read to see what is taken, and only the target line is rewritten. A task
+/// that already has an id is left alone and answers with it, so calling this
+/// twice is the same as calling it once.
+///
+/// Unlike `mint_id`, this **does** give the first id in a vault that has none:
+/// it is not a side effect of typing a task, it is somebody asking for this task
+/// to be identifiable.
+pub fn index_task(config: &AgendaConfig, address: &str) -> Result<TaskIndexReport, String> {
+    if !config.source.is_writable() {
+        return Err("the vault cannot be written to".to_string());
+    }
+
+    let (filename, line_number) = split_address(address)?;
+
+    let Some(mut lines) = config.source.read_lines(&filename) else {
+        return Err(format!("No such file: {}", filename));
+    };
+    let Some(index) = line_number.checked_sub(1) else {
+        return Err(format!("No task at {}", address));
+    };
+    let Some(line) = lines.get(index) else {
+        return Err(format!("No task at {}", address));
+    };
+    if !is_task_line(line) {
+        return Err(format!("No task at {}", address));
+    }
+
+    if let Some(uid) = Task::from_string(line, "").uid {
+        return Ok(TaskIndexReport {
+            uid,
+            written: false,
+        });
+    }
+
+    // The vault is the authority for what is taken, the same as in a pass —
+    // the cache is only a hint about where to start looking.
+    let cache = sequence_cache_path(&config.vault_dir);
+    let mut sequence = IdSequence::from_start(taken_ids(config));
+    let fresh = sequence.allocate();
+
+    lines[index] = line_with_id(&lines[index], &fresh);
+    let path = config.vault_dir.join(&filename);
+    file_lines_write(path.to_string_lossy().as_ref(), &lines)
+        .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
+
+    // Kept as a hint for the incremental path, exactly as a pass leaves it.
+    write_last_id(&cache, sequence.high_water());
+
+    Ok(TaskIndexReport {
+        uid: fresh,
+        written: true,
+    })
+}
+
+/// `path/to/file.md:12` split into its two halves.
+fn split_address(address: &str) -> Result<(String, usize), String> {
+    let (path, line) = address
+        .rsplit_once(':')
+        .ok_or_else(|| format!("{} is not a task address", address))?;
+    let number: usize = line
+        .parse()
+        .map_err(|_| format!("{} is not a task address", address))?;
+    Ok((path.to_string(), number))
+}
+
 /// Walks the vault, giving every task an id and reissuing duplicates.
 ///
 /// Files are visited in sorted order and lines top to bottom, so which of two
