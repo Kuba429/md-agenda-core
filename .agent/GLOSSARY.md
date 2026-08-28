@@ -1,6 +1,6 @@
 # Glossary
 
-Project-specific terms that may be unclear to newcomers or agents. For task-syntax basics (state/tag/property) see also `AGENTS.md` and `README.md`; this file goes one level deeper into the Rust implementation's own vocabulary.
+Terms this crate uses in a specific way. Definitions only — the rules and traps are in `LOG.md`; task-syntax basics are in `AGENTS.md` and `README.md`.
 
 ## Vault
 
@@ -14,13 +14,12 @@ The user's directory of markdown files where tasks live (source of truth). Addre
 
 A parsed representation of one bullet line with a state tag (`Task` struct in `task.rs`): `title` (the text with state, tags and properties lifted out), `state`, `tags`, `raw` (the original line verbatim), `body` (the lines nested under it), `id` (`"filename:line"`), `parent`/`children`, `properties` (`IndexMap`, insertion-ordered so property order round-trips), and `uid` (present only once indexed). A bullet with only non-state tags, or a non-bullet line with a state tag, is not a task — see `is_only_meta`/`has_state` in `task.rs`.
 
-**Field names are the contract, and no client typechecks them.** The plugin rendered every task
-with an empty title for months because it read `task.content`, a field that had been renamed to
-`title`. When touching a field name, read the struct — do not trust existing client code.
+**Field names are the contract and no client typechecks them.** When touching a field name,
+read the struct — do not trust existing client code.
 
 ## Grep strategy
 
-The plan `query.rs::analyze_query` derives from a parsed `FilterExpr` to decide *how* to search the vault before any in-memory filtering happens — one of `All`, `Tag`, `MultiTag`, `IncludeState`, `ExcludeState`, `Property`, or `Union` (a set of alternative strategies OR'd together, used when a query mixes filter kinds that no single ripgrep pattern can express — e.g. `tag:foo OR state:TODO`). `repository.rs::load_tasks_for_query` dispatches on the strategy variant to the matching `grep.rs` function. This two-phase design (cheap regex prefilter via `rg`, then precise in-memory `evaluate()` against the parsed `FilterExpr`) is why query correctness bugs tend to hide in the *strategy* layer even when the DSL parsing and the final filter both look right in isolation — always test end-to-end (parse → strategy → grep → filter), not the DSL parser alone.
+The plan `query.rs::analyze_query` derives from a parsed `FilterExpr` to decide *how* to search the vault before any in-memory filtering happens — one of `All`, `Tag`, `MultiTag`, `IncludeState`, `ExcludeState`, `Property`, or `Union` (a set of alternative strategies OR'd together, used when a query mixes filter kinds that no single ripgrep pattern can express — e.g. `tag:foo OR state:TODO`). `repository.rs::load_tasks_for_query` dispatches on the strategy variant to the matching `grep.rs` function. The two-phase design (cheap `rg` prefilter, then precise in-memory `evaluate()`) is why query bugs hide in the *strategy* layer even when parsing and filtering both look right alone — test end-to-end, not the DSL parser.
 
 ## FilterExpr
 
@@ -40,7 +39,7 @@ The trait (`repository.rs`) abstracting task storage — one method, `load_tasks
 
 ## State
 
-The completion stage of a task, written as a single ALL-CAPS hashtag. The live set is `AgendaConfig::states` (with `done_states` beside it); `grep::TASK_STATES` is only the 9-state default `AgendaConfig::new` seeds from. Ask `agenda-core states` rather than reading either the constant or the README (see `LOG.md`, 2026-07-11 discovery entry).
+The completion stage of a task, written as a single ALL-CAPS hashtag. The live set is `AgendaConfig::states` (with `done_states` beside it); `grep::TASK_STATES` is only the 9-state default `AgendaConfig::new` seeds from. Ask `agenda-core states`, never a constant or a README.
 
 ## Tag vs Property
 
@@ -56,51 +55,42 @@ A **tag** (`#tagname`) is a free-form label with no built-in meaning. A **proper
 
 ## VaultSource
 
-`source.rs` — the one loader every read goes through, and the reason `--vault-dir` and `--input`
-cannot answer differently about the same text. A `Directory` source reads the user's vault; an
-`Input` source is a JSON map of path to content handed in on the command line, used by clients
-that have the text but do not want it on disk. **Parsing never writes**, which is why `--input`
-exists at all: copying a vault to a temp directory per read would be both a write and a race, with
-many readers running at once for unrelated reasons. `is_writable()` is what refuses a mutation
-against an `Input` source. An anti-divergence test reads every scenario both ways and diffs the JSON.
+`source.rs` — the one loader every read goes through. A `Directory` source reads the user's
+vault; an `Input` source is a JSON map of path to content handed in on the command line, for
+clients that have the text but do not want it on disk. `is_writable()` refuses a mutation against
+an `Input` source.
 
 ## uid vs id
 
-A task's `id` is `"filename:line"` — an **address**, which changes the moment a line is inserted
-above it. Its `uid` is its **identity**: an `@id(...)` in the line itself, hoisted out of
-`properties` into `Task.uid` so it renders as nothing in any client and no client has to hide it.
-`get --uid` resolves one back to a task. Written by `index` for the whole vault and by `mint_id`
-for one task being created — but only in a vault that already has ids, so a vault that has never
-been indexed has none. Every id in the API is still the address.
+A task's `id` is `"filename:line"` — an **address**, which changes the moment a line is
+inserted above it. Its `uid` is its **identity**: an `@id(...)` in the line itself, hoisted out of
+`properties` into `Task.uid` so no client has to hide it. `get --uid` resolves one back to a task.
+Written by `index` and by `mint_id`, but only in a vault that already has ids. Every id in the API
+is still the address.
 
 ## Index
 
-`index.rs` — `index_vault` walks every file and writes an `@id(...)` into every task line that has
-none, answering an `IndexReport`. Ids are spelled in a bijective `1`-`9` `a`-`z` alphabet (no zero,
-so every number has exactly one spelling and `z` is followed by `11`), handed out from the smallest
-free number so gaps left by deleted tasks are refilled. The whole vault is read before the first id
-is allocated, because a candidate must be checked against ids further down the vault too. It
-rewrites every file, so callers treat it as a deliberate act, never a side effect of reading.
+`index.rs` — `index_vault` walks every file and writes an `@id(...)` into every task line that
+has none, answering an `IndexReport`. Ids are spelled in a bijective `1`-`9` `a`-`z` alphabet (no
+zero), handed out from the smallest free number. `mint_id` is the one-task counterpart. It rewrites
+every file, so callers treat it as a deliberate act, never a side effect of reading.
 
 ## TaskFields
 
-`task.rs` — the options `task_set_fields` writes, bundled in one struct with `Default` instead of
-seven positional `Option`s. A field is `Some` exactly when the **flag was given**, not when parsing
-produced something non-empty: whether the caller asked for a field is what decides the `--line`
-conflict.
+`task.rs` — the options `task_set_fields` writes, bundled in one struct with `Default` instead
+of seven positional `Option`s. A field is `Some` exactly when the **flag was given**.
 
 ## body_end
 
 `task.rs` — the single definition of where a task's body stops, shared by the reader
-(`parse_task_body`) and the writer (`task_set_fields`). A blank line *inside* a body is content;
-a blank line ends the body only when no deeper-indented line follows. Reader and writer must agree
-or a `--body` write drains the wrong range and orphans lines in the file.
+(`parse_task_body`) and the writer (`task_set_fields`). A blank line *inside* a body is content; a
+blank ends the body only when no deeper-indented line follows.
 
 ## `--args-stdin`
 
 `cli.rs` — argv caps near 128 KB (`MAX_ARG_STRLEN`) and a task body reaches it, so the whole
-argument vector can arrive as a JSON array on stdin instead. `file-put` is **refused** outright
-under it rather than half-supported: stdin cannot carry both the arguments and the bytes.
+argument vector can arrive as a JSON array on stdin instead. `file-put` is **refused** under it:
+stdin cannot carry both the arguments and the bytes.
 
 ## TaskFilters
 

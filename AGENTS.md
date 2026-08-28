@@ -5,7 +5,6 @@
 Decisions, lessons and current work live in the `.agent/` vault (markdown, human-editable). Read
 it before meaningful work; this file is the mechanical workflow, the vault is *why*.
 
-- `.agent/README.md` — why the vault exists and how to maintain it
 - `.agent/GLOSSARY.md` — the Rust implementation's own vocabulary (grep strategy, `FilterExpr`,
   `TaskFileRef`, `LineCheck`, …)
 - `.agent/LOG.md` — durable memory: the code principles, and the traps that cost something to
