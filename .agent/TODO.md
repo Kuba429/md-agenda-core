@@ -22,6 +22,11 @@ learning goes to `LOG.md`.
 
 ## Planned
 
+- #TODO prune the noise: comments, tests, vault @effort(high) @priority(B)
+    - Delete comments that restate the code beside them; a comment earns its place by saying *why*,
+      or what breaks if the code changes. Keep only load-bearing tests. Same for this vault's own
+      `LOG.md` and `TODO.md`. A file at a time, suites green between.
+
 - #TODO make `tasks_sort`'s default criteria config-driven @effort(medium) @priority(C)
     - `scheduled`, `priority` are hardcoded in `task.rs`. Blocked on `tasks_sort` not taking a
       config parameter — the signature ripples into tests and callers.
