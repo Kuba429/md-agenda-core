@@ -37,17 +37,16 @@ impl LinkIndex {
         Self::default()
     }
 
-    pub fn build(files: &[(String, std::path::PathBuf)]) -> Self {
+    pub fn build(config: &AgendaConfig, files: &[VaultFile]) -> Self {
         let mut index = Self::new();
 
-        for (filename, file_path) in files {
-            if !file_path.exists() {
+        for VaultFile {
+            stem: filename,
+            path,
+        } in files
+        {
+            let Some(content) = config.source.read_string(path) else {
                 continue;
-            }
-
-            let content = match std::fs::read_to_string(file_path) {
-                Ok(c) => c,
-                Err(_) => continue,
             };
 
             let clean_content = skip_backlink_section(&content);
@@ -76,13 +75,6 @@ impl LinkIndex {
     }
 
     pub fn get_sources_for_link(&self, target: &str) -> Vec<&str> {
-        self.links_to_sources
-            .get(target)
-            .map(|v| v.iter().map(|s| s.as_str()).collect())
-            .unwrap_or_default()
-    }
-
-    pub fn get_sources_for_link_with_duplicates(&self, target: &str) -> Vec<&str> {
         self.links_to_sources
             .get(target)
             .map(|v| v.iter().map(|s| s.as_str()).collect())
@@ -146,39 +138,52 @@ impl Backlink {
     }
 }
 
-pub fn scan_vault_files(vault_path: &Path) -> Vec<(String, std::path::PathBuf)> {
-    let mut files = Vec::new();
-    scan_dir_recursive(vault_path, &mut files);
-    files.sort_by(|a, b| a.0.cmp(&b.0));
+/// A markdown file in the vault: the **stem** a `[[link]]` names it by, and the
+/// vault-relative path everything reads it through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultFile {
+    pub stem: String,
+    pub path: String,
+}
+
+/// Every markdown file, keyed by its stem, sorted.
+///
+/// The paths come from `VaultSource`, which is the vault's one loader — this
+/// module used to walk the directory itself, with a second set of rules (it
+/// descended into dot-directories, which the loader skips) and a second way of
+/// reading a file.
+///
+/// The **stem** key stays: a `[[link]]` names a file by its stem alone, so an
+/// index keyed on the vault-relative path could not be looked up from a link.
+/// That is a different key over the same loader, not a second loader. (It also
+/// means two files with the same stem in different directories collide; see
+/// `.agent/TODO.md`.)
+pub fn scan_vault_files(config: &AgendaConfig) -> Vec<VaultFile> {
+    let mut files: Vec<VaultFile> = config
+        .source
+        .list_files()
+        .into_iter()
+        .filter_map(|path| {
+            let stem = Path::new(&path).file_stem()?.to_str()?.to_string();
+            Some(VaultFile { stem, path })
+        })
+        .collect();
+    files.sort_by(|a, b| a.stem.cmp(&b.stem));
     files
 }
 
-/// Every `.md` file under `dir`, keyed by its **basename stem** — not its
-/// vault-relative path, which is what `files::collect_markdown_files` builds.
-/// That is deliberate: a `[[link]]` names a file by its stem alone, so the key
-/// has to be what the link says. (It also means two files with the same stem in
-/// different directories collide; see the note in `.agent/TODO.md`.)
-fn scan_dir_recursive(dir: &Path, files: &mut Vec<(String, std::path::PathBuf)>) {
-    if let Ok(entries) = dir.read_dir() {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.is_dir() {
-                scan_dir_recursive(&path, files);
-            } else if path.extension().is_some_and(|ext| ext == "md")
-                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-            {
-                files.push((stem.to_string(), path));
-            }
-        }
-    }
+/// The absolute path a vault-relative one names. Writes only: every read goes
+/// through `config.source`.
+fn vault_file_path(config: &AgendaConfig, relative: &str) -> PathBuf {
+    config.vault_dir.join(relative)
 }
 
-pub fn read_file_content(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("Failed to read file {:?}: {}", path, e))
-}
-
-pub fn write_file_content(path: &Path, content: &str) -> Result<(), String> {
-    fs::write(path, content).map_err(|e| format!("Failed to write file {:?}: {}", path, e))
+/// A vault file's content, read the one way the vault is read.
+fn read_vault_file(config: &AgendaConfig, relative: &str) -> Result<String, String> {
+    config
+        .source
+        .read_string(relative)
+        .ok_or_else(|| format!("Failed to read file {}", relative))
 }
 
 pub fn remove_existing_section(content: &str) -> String {
@@ -474,8 +479,12 @@ pub fn build_backlink_section(backlinks: &[Backlink]) -> String {
     section
 }
 
-pub fn rewrite_file_with_backlinks(path: &Path, backlinks: Vec<Backlink>) -> Result<(), String> {
-    let content = read_file_content(path)?;
+pub fn rewrite_file_with_backlinks(
+    config: &AgendaConfig,
+    relative: &str,
+    backlinks: Vec<Backlink>,
+) -> Result<(), String> {
+    let content = read_vault_file(config, relative)?;
     let clean_content = remove_existing_section(&content);
 
     let section = build_backlink_section(&backlinks);
@@ -493,7 +502,8 @@ pub fn rewrite_file_with_backlinks(path: &Path, backlinks: Vec<Backlink>) -> Res
         return Ok(());
     }
 
-    write_file_content(path, &new_content)
+    let path = vault_file_path(config, relative);
+    fs::write(&path, &new_content).map_err(|e| format!("Failed to write file {:?}: {}", path, e))
 }
 
 pub fn skip_backlink_section(content: &str) -> String {
@@ -540,44 +550,21 @@ fn extract_blocks_with_iter(content: &str, source_file: &str) -> Vec<Block> {
     blocks
 }
 
+/// Every block, in every file, that links to `target_filename`.
 pub fn collect_backlinks(
+    config: &AgendaConfig,
     target_filename: &str,
-    files: &[(String, std::path::PathBuf)],
-) -> Vec<Backlink> {
-    collect_backlinks_parallel(target_filename, files)
-}
-
-fn collect_backlinks_parallel(
-    target_filename: &str,
-    files: &[(String, std::path::PathBuf)],
+    files: &[VaultFile],
 ) -> Vec<Backlink> {
     let file_results: Vec<(String, Vec<Block>)> = files
         .par_iter()
-        .filter_map(|(filename, file_path)| {
-            if !file_path.exists() {
-                return None;
-            }
-
-            let content = match read_file_content(file_path) {
-                Ok(c) => c,
-                Err(_) => return None,
-            };
-
-            let clean_content = skip_backlink_section(&content);
-            let blocks = extract_blocks(&clean_content, filename);
-
-            let matching_blocks: Vec<Block> = blocks
-                .into_iter()
-                .filter(|block| {
-                    let links = block.extract_links();
-                    links.iter().any(|l| l.target == target_filename)
-                })
-                .collect();
-
-            if matching_blocks.is_empty() {
+        .filter_map(|file| {
+            let content = config.source.read_string(&file.path)?;
+            let blocks = blocks_linking_to(&content, &file.stem, target_filename);
+            if blocks.is_empty() {
                 None
             } else {
-                Some((filename.clone(), matching_blocks))
+                Some((file.stem.clone(), blocks))
             }
         })
         .collect();
@@ -590,6 +577,21 @@ fn collect_backlinks_parallel(
     }
 
     backlinks_from_blocks(backlinks_map)
+}
+
+/// The blocks of one file's content that link to `target_filename`. A file's own
+/// generated backlinks section is skipped: it is full of copies of other files'
+/// blocks, and counting those would make every link mutual.
+fn blocks_linking_to(content: &str, source_file: &str, target_filename: &str) -> Vec<Block> {
+    extract_blocks(&skip_backlink_section(content), source_file)
+        .into_iter()
+        .filter(|block| {
+            block
+                .extract_links()
+                .iter()
+                .any(|link| link.target == target_filename)
+        })
+        .collect()
 }
 
 /// Assembles per-source-file block lists into `Backlink`s, sorted by source
@@ -617,23 +619,21 @@ fn backlinks_from_blocks(
 // drop this one) once the duplicate-handling behavior is confirmed to be the
 // only one the UI needs.
 pub fn collect_backlinks_using_index(
+    config: &AgendaConfig,
     target_filename: &str,
     index: &LinkIndex,
-    files: &[(String, std::path::PathBuf)],
+    files: &[VaultFile],
 ) -> Vec<Backlink> {
     let mut source_files = index.get_sources_for_link(target_filename);
     source_files.sort();
     source_files.dedup();
 
-    let files_map: std::collections::HashMap<String, PathBuf> = files
-        .iter()
-        .map(|(name, path)| (name.clone(), path.clone()))
-        .collect();
+    let files_map = paths_by_stem(files);
 
     let mut backlinks: Vec<Backlink> = source_files
         .into_iter()
         .map(|source| {
-            let blocks = extract_blocks_for_source(source, target_filename, &files_map);
+            let blocks = extract_blocks_for_source(config, source, target_filename, &files_map);
             let mut backlink = Backlink::new(source);
             for block in blocks {
                 backlink.add_block(block);
@@ -648,22 +648,20 @@ pub fn collect_backlinks_using_index(
 }
 
 pub fn collect_backlinks_using_index_with_duplicates(
+    config: &AgendaConfig,
     target_filename: &str,
     index: &LinkIndex,
-    files: &[(String, std::path::PathBuf)],
+    files: &[VaultFile],
 ) -> Vec<Backlink> {
-    let source_files = index.get_sources_for_link_with_duplicates(target_filename);
+    let source_files = index.get_sources_for_link(target_filename);
 
-    let files_map: std::collections::HashMap<String, PathBuf> = files
-        .iter()
-        .map(|(name, path)| (name.clone(), path.clone()))
-        .collect();
+    let files_map = paths_by_stem(files);
 
     let mut backlinks_map: std::collections::HashMap<String, Vec<Block>> =
         std::collections::HashMap::new();
 
     for source in source_files {
-        let blocks = extract_blocks_for_source(source, target_filename, &files_map);
+        let blocks = extract_blocks_for_source(config, source, target_filename, &files_map);
         if !blocks.is_empty() {
             backlinks_map
                 .entry(source.to_string())
@@ -675,191 +673,163 @@ pub fn collect_backlinks_using_index_with_duplicates(
     backlinks_from_blocks(backlinks_map)
 }
 
-fn extract_blocks_for_source(
-    source_file: &str,
-    target_filename: &str,
-    files_map: &std::collections::HashMap<String, PathBuf>,
-) -> Vec<Block> {
-    if let Some(path) = files_map.get(source_file)
-        && let Ok(content) = read_file_content(path)
-    {
-        let clean_content = skip_backlink_section(&content);
-        return extract_blocks(&clean_content, source_file)
-            .into_iter()
-            .filter(|block| {
-                block
-                    .extract_links()
-                    .iter()
-                    .any(|l| l.target == target_filename)
-            })
-            .collect();
-    }
-
-    Vec::new()
+/// The vault-relative path of each file, by the stem a link names it with.
+fn paths_by_stem(files: &[VaultFile]) -> std::collections::HashMap<String, String> {
+    files
+        .iter()
+        .map(|file| (file.stem.clone(), file.path.clone()))
+        .collect()
 }
 
-pub fn generate_backlinks(vault_path: &str, target_filename: &str) -> Result<(), String> {
-    let vault = Path::new(vault_path);
-    if !vault.exists() {
-        return Err(format!("Invalid vault path: {}", vault_path));
+fn extract_blocks_for_source(
+    config: &AgendaConfig,
+    source_file: &str,
+    target_filename: &str,
+    files_map: &std::collections::HashMap<String, String>,
+) -> Vec<Block> {
+    let Some(path) = files_map.get(source_file) else {
+        return Vec::new();
+    };
+    let Some(content) = config.source.read_string(path) else {
+        return Vec::new();
+    };
+    blocks_linking_to(&content, source_file, target_filename)
+}
+
+/// Writes one file's backlinks section, making the file first when the vault has
+/// no file by that name — a link is allowed to name a note that does not exist
+/// yet, and following it is how the note gets made.
+pub fn generate_backlinks(config: &AgendaConfig, target_filename: &str) -> Result<(), String> {
+    if !config.vault_dir.exists() {
+        return Err(format!("Invalid vault path: {}", config.vault_dir_string()));
     }
 
-    let files = scan_vault_files(vault);
+    let files = scan_vault_files(config);
+    let existing = files.iter().find(|file| file.stem == target_filename);
 
-    let target_path = files
-        .iter()
-        .find(|(name, _)| name == target_filename)
-        .map(|(_, path)| path.clone());
-
-    let (target_path, slug, files) = match target_path {
-        Some(path) => (path, target_filename.to_string(), files),
+    let (target_path, slug, files) = match existing {
+        Some(file) => (file.path.clone(), target_filename.to_string(), files),
         None => {
             let slug = target_filename.replace(' ', "-").to_lowercase();
-            let new_path = Path::new(vault_path).join(format!("{}.md", &slug));
-            fs::write(&new_path, format!("# {}", target_filename))
-                .map_err(|e| format!("Failed to create file: {}", e))?;
-            eprintln!("Created new file: {}.md", slug);
-            let new_files = scan_vault_files(vault);
-            (new_path, slug, new_files)
+            let relative = format!("{}.md", &slug);
+            fs::write(
+                vault_file_path(config, &relative),
+                format!("# {}", target_filename),
+            )
+            .map_err(|e| format!("Failed to create file: {}", e))?;
+            eprintln!("Created new file: {}", relative);
+            (relative, slug, scan_vault_files(config))
         }
     };
 
-    let mut all_backlinks = collect_backlinks(&slug, &files);
+    let mut all_backlinks = collect_backlinks(config, &slug, &files);
+    // A target whose file had to be made is reachable by two names — the words
+    // that were linked, and the slug they became — so both are collected.
     if slug != target_filename {
-        let more_backlinks = collect_backlinks(target_filename, &files);
-        for bl in more_backlinks {
-            if let Some(existing) = all_backlinks
+        for extra in collect_backlinks(config, target_filename, &files) {
+            match all_backlinks
                 .iter_mut()
-                .find(|b| b.source_file == bl.source_file)
+                .find(|b| b.source_file == extra.source_file)
             {
-                for block in bl.blocks {
-                    existing.add_block(block);
+                Some(existing) => {
+                    for block in extra.blocks {
+                        existing.add_block(block);
+                    }
                 }
-            } else {
-                all_backlinks.push(bl);
+                None => all_backlinks.push(extra),
             }
         }
     }
     let count = all_backlinks.len();
 
-    rewrite_file_with_backlinks(&target_path, all_backlinks)?;
+    rewrite_file_with_backlinks(config, &target_path, all_backlinks)?;
 
     eprintln!("Generated backlinks for {} ({} sources)", slug, count);
     Ok(())
 }
 
-pub fn run(config: &AgendaConfig, target_filename: Option<&str>) -> Result<(), String> {
-    let vault_path = config.vault_dir_string();
-    let vault = Path::new(&vault_path);
+/// Makes a file for every link that names a note the vault does not have, so the
+/// pass below writes a backlinks section into it too.
+fn create_missing_targets(
+    config: &AgendaConfig,
+    index: &LinkIndex,
+    files: &[VaultFile],
+) -> (bool, Vec<String>) {
+    let missing: Vec<String> = index
+        .links_to_sources
+        .keys()
+        .filter(|target| !files.iter().any(|file| file.stem == **target))
+        .cloned()
+        .collect();
 
-    if let Some(target) = target_filename {
-        generate_backlinks(&vault_path, target)
-    } else {
-        let files = scan_vault_files(vault);
-        let index = LinkIndex::build(&files);
-
-        let all_targets: Vec<String> = index
-            .links_to_sources
-            .keys()
-            .filter(|t| !files.iter().any(|(n, _)| n == *t))
-            .cloned()
-            .collect();
-
-        let mut errors: Vec<String> = Vec::new();
-
-        for target in &all_targets {
-            let slug = target.replace(' ', "-").to_lowercase();
-            let new_path = vault.join(format!("{}.md", &slug));
-            if let Err(e) = fs::write(&new_path, format!("# {}", target)) {
-                errors.push(format!("Failed to create file: {}", e));
-                continue;
-            }
-            eprintln!("Created new file: {}.md", slug);
-        }
-
-        if !all_targets.is_empty() {
-            let files = scan_vault_files(vault);
-            eprintln!("Processing {} files in vault", files.len());
-            let index = LinkIndex::build(&files);
-            for (filename, file_path) in &files {
-                let backlinks =
-                    collect_backlinks_using_index_with_duplicates(filename, &index, &files);
-                let count = backlinks.len();
-
-                match rewrite_file_with_backlinks(file_path, backlinks) {
-                    Ok(()) => {
-                        if count > 0 {
-                            eprintln!("Generated backlinks for {} ({} sources)", filename, count);
-                        }
-                    }
-                    Err(e) => {
-                        errors.push(format!(
-                            "Error generating backlinks for {}: {}",
-                            filename, e
-                        ));
-                    }
-                }
-            }
-        } else {
-            for (filename, file_path) in &files {
-                let backlinks =
-                    collect_backlinks_using_index_with_duplicates(filename, &index, &files);
-                let count = backlinks.len();
-
-                match rewrite_file_with_backlinks(file_path, backlinks) {
-                    Ok(()) => {
-                        if count > 0 {
-                            eprintln!("Generated backlinks for {} ({} sources)", filename, count);
-                        }
-                    }
-                    Err(e) => {
-                        errors.push(format!(
-                            "Error generating backlinks for {}: {}",
-                            filename, e
-                        ));
-                    }
-                }
-            }
-        }
-
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join("; "))
+    let mut errors = Vec::new();
+    for target in &missing {
+        let slug = target.replace(' ', "-").to_lowercase();
+        let relative = format!("{}.md", &slug);
+        match fs::write(vault_file_path(config, &relative), format!("# {}", target)) {
+            Ok(()) => eprintln!("Created new file: {}", relative),
+            Err(e) => errors.push(format!("Failed to create file: {}", e)),
         }
     }
+
+    (!missing.is_empty(), errors)
 }
 
-pub fn generate_backlinks_for_file(
-    vault_path: &str,
-    target_file_path: &Path,
-    target_filename: &str,
-) -> Result<(), String> {
-    let vault = Path::new(vault_path);
-    if !vault.exists() {
-        return Err(format!("Invalid vault path: {}", vault_path));
+pub fn run(config: &AgendaConfig, target_filename: Option<&str>) -> Result<(), String> {
+    if let Some(target) = target_filename {
+        return generate_backlinks(config, target);
     }
 
-    if !target_file_path.exists() {
-        return Err(format!("Missing target file: {:?}", target_file_path));
+    let files = scan_vault_files(config);
+    let index = LinkIndex::build(config, &files);
+
+    let (created_any, mut errors) = create_missing_targets(config, &index, &files);
+
+    // Rescanning only when a file was actually made: the new files have to be
+    // in the list to get a section of their own, and rescanning regardless would
+    // read every file in the vault a second time for nothing.
+    let (files, index) = if created_any {
+        let files = scan_vault_files(config);
+        eprintln!("Processing {} files in vault", files.len());
+        let index = LinkIndex::build(config, &files);
+        (files, index)
+    } else {
+        (files, index)
+    };
+
+    for file in &files {
+        let backlinks =
+            collect_backlinks_using_index_with_duplicates(config, &file.stem, &index, &files);
+        let count = backlinks.len();
+
+        match rewrite_file_with_backlinks(config, &file.path, backlinks) {
+            Ok(()) => {
+                if count > 0 {
+                    eprintln!("Generated backlinks for {} ({} sources)", file.stem, count);
+                }
+            }
+            Err(e) => errors.push(format!(
+                "Error generating backlinks for {}: {}",
+                file.stem, e
+            )),
+        }
     }
 
-    let files = scan_vault_files(vault);
-    let backlinks = collect_backlinks(target_filename, &files);
-    let count = backlinks.len();
-
-    rewrite_file_with_backlinks(target_file_path, backlinks)?;
-
-    eprintln!(
-        "Generated backlinks for {} ({} sources)",
-        target_filename, count
-    );
-    Ok(())
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A config reading a directory on disk, for the tests that write one.
+    fn vault_config(dir: &Path) -> AgendaConfig {
+        AgendaConfig::new(dir.to_path_buf())
+    }
 
     #[test]
     fn test_extract_links_single() {
@@ -1027,11 +997,9 @@ mod tests {
         std::fs::write(&source_path, "- [[target]]").unwrap();
         std::fs::write(&target_path, "# Target").unwrap();
 
-        let files: Vec<(String, std::path::PathBuf)> = vec![
-            ("source".to_string(), source_path),
-            ("target".to_string(), target_path),
-        ];
-        let backlinks = collect_backlinks("target", &files);
+        let config = vault_config(&vault_path);
+        let files = scan_vault_files(&config);
+        let backlinks = collect_backlinks(&config, "target", &files);
 
         assert_eq!(backlinks.len(), 1);
         assert_eq!(backlinks[0].source_file, "source");
@@ -1053,11 +1021,9 @@ mod tests {
         std::fs::write(&source_path, "- [[other-target]]").unwrap();
         std::fs::write(&target_path, "# Target").unwrap();
 
-        let files: Vec<(String, std::path::PathBuf)> = vec![
-            ("source".to_string(), source_path),
-            ("target".to_string(), target_path),
-        ];
-        let backlinks = collect_backlinks("target", &files);
+        let config = vault_config(&vault_path);
+        let files = scan_vault_files(&config);
+        let backlinks = collect_backlinks(&config, "target", &files);
 
         assert!(backlinks.is_empty());
 
@@ -1077,11 +1043,11 @@ mod tests {
         std::fs::write(vault_path.join("file2.md"), "# File 2").unwrap();
         std::fs::write(vault_path.join("file3.txt"), "Not markdown").unwrap();
 
-        let files = scan_vault_files(&vault_path);
+        let files = scan_vault_files(&vault_config(&vault_path));
         assert_eq!(files.len(), 2);
-        assert!(files.iter().any(|(name, _)| name == "file1"));
-        assert!(files.iter().any(|(name, _)| name == "file2"));
-        assert!(!files.iter().any(|(name, _)| name == "file3"));
+        assert!(files.iter().any(|file| file.stem == "file1"));
+        assert!(files.iter().any(|file| file.stem == "file2"));
+        assert!(!files.iter().any(|file| file.stem == "file3"));
 
         std::fs::remove_dir_all(&vault_path).ok();
     }
@@ -1236,7 +1202,10 @@ mod tests {
 
     #[test]
     fn test_generate_backlinks_invalid_vault() {
-        let result = generate_backlinks("/nonexistent/path", "target");
+        let result = generate_backlinks(
+            &AgendaConfig::new(PathBuf::from("/nonexistent/path")),
+            "target",
+        );
 
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Invalid vault path"));
@@ -1244,12 +1213,12 @@ mod tests {
 
     #[test]
     fn test_collect_backlinks_index_vs_parallel_parity() {
-        let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let index = LinkIndex::build(&files);
+        let config = vault_config(Path::new("test-vault"));
+        let files = scan_vault_files(&config);
+        let index = LinkIndex::build(&config, &files);
 
-        let parallel_backlinks = collect_backlinks("target", &files);
-        let index_backlinks = collect_backlinks_using_index("target", &index, &files);
+        let parallel_backlinks = collect_backlinks(&config, "target", &files);
+        let index_backlinks = collect_backlinks_using_index(&config, "target", &index, &files);
 
         assert_eq!(
             parallel_backlinks.len(),
@@ -1288,12 +1257,10 @@ mod tests {
         .unwrap();
         std::fs::write(&target_path, "# Target").unwrap();
 
-        let files: Vec<(String, std::path::PathBuf)> = vec![
-            ("source".to_string(), source_path),
-            ("target".to_string(), target_path),
-        ];
-        let index = LinkIndex::build(&files);
-        let backlinks = collect_backlinks_using_index("target", &index, &files);
+        let config = vault_config(&vault_path);
+        let files = scan_vault_files(&config);
+        let index = LinkIndex::build(&config, &files);
+        let backlinks = collect_backlinks_using_index(&config, "target", &index, &files);
 
         assert_eq!(backlinks.len(), 1);
         assert_eq!(backlinks[0].blocks.len(), 1);
@@ -1315,12 +1282,10 @@ mod tests {
         std::fs::write(&source_path, "- [[target]]\n- [[other]]\n- [[target]]").unwrap();
         std::fs::write(&target_path, "# Target").unwrap();
 
-        let files: Vec<(String, std::path::PathBuf)> = vec![
-            ("source".to_string(), source_path),
-            ("target".to_string(), target_path),
-        ];
-        let index = LinkIndex::build(&files);
-        let backlinks = collect_backlinks_using_index("target", &index, &files);
+        let config = vault_config(&vault_path);
+        let files = scan_vault_files(&config);
+        let index = LinkIndex::build(&config, &files);
+        let backlinks = collect_backlinks_using_index(&config, "target", &index, &files);
 
         assert_eq!(backlinks.len(), 1);
         assert_eq!(backlinks[0].blocks.len(), 2);
@@ -1331,9 +1296,10 @@ mod tests {
     #[test]
     fn test_collect_backlinks_index_no_unrelated_blocks_regression() {
         let vault_path = Path::new("test-vault");
-        let files = scan_vault_files(vault_path);
-        let index = LinkIndex::build(&files);
-        let backlinks = collect_backlinks_using_index("target", &index, &files);
+        let config = vault_config(vault_path);
+        let files = scan_vault_files(&config);
+        let index = LinkIndex::build(&config, &files);
+        let backlinks = collect_backlinks_using_index(&config, "target", &index, &files);
 
         for backlink in &backlinks {
             for block in &backlink.blocks {
@@ -1366,12 +1332,10 @@ mod tests {
         .unwrap();
         std::fs::write(&target_path, "# Target").unwrap();
 
-        let files: Vec<(String, std::path::PathBuf)> = vec![
-            ("source".to_string(), source_path),
-            ("target".to_string(), target_path),
-        ];
-        let index = LinkIndex::build(&files);
-        let backlinks = collect_backlinks_using_index("target", &index, &files);
+        let config = vault_config(&vault_path);
+        let files = scan_vault_files(&config);
+        let index = LinkIndex::build(&config, &files);
+        let backlinks = collect_backlinks_using_index(&config, "target", &index, &files);
 
         assert_eq!(backlinks.len(), 1);
         assert_eq!(backlinks[0].blocks.len(), 2);
@@ -1393,12 +1357,10 @@ mod tests {
         std::fs::write(&source_path, "- [[other-target]]").unwrap();
         std::fs::write(&target_path, "# Target").unwrap();
 
-        let files: Vec<(String, std::path::PathBuf)> = vec![
-            ("source".to_string(), source_path),
-            ("target".to_string(), target_path),
-        ];
-        let index = LinkIndex::build(&files);
-        let backlinks = collect_backlinks_using_index("target", &index, &files);
+        let config = vault_config(&vault_path);
+        let files = scan_vault_files(&config);
+        let index = LinkIndex::build(&config, &files);
+        let backlinks = collect_backlinks_using_index(&config, "target", &index, &files);
 
         assert!(backlinks.is_empty());
 

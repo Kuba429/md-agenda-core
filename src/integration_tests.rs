@@ -1930,7 +1930,7 @@ mod index_vault {
 #[cfg(test)]
 mod get_by_uid {
     use crate::config::AgendaConfig;
-    use crate::index::{index_task, index_vault};
+    use crate::index::index_vault;
     use crate::repository::MarkdownTaskRepository;
     use tempfile::TempDir;
 
@@ -2003,7 +2003,7 @@ mod get_by_uid {
 #[cfg(test)]
 mod capture_ids {
     use crate::config::AgendaConfig;
-    use crate::index::{index_task, index_vault};
+    use crate::index::index_vault;
     use crate::repository::MarkdownTaskRepository;
     use crate::task::{task_add, task_capture};
     use std::collections::HashMap;
