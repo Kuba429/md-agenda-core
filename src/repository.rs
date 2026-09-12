@@ -4,7 +4,6 @@ use crate::query::GrepStrategy;
 use crate::task::{Task, compute_parent, parse_task_body, task_get_from_lines};
 use indexmap::IndexMap;
 use rayon::prelude::*;
-use std::collections::HashSet;
 
 pub trait TaskRepository: Send + Sync {
     fn load_tasks(&self) -> Result<Vec<Task>, String>;
@@ -48,10 +47,6 @@ impl MarkdownTaskRepository {
         }
         by_file.sort_keys();
 
-        // Every id the grep found, so a task can tell whether one of its own
-        // child lines was matched too.
-        let task_ids: HashSet<String> = addresses.iter().map(TaskAddress::id).collect();
-
         let source = &self.config.source;
 
         let files: Vec<(String, Vec<usize>)> = by_file.into_iter().collect();
@@ -71,8 +66,8 @@ impl MarkdownTaskRepository {
                     .iter()
                     .filter_map(|line_nr| {
                         let id = format!("{}:{}", filename, line_nr);
-                        let mut task = task_get_from_lines(&id, &lines, &task_ids)?;
-                        task.parent = compute_parent(&id, &lines);
+                        let mut task = task_get_from_lines(&self.config, &id, &lines)?;
+                        task.parent = compute_parent(&self.config, &id, &lines);
                         if include_body {
                             task.body = parse_task_body(&id, &lines);
                         }

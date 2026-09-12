@@ -223,10 +223,10 @@ fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
             continue;
         };
         for line in lines {
-            if !is_task_line(&line) {
+            if !is_task_line(config, &line) {
                 continue;
             }
-            if let Some(uid) = Task::from_string(&line, "").uid {
+            if let Some(uid) = Task::from_string(config, &line, "").uid {
                 taken.insert(uid);
             }
         }
@@ -266,9 +266,9 @@ pub fn mint_id(config: &AgendaConfig) -> Option<String> {
     Some(fresh)
 }
 
-/// Whether a line is a task line — a bullet carrying a state.
-fn is_task_line(line: &str) -> bool {
-    is_line_bullet(line) && has_state(line)
+/// Whether a line is a task line — a bullet carrying a state the vault knows.
+fn is_task_line(config: &AgendaConfig, line: &str) -> bool {
+    is_line_bullet(line) && has_state(config, line)
 }
 
 /// Rewrites a task line with the given identity, leaving everything else on it
@@ -328,11 +328,11 @@ pub fn index_task(config: &AgendaConfig, address: &str) -> Result<TaskIndexRepor
     let Some(line) = lines.get(index) else {
         return Err(format!("No task at {}", address));
     };
-    if !is_task_line(line) {
+    if !is_task_line(config, line) {
         return Err(format!("No task at {}", address));
     }
 
-    if let Some(uid) = Task::from_string(line, "").uid {
+    if let Some(uid) = Task::from_string(config, line, "").uid {
         return Ok(TaskIndexReport {
             uid,
             written: false,
@@ -399,12 +399,12 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
 
     for (file_index, (_, lines)) in files.iter().enumerate() {
         for (line_index, line) in lines.iter().enumerate() {
-            if !is_task_line(line) {
+            if !is_task_line(config, line) {
                 continue;
             }
             report.tasks += 1;
 
-            match Task::from_string(line, "").uid {
+            match Task::from_string(config, line, "").uid {
                 Some(uid) if taken.insert(uid.clone()) => continue,
                 Some(_) => report.reassigned += 1,
                 None => report.written += 1,

@@ -12,13 +12,24 @@ use std::path::PathBuf;
 
 pub static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
 pub static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
-pub static HAS_STATE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#[A-Z]").unwrap());
 pub static IS_ONLY_META_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)\s*)+$").unwrap());
 pub static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 
-pub fn is_state_tag(tag: &str) -> bool {
-    tag.chars().all(|c| c == '_' || c.is_uppercase())
+/// The state tag on a line, if it has one — the first tag the vault's
+/// vocabulary recognises.
+///
+/// `config.states` is the vocabulary (see `config.rs`) and this is the only
+/// thing that decides. It used to be "every letter is uppercase", which is a
+/// different question with different answers: `#TODOLIST` counted as a state,
+/// and on a line carrying more than one uppercase tag the *last* one won — so
+/// `- thing #TODO #URGENT` reported its state as `URGENT` and lost the `TODO`
+/// from its tags as well.
+pub fn state_tag(config: &AgendaConfig, line: &str) -> Option<String> {
+    TAG_RE
+        .find_iter(line)
+        .map(|m| m.as_str()[1..].to_string())
+        .find(|tag| config.is_valid_state(tag))
 }
 
 pub fn is_false(v: &bool) -> bool {
@@ -57,10 +68,16 @@ pub struct Task {
 }
 
 impl Task {
-    pub fn tags_populate(&mut self) {
+    pub fn tags_populate(&mut self, config: &AgendaConfig) {
+        let mut state_taken = false;
         TAG_RE.find_iter(&self.raw).for_each(|i| {
             let tag = (i.as_str())[1..].to_string();
-            if is_state_tag(&tag) {
+            // The *first* recognised state is the line's state. A second one is
+            // an ordinary tag: a line cannot be in two states, and silently
+            // letting the last one win is what made `#TODO #URGENT` an URGENT
+            // task with no TODO anywhere.
+            if !state_taken && config.is_valid_state(&tag) {
+                state_taken = true;
                 self.state = tag;
             } else {
                 self.tags.push(tag);
@@ -85,7 +102,7 @@ impl Task {
         self.properties = props;
     }
 
-    pub fn from_string(line: &str, id: &str) -> Task {
+    pub fn from_string(config: &AgendaConfig, line: &str, id: &str) -> Task {
         let line = line_strip(line);
         let mut t = Task {
             tags: vec![],
@@ -100,7 +117,7 @@ impl Task {
             uid: None,
             _ancestor: false,
         };
-        t.tags_populate();
+        t.tags_populate(config);
 
         let mut cleaned = TAG_RE.replace_all(&line, "").to_string();
         cleaned = PROP_RE.replace_all(&cleaned, "").to_string();
@@ -131,12 +148,13 @@ pub fn line_strip(line: &str) -> String {
     HEADING_RE.replace(line, "").to_string()
 }
 
-pub fn has_state(line: &str) -> bool {
-    HAS_STATE_RE.is_match(line)
+/// Whether the line carries a state the vault recognises — whether it is a task.
+pub fn has_state(config: &AgendaConfig, line: &str) -> bool {
+    state_tag(config, line).is_some()
 }
 
-pub fn is_only_meta(line: &str) -> bool {
-    if has_state(line) {
+pub fn is_only_meta(config: &AgendaConfig, line: &str) -> bool {
+    if has_state(config, line) {
         return false;
     }
     IS_ONLY_META_RE.is_match(line)
@@ -148,13 +166,17 @@ pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
 
 pub fn task_get_flat(config: &AgendaConfig, task_id: &str) -> Option<Task> {
     let file = TaskFileRef::load(config, task_id).ok()?;
-    let mut task = Task::from_string(file.task_line(), task_id);
+    let mut task = Task::from_string(config, file.task_line(), task_id);
     task.body = parse_task_body(task_id, &file.lines);
-    task.parent = compute_parent(task_id, &file.lines);
+    task.parent = compute_parent(config, task_id, &file.lines);
     Some(task)
 }
 
-pub fn compute_parent(task_id: &str, file_lines: &[String]) -> Option<String> {
+pub fn compute_parent(
+    config: &AgendaConfig,
+    task_id: &str,
+    file_lines: &[String],
+) -> Option<String> {
     let filename = task_filename_get(task_id);
     let line_nr = task_line_get(task_id);
     if line_nr == 0 || line_nr > file_lines.len() {
@@ -183,7 +205,7 @@ pub fn compute_parent(task_id: &str, file_lines: &[String]) -> Option<String> {
         let indent = compute_line_indent(line);
 
         if indent < search_indent {
-            if has_state(line) {
+            if has_state(config, line) {
                 return Some(format!("{}:{}", filename, i + 1));
             } else {
                 search_indent = indent;
@@ -197,7 +219,7 @@ pub fn compute_parent(task_id: &str, file_lines: &[String]) -> Option<String> {
 
 pub fn task_parent_get(config: &AgendaConfig, child_id: &str) -> Option<Task> {
     let file = TaskFileRef::load(config, child_id).ok()?;
-    let parent_id = compute_parent(child_id, &file.lines)?;
+    let parent_id = compute_parent(config, child_id, &file.lines)?;
     Some(task_get_by_id(config, &parent_id))
 }
 
@@ -287,14 +309,14 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
 
 pub fn resolve_task_tree(config: &AgendaConfig, task_id: &str) -> Task {
     let Ok(file) = TaskFileRef::load(config, task_id) else {
-        return Task::from_string("", task_id);
+        return Task::from_string(config, "", task_id);
     };
 
-    let mut task = Task::from_string(file.task_line(), task_id);
+    let mut task = Task::from_string(config, file.task_line(), task_id);
     task.body = parse_task_body(task_id, &file.lines);
-    task.parent = compute_parent(task_id, &file.lines);
+    task.parent = compute_parent(config, task_id, &file.lines);
 
-    task.children = scan_direct_child_lines(&file.lines, file.line_nr)
+    task.children = scan_direct_child_lines(config, &file.lines, file.line_nr)
         .into_iter()
         .map(|line_idx| {
             let child_id = format!("{}:{}", file.filename, line_idx + 1);
@@ -312,11 +334,11 @@ pub fn task_get_direct_children(config: &AgendaConfig, parent_id: &str) -> Vec<T
         return vec![];
     };
 
-    scan_direct_child_lines(&file.lines, file.line_nr)
+    scan_direct_child_lines(config, &file.lines, file.line_nr)
         .into_iter()
         .map(|line_idx| {
             let child_id = format!("{}:{}", file.filename, line_idx + 1);
-            let mut child = Task::from_string(&file.lines[line_idx], &child_id);
+            let mut child = Task::from_string(config, &file.lines[line_idx], &child_id);
             child.parent = Some(parent_id.to_string());
             child
         })
@@ -528,7 +550,11 @@ fn task_line_render<'a>(
 /// Returns the 0-based line indexes of the direct child tasks of the task at
 /// `parent_line_nr` (1-based): bullet task lines one nesting level deeper,
 /// skipping over each child's own subtree.
-fn scan_direct_child_lines(lines: &[String], parent_line_nr: usize) -> Vec<usize> {
+fn scan_direct_child_lines(
+    config: &AgendaConfig,
+    lines: &[String],
+    parent_line_nr: usize,
+) -> Vec<usize> {
     let parent_indent = compute_line_indent(&lines[parent_line_nr - 1]);
     let mut child_indexes = Vec::new();
     let mut i = parent_line_nr; // 0-based index of the line after the parent
@@ -541,7 +567,7 @@ fn scan_direct_child_lines(lines: &[String], parent_line_nr: usize) -> Vec<usize
             break;
         }
 
-        if is_line_bullet(line) && has_state(line) {
+        if is_line_bullet(line) && has_state(config, line) {
             child_indexes.push(i);
 
             // skip past this child's subtree
@@ -628,18 +654,17 @@ fn is_line_heading(line: &str) -> bool {
 //     TAG_RE.is_match(line)
 // }
 
+/// The task on `task_id`'s line, or None when the id points past the file.
 pub fn task_get_from_lines(
+    config: &AgendaConfig,
     task_id: &str,
-    file_lines: &Vec<String>,
-    _task_ids: &HashSet<String>,
+    file_lines: &[String],
 ) -> Option<Task> {
     let line_nr = task_line_get(task_id);
     if line_nr == 0 || line_nr > file_lines.len() {
         return None;
     }
-    let line = &file_lines[line_nr - 1];
-    let task = Task::from_string(line, task_id);
-    Some(task)
+    Some(Task::from_string(config, &file_lines[line_nr - 1], task_id))
 }
 
 pub fn tasks_get(config: &AgendaConfig) -> Vec<Task> {
@@ -826,7 +851,7 @@ pub fn task_set_fields(
         "*"
     };
 
-    let mut task = Task::from_string(original_line, task_id);
+    let mut task = Task::from_string(config, original_line, task_id);
 
     if let Some(c) = title {
         task.title = c.to_string();
@@ -931,6 +956,31 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
     }
 }
 
+/// The line with its state tag swapped for `new_state`, matched as a whole tag.
+///
+/// Replacing the *substring* `#TODO` rewrites a `#TODOLIST` tag as `#DONELIST`,
+/// which is a silent edit to the user's own words.
+fn line_with_state(config: &AgendaConfig, line: &str, new_state: &str) -> String {
+    let existing = TAG_RE
+        .find_iter(line)
+        .find(|m| config.is_valid_state(&m.as_str()[1..]));
+
+    if let Some(found) = existing {
+        return format!(
+            "{}#{}{}",
+            &line[..found.start()],
+            new_state,
+            &line[found.end()..]
+        );
+    }
+
+    // No state yet: before the first tag, so the state reads first, or at the end.
+    match line.find('#') {
+        Some(pos) => format!("{}#{} {}", &line[..pos], new_state, &line[pos..]),
+        None => format!("{} #{}", line, new_state),
+    }
+}
+
 pub fn task_change_state(
     config: &AgendaConfig,
     task_id: &str,
@@ -938,24 +988,8 @@ pub fn task_change_state(
 ) -> Result<(), String> {
     let mut file = TaskFileRef::load(config, task_id)?;
 
-    let line = file.task_line();
-
-    let current_state = config
-        .states
-        .iter()
-        .find(|state| line.contains(&format!("#{}", state)))
-        .map(|s| s.to_string());
-
-    let mut updated_line = line.clone();
-    if let Some(current) = current_state {
-        updated_line = updated_line.replace(&format!("#{}", current), &format!("#{}", new_state));
-    } else if let Some(pos) = updated_line.find('#') {
-        updated_line.insert_str(pos, &format!("#{} ", new_state));
-    } else {
-        updated_line.push_str(&format!(" #{}", new_state));
-    }
-
-    file.lines[file.line_nr - 1] = updated_line;
+    let updated = line_with_state(config, file.task_line(), new_state);
+    file.lines[file.line_nr - 1] = updated;
     file.write()
 }
 
@@ -1055,7 +1089,7 @@ fn capture_as_subtask(
         }
     })?;
 
-    if !has_state(file.task_line()) {
+    if !has_state(config, file.task_line()) {
         return Err(format!("Target is not a task: {}", parent_id));
     }
 
@@ -1093,16 +1127,60 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// A config over the default vocabulary, for the parsing tests.
+    fn test_config() -> AgendaConfig {
+        AgendaConfig::new(PathBuf::from("."))
+    }
+
+    /// The vocabulary decides, not the shape of the word. An uppercase tag the
+    /// config does not list is a tag.
     #[test]
-    fn test_is_state_tag() {
-        assert!(is_state_tag("TODO"));
-        assert!(is_state_tag("DONE"));
-        assert!(is_state_tag("IN_PROGRESS"));
-        assert!(is_state_tag("ABC"));
-        assert!(is_state_tag("__"));
-        assert!(!is_state_tag("todo"));
-        assert!(!is_state_tag("InProgress"));
-        assert!(!is_state_tag("task"));
+    fn test_state_tag_is_the_configured_vocabulary() {
+        let config = test_config();
+
+        assert_eq!(state_tag(&config, "- a #TODO"), Some("TODO".to_string()));
+        assert_eq!(
+            state_tag(&config, "- a #IN_PROGRESS"),
+            Some("IN_PROGRESS".to_string())
+        );
+        assert_eq!(state_tag(&config, "- a #URGENT"), None);
+        assert_eq!(state_tag(&config, "- a #todo"), None);
+        assert_eq!(state_tag(&config, "- a #task"), None);
+    }
+
+    /// The bug this replaced: `#TODOLIST` is a tag, not the `TODO` state.
+    #[test]
+    fn test_a_state_is_a_whole_tag() {
+        let config = test_config();
+
+        assert_eq!(state_tag(&config, "- a #TODOLIST"), None);
+
+        let task = Task::from_string(&config, "- a #TODOLIST", "f.md:1");
+        assert_eq!(task.state, "");
+        assert_eq!(task.tags, vec!["TODOLIST"]);
+    }
+
+    /// The first recognised state wins, and a second uppercase tag stays a tag —
+    /// the last one used to win and take the real state with it.
+    #[test]
+    fn test_a_second_uppercase_tag_is_still_a_tag() {
+        let config = test_config();
+
+        let task = Task::from_string(&config, "- thing #TODO #URGENT", "f.md:1");
+
+        assert_eq!(task.state, "TODO");
+        assert_eq!(task.tags, vec!["URGENT"]);
+    }
+
+    #[test]
+    fn test_a_custom_vocabulary_parses_its_own_states() {
+        let mut config = test_config();
+        config.states = vec!["OPEN".to_string(), "SHIPPED".to_string()];
+
+        let task = Task::from_string(&config, "- thing #OPEN #TODO", "f.md:1");
+
+        assert_eq!(task.state, "OPEN");
+        assert_eq!(task.tags, vec!["TODO"]);
     }
 
     #[test]
@@ -1250,7 +1328,7 @@ mod tests {
 
     #[test]
     fn test_task_from_string_basic() {
-        let task = Task::from_string("* Buy milk #TODO @priority(1)", "test.md:1");
+        let task = Task::from_string(&test_config(), "* Buy milk #TODO @priority(1)", "test.md:1");
         assert_eq!(task.title, "Buy milk");
         assert_eq!(task.state, "TODO");
         assert_eq!(task.id, "test.md:1");
@@ -1260,7 +1338,7 @@ mod tests {
 
     #[test]
     fn test_task_from_string_with_tags() {
-        let task = Task::from_string("* Fix bug #bug #high-priority", "test.md:2");
+        let task = Task::from_string(&test_config(), "* Fix bug #bug #high-priority", "test.md:2");
         assert_eq!(task.title, "Fix bug");
         assert!(task.state.is_empty());
         assert!(task.tags.contains(&"bug".to_string()));
@@ -1269,22 +1347,23 @@ mod tests {
 
     #[test]
     fn test_task_from_string_strips_bullet() {
-        let task = Task::from_string("- Task with dash", "test.md:1");
+        let task = Task::from_string(&test_config(), "- Task with dash", "test.md:1");
         assert_eq!(task.title, "Task with dash");
 
-        let task2 = Task::from_string("+ Task with plus", "test.md:2");
+        let task2 = Task::from_string(&test_config(), "+ Task with plus", "test.md:2");
         assert_eq!(task2.title, "Task with plus");
     }
 
     #[test]
     fn test_task_from_string_strips_heading() {
-        let task = Task::from_string("# Heading line #TODO", "test.md:1");
+        let task = Task::from_string(&test_config(), "# Heading line #TODO", "test.md:1");
         assert_eq!(task.title, "Heading line");
     }
 
     #[test]
     fn test_task_from_string_multiple_properties() {
         let task = Task::from_string(
+            &test_config(),
             "* Complex task #TODO @priority(2) @scheduled(2024-01-15)",
             "test.md:1",
         );
@@ -1305,19 +1384,21 @@ mod tests {
 
     #[test]
     fn test_has_state() {
-        assert!(has_state("#TODO"));
-        assert!(has_state("#DONE #something"));
-        assert!(!has_state("#todo"));
-        assert!(!has_state("#tag"));
+        let config = test_config();
+
+        assert!(has_state(&config, "#TODO"));
+        assert!(has_state(&config, "#DONE #something"));
+        assert!(!has_state(&config, "#todo"));
+        assert!(!has_state(&config, "#tag"));
     }
 
     #[test]
     fn test_is_only_meta() {
-        assert!(!is_only_meta("#TODO @priority(1)")); // has state, so false
-        assert!(is_only_meta("#tag1 #tag2"));
-        assert!(is_only_meta("@scheduled(2024-01-01)"));
-        assert!(!is_only_meta("* Actual task #TODO"));
-        assert!(!is_only_meta("Just text"));
+        assert!(!is_only_meta(&test_config(), "#TODO @priority(1)")); // has state, so false
+        assert!(is_only_meta(&test_config(), "#tag1 #tag2"));
+        assert!(is_only_meta(&test_config(), "@scheduled(2024-01-01)"));
+        assert!(!is_only_meta(&test_config(), "* Actual task #TODO"));
+        assert!(!is_only_meta(&test_config(), "Just text"));
     }
 
     #[test]
@@ -1334,9 +1415,9 @@ mod tests {
 
     #[test]
     fn test_task_id_equality() {
-        let task1 = Task::from_string("* test", "file.md:1");
-        let task2 = Task::from_string("* test", "file.md:1");
-        let task3 = Task::from_string("* test", "file.md:2");
+        let task1 = Task::from_string(&test_config(), "* test", "file.md:1");
+        let task2 = Task::from_string(&test_config(), "* test", "file.md:1");
+        let task3 = Task::from_string(&test_config(), "* test", "file.md:2");
 
         assert_eq!(task1, task2);
         assert_ne!(task1, task3);
