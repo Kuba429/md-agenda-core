@@ -11,7 +11,7 @@ holds the mechanical workflow and outranks this file for that.
   — these run against user vaults and a panic kills the whole CLI invocation. Propagate `Result`.
   `unwrap()` is fine in `#[cfg(test)]` and `main.rs`'s top-level handling.
 - **Deep modules.** Keep the public surface simple and stable — the functions `web/backend` and
-  `cli.rs` actually call (`tasks_grep*`, `tasks_get`, `task_add`, `task_change_state`,
+  `cli.rs` actually call (`tasks_grep`, `tasks_get`, `task_add`, `task_change_state`,
   `task_change_property`, `parse_query`/`filter_tasks`). Push complexity down:
   `query.rs`'s `GrepStrategy` analysis is entirely internal.
 - **Separation of concerns is already structural** — `grep.rs` (search/regex strategy), `query.rs`
@@ -60,6 +60,12 @@ holds the mechanical workflow and outranks this file for that.
   today is still a copy.
 - **A refusal is cheaper than a half-supported path.** `--args-stdin` refuses `file-put` outright
   rather than letting its bytes be eaten as arguments — stdin cannot carry both.
+- **`backlinks` reads through `VaultSource` like everything else.** It used to walk the directory
+  itself (`scan_dir_recursive`, which descended into dot-directories the loader skips) and read
+  files with its own `read_file_content`, which made `source.rs`'s "there is one loader, not two"
+  false. The **stem** key stays — a `[[link]]` names a file by its stem alone, so an index keyed on
+  the vault-relative path could not be looked up from a link. That is a different key over the same
+  loader, not a second loader.
 
 ## Identity
 
@@ -78,9 +84,27 @@ holds the mechanical workflow and outranks this file for that.
   `TaskFilters::apply` re-checks everything precisely in memory, so `TaskFilters::strategy()` can
   pick any single narrowing strategy without correctness risk. That is what made deleting
   `load_tasks_with_filter` safe.
-- **Deduped the grep layer into one engine** (`grep_task_lines`) taking a `LineCheck` enum rather
-  than six copy-pasted functions — the enum passes *intention*, not behaviour. Public
-  `tasks_grep*` signatures stayed stable because they are the contract clients depend on.
+- **The grep layer is one engine** (`grep_task_lines`) behind one entry point
+  (`tasks_grep(config, &strategy)`), taking a `LineCheck` that the strategy derives — the enum
+  passes *intention*, not behaviour.
+
+## The state vocabulary
+
+- **`config.states` decides what a state is, and nothing else does.** There were four answers:
+  `is_state_tag` (every letter uppercase), `HAS_STATE_RE` (`#[A-Z]`), and two `contains("#" + state)`
+  substring checks. Only the last two consulted the config, and `Task::from_string` took no config
+  at all, so it could not have honoured a custom vocabulary if one had existed. Two bugs came
+  straight out of that: `#TODOLIST` parsed as a *state*, and on `- thing #TODO #URGENT` the **last**
+  uppercase tag won, so the task was `URGENT` with the `TODO` lost from its tags too.
+- **The first recognised state on a line is the line's state; a second is an ordinary tag.** A line
+  cannot be in two states, and letting the last one win is what hid the bug above.
+- **A state is a whole tag, never a substring.** `task_change_state` replaced the text `#TODO`,
+  which rewrote a `#TODOLIST` tag as `#DONELIST` — a silent edit to the user's own words. The swap
+  goes through `TAG_RE` now (`line_with_state`).
+- **The cost of the fix was the signature, not the logic**: `Task::from_string`, `has_state`,
+  `compute_parent`, `scan_direct_child_lines`, `task_get_from_lines` and `is_task_line` all take
+  `&AgendaConfig` now. That is the price of the vocabulary being config, and it is the reason it
+  had drifted.
 
 ## Rust housekeeping
 
@@ -96,10 +120,31 @@ holds the mechanical workflow and outranks this file for that.
   replaced seven positional options. One subtlety to preserve: `properties` is `Some` exactly when
   the flag was *given*, not when parsing produced a non-empty map — whether a field was asked for
   is what decides the `--line` conflict.
+- **One grep entry point, and it answers with addresses.** `GrepStrategy` now supplies both halves
+  of a grep — its pattern (`strategy_regex`) and what a match must still satisfy (`line_check_for`)
+  — so `tasks_grep(config, &strategy)` is the whole public surface and `repository.rs`'s forty-line
+  match onto six `tasks_grep_*` wrappers is gone. The enum had **two** pattern builders before, and
+  drift between them cannot fail loudly: a candidate set that is too small hides tasks.
+- **The grep answers `Vec<TaskAddress>`, not `"file:line:content"` text.** The old string was
+  flattened from a structured map and split apart again by its only caller — a round trip through a
+  format nothing outside the process ever saw, and one a path containing a `:` cannot survive.
+- **A prefilter is allowed to over-return, and must never under-return.** `tasks_grep` with a
+  `Tag` strategy hands back tasks in every state, including ones a `-state:DONE` clause will drop:
+  `evaluate` re-checks precisely, and a grep narrowing on its own guess is how a matching task goes
+  missing. The `excluded` argument the tag greps used to take was never passed by anything but a
+  test, and it was that guess.
 - **A "fold these two functions together" note can be a semantics decision in disguise.**
   `collect_backlinks_using_index` and its `_with_duplicates` variant are not equivalent —
   `extract_blocks_for_source` already returns every matching block per source, so the dup path
   double-counts when a source links the target twice. Left unfolded.
+
+## What has been measured
+
+- **`mint_id` reading the whole vault on every capture is not a problem.** It was filed as a
+  suspected hot path (D2 names the cost). Measured on a vault of 200 files and 5,000 indexed tasks:
+  `capture` 19 ms, against 66 ms for a plain `get --state TODO` and 2 ms for `states`. Creating a
+  task is a third of the cost of listing them. **Do not optimise this without a new measurement** —
+  a cache here would buy a few milliseconds and cost the guarantee that a hand-typed id is seen.
 
 ## Documentation
 
