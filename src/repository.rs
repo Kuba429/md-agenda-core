@@ -1,9 +1,8 @@
 use crate::config::AgendaConfig;
+use crate::grep::{TaskAddress, tasks_grep};
 use crate::query::GrepStrategy;
-use crate::task::{
-    compute_parent, parse_task_body, task_get_from_lines, task_line_get, tasks_group_by_filename,
-    Task,
-};
+use crate::task::{Task, compute_parent, parse_task_body, task_get_from_lines};
+use indexmap::IndexMap;
 use rayon::prelude::*;
 use std::collections::HashSet;
 
@@ -25,11 +24,7 @@ impl MarkdownTaskRepository {
     }
 
     pub fn load_all_tasks(&self, include_body: bool) -> Result<Vec<Task>, String> {
-        use crate::grep::tasks_grep;
-
-        let excluded: HashSet<String> = HashSet::new();
-        let rg_result = tasks_grep(&self.config, Some(&excluded)).map_err(|e| e.to_string())?;
-        self.parse_task_ids(rg_result, include_body)
+        self.load_tasks_for_query(&GrepStrategy::All, include_body)
     }
 
     pub fn load_tasks_for_query(
@@ -37,95 +32,57 @@ impl MarkdownTaskRepository {
         strategy: &GrepStrategy,
         include_body: bool,
     ) -> Result<Vec<Task>, String> {
-        use crate::grep::{tasks_grep, tasks_grep_include, tasks_grep_multi_tag, tasks_grep_property, tasks_grep_regex, tasks_grep_tag};
-        use crate::query::strategy_regex;
-
-        let rg_result = match strategy {
-            GrepStrategy::All => {
-                let excluded: HashSet<String> = HashSet::new();
-                tasks_grep(&self.config, Some(&excluded)).map_err(|e| e.to_string())?
-            }
-            GrepStrategy::Tag { tag } => {
-                tasks_grep_tag(&self.config, tag, None).map_err(|e| e.to_string())?
-            }
-            GrepStrategy::MultiTag { tags } => {
-                tasks_grep_multi_tag(&self.config, tags, None).map_err(|e| e.to_string())?
-            }
-            GrepStrategy::IncludeState { states } => {
-                tasks_grep_include(&self.config, states).map_err(|e| e.to_string())?
-            }
-            GrepStrategy::ExcludeState { exclude } => {
-                tasks_grep(&self.config, Some(exclude)).map_err(|e| e.to_string())?
-            }
-            GrepStrategy::Property { property } => {
-                tasks_grep_property(&self.config, property).map_err(|e| e.to_string())?
-            }
-            GrepStrategy::Union { .. } => {
-                tasks_grep_regex(&self.config, &strategy_regex(strategy, &self.config.states))
-                    .map_err(|e| e.to_string())?
-            }
-        };
-
-        self.parse_task_ids(rg_result, include_body)
+        let addresses = tasks_grep(&self.config, strategy).map_err(|e| e.to_string())?;
+        Ok(self.parse(addresses, include_body))
     }
 
-    fn parse_task_ids(&self, rg_result: String, include_body: bool) -> Result<Vec<Task>, String> {
-        let task_ids: HashSet<String> = rg_result
-            .lines()
-            .filter_map(|line| {
-                let mut parts = line.splitn(3, ':');
-                let filename = parts.next()?;
-                let line_nr = parts.next()?;
-                Some(format!("{}:{}", filename, line_nr))
-            })
-            .collect();
+    /// The tasks at these addresses, in vault order: files sorted by name, lines
+    /// top to bottom.
+    fn parse(&self, addresses: Vec<TaskAddress>, include_body: bool) -> Vec<Task> {
+        let mut by_file: IndexMap<String, Vec<usize>> = IndexMap::new();
+        for address in &addresses {
+            by_file
+                .entry(address.file.clone())
+                .or_default()
+                .push(address.line);
+        }
+        by_file.sort_keys();
 
-        let grouped = tasks_group_by_filename(&task_ids);
+        // Every id the grep found, so a task can tell whether one of its own
+        // child lines was matched too.
+        let task_ids: HashSet<String> = addresses.iter().map(TaskAddress::id).collect();
 
         let source = &self.config.source;
 
-        let mut filenames: Vec<_> = grouped.keys().cloned().collect();
-        filenames.sort();
+        let files: Vec<(String, Vec<usize>)> = by_file.into_iter().collect();
 
-        let mut indexed_tasks: Vec<(usize, Task)> = filenames
+        let per_file: Vec<Vec<Task>> = files
             .par_iter()
-            .enumerate()
-            .filter_map(|(idx, filename)| {
-                let tasks = grouped.get(filename)?;
-                let lines = source.read_lines(filename)?;
+            .map(|(filename, lines_matched)| {
+                let Some(lines) = source.read_lines(filename) else {
+                    return Vec::new();
+                };
 
-                let mut sorted_tasks: Vec<String> =
-                    tasks.iter().map(|s| (*s).to_string()).collect();
-                sorted_tasks.sort_by_key(|id| task_line_get(id));
+                let mut line_numbers = lines_matched.clone();
+                line_numbers.sort_unstable();
+                line_numbers.dedup();
 
-                let parsed_tasks: Vec<Task> = sorted_tasks
+                line_numbers
                     .iter()
-                    .filter_map(|t_id| {
-                        let mut task = task_get_from_lines(t_id, &lines, &task_ids)?;
-                        task.parent = compute_parent(t_id, &lines);
+                    .filter_map(|line_nr| {
+                        let id = format!("{}:{}", filename, line_nr);
+                        let mut task = task_get_from_lines(&id, &lines, &task_ids)?;
+                        task.parent = compute_parent(&id, &lines);
                         if include_body {
-                            task.body = parse_task_body(t_id, &lines);
+                            task.body = parse_task_body(&id, &lines);
                         }
                         Some(task)
                     })
-                    .collect();
-
-                if parsed_tasks.is_empty() {
-                    None
-                } else {
-                    Some((idx, parsed_tasks))
-                }
+                    .collect()
             })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .flat_map(|(idx, tasks)| tasks.into_iter().map(move |t| (idx, t)))
             .collect();
 
-        indexed_tasks.sort_by_key(|(idx, _)| *idx);
-
-        let res: Vec<Task> = indexed_tasks.into_iter().map(|(_, t)| t).collect();
-
-        Ok(res)
+        per_file.into_iter().flatten().collect()
     }
 }
 

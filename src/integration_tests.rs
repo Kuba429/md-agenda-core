@@ -12,46 +12,49 @@ mod scenarios {
 mod task_grep {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::grep::tasks_grep;
+    use crate::query::GrepStrategy;
+    use crate::repository::MarkdownTaskRepository;
+    use std::collections::HashSet;
+
+    /// The titles a strategy's grep reaches, through the same path the CLI uses.
+    fn titles(scenario: &str, strategy: &GrepStrategy) -> Vec<String> {
+        MarkdownTaskRepository::new(AgendaConfig::new(vault_path(scenario)))
+            .load_tasks_for_query(strategy, false)
+            .unwrap()
+            .into_iter()
+            .map(|task| task.title)
+            .collect()
+    }
+
+    fn states(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
 
     #[test]
     fn basic_no_filter_returns_1_task() {
-        let config = AgendaConfig::new(vault_path("basic"));
-        let result = tasks_grep(&config, None).unwrap();
-
-        let tasks: Vec<&str> = result.lines().filter(|l| l.contains(".md:")).collect();
-        assert_eq!(tasks.len(), 1, "should return exactly 1 task");
-
-        assert!(
-            tasks[0].contains("task") && !tasks[0].contains("child"),
-            "task should be 'task' not 'child'"
-        );
+        assert_eq!(titles("basic", &GrepStrategy::All), vec!["task"]);
     }
 
     #[test]
     fn filter_state_next_returns_1_task() {
-        use std::collections::HashSet;
-        use crate::grep::tasks_grep_include;
+        let strategy = GrepStrategy::IncludeState {
+            states: states(&["NEXT"]),
+        };
 
-        let config = AgendaConfig::new(vault_path("filter"));
-        let mut included = HashSet::new();
-        included.insert("NEXT".to_string());
-        let result = tasks_grep_include(&config, &included).unwrap();
-
-        let tasks: Vec<&str> = result.lines().filter(|l| l.contains(".md:")).collect();
-        assert_eq!(tasks.len(), 1, "should return exactly 1 task");
-        assert!(tasks[0].contains("task2"), "task should be 'task2'");
+        assert_eq!(titles("filter", &strategy), vec!["task2"]);
     }
 
     #[test]
-    fn filter_exclude_next_returns_3_tasks() {
-        let config = AgendaConfig::new(vault_path("filter"));
-        let mut excluded = std::collections::HashSet::new();
-        excluded.insert("NEXT".to_string());
-        let result = tasks_grep(&config, Some(&excluded)).unwrap();
+    fn filter_exclude_next_returns_4_tasks() {
+        let strategy = GrepStrategy::ExcludeState {
+            exclude: states(&["NEXT"]),
+        };
 
-        let tasks: Vec<&str> = result.lines().filter(|l| l.contains(".md:")).collect();
-        assert_eq!(tasks.len(), 4, "should return all TODO tasks when NEXT excluded (including nested)");
+        assert_eq!(
+            titles("filter", &strategy).len(),
+            4,
+            "every TODO task, nested ones included"
+        );
     }
 }
 
@@ -59,35 +62,34 @@ mod task_grep {
 mod task_grep_property {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::grep::tasks_grep_property;
+    use crate::query::GrepStrategy;
+    use crate::repository::MarkdownTaskRepository;
+
+    fn titles(property: &str) -> Vec<String> {
+        let strategy = GrepStrategy::Property {
+            property: property.to_string(),
+        };
+        MarkdownTaskRepository::new(AgendaConfig::new(vault_path("filter")))
+            .load_tasks_for_query(&strategy, false)
+            .unwrap()
+            .into_iter()
+            .map(|task| task.title)
+            .collect()
+    }
 
     #[test]
     fn filter_property_scheduled_returns_1_task() {
-        let config = AgendaConfig::new(vault_path("filter"));
-        let result = tasks_grep_property(&config, "scheduled").unwrap();
-
-        let tasks: Vec<&str> = result.lines().filter(|l| l.contains(".md:")).collect();
-        assert_eq!(tasks.len(), 1, "should return exactly 1 task");
-        assert!(tasks[0].contains("task3"), "task should be 'task3'");
+        assert_eq!(titles("scheduled"), vec!["task3"]);
     }
 
     #[test]
     fn filter_property_scheduled_value_returns_1_task() {
-        let config = AgendaConfig::new(vault_path("filter"));
-        let result = tasks_grep_property(&config, "scheduled=2025-04-20").unwrap();
-
-        let tasks: Vec<&str> = result.lines().filter(|l| l.contains(".md:")).collect();
-        assert_eq!(tasks.len(), 1, "should return exactly 1 task");
-        assert!(tasks[0].contains("task3"), "task should be 'task3'");
+        assert_eq!(titles("scheduled=2025-04-20"), vec!["task3"]);
     }
 
     #[test]
     fn filter_property_scheduled_value_no_match_returns_0_tasks() {
-        let config = AgendaConfig::new(vault_path("filter"));
-        let result = tasks_grep_property(&config, "scheduled=2025-04-21").unwrap();
-
-        let tasks: Vec<&str> = result.lines().filter(|l| l.contains(".md:")).collect();
-        assert_eq!(tasks.len(), 0, "should return 0 tasks");
+        assert!(titles("scheduled=2025-04-21").is_empty());
     }
 }
 
@@ -105,10 +107,7 @@ mod query_dsl {
     }
 
     fn count_by_title(tasks: &[crate::task::Task], title: &str) -> usize {
-        tasks
-            .iter()
-            .filter(|t| t.title.contains(title))
-            .count()
+        tasks.iter().filter(|t| t.title.contains(title)).count()
     }
 
     #[test]
@@ -177,9 +176,11 @@ mod query_dsl {
     #[test]
     fn query_tag_foo_and_property_priority_high_and_not_tag_foo_bar() {
         let tasks = load_tasks();
-        let result =
-            parse_and_filter("tag:foo AND property:priority=high AND -tag:foo_bar", &tasks)
-                .unwrap();
+        let result = parse_and_filter(
+            "tag:foo AND property:priority=high AND -tag:foo_bar",
+            &tasks,
+        )
+        .unwrap();
         assert_eq!(count_by_title(&result, "task_with_tag_and_property"), 1);
         assert_eq!(result.len(), 1);
     }
@@ -290,7 +291,7 @@ mod query_dsl {
 mod query_grep_strategy {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::query::{analyze_query, parse_query, filter_tasks, GrepStrategy};
+    use crate::query::{GrepStrategy, analyze_query, filter_tasks, parse_query};
     use crate::repository::MarkdownTaskRepository;
     use std::collections::HashSet;
 
@@ -301,15 +302,14 @@ mod query_grep_strategy {
     }
 
     fn count_by_title(tasks: &[crate::task::Task], title: &str) -> usize {
-        tasks
-            .iter()
-            .filter(|t| t.title.contains(title))
-            .count()
+        tasks.iter().filter(|t| t.title.contains(title)).count()
     }
 
     #[test]
     fn strategy_tag_returns_tagged_tasks() {
-        let strategy = GrepStrategy::Tag { tag: "foo".to_string() };
+        let strategy = GrepStrategy::Tag {
+            tag: "foo".to_string(),
+        };
         let tasks = load_via_strategy(&strategy);
         let filtered = {
             let expr = parse_query("tag:foo").unwrap();
@@ -321,7 +321,9 @@ mod query_grep_strategy {
 
     #[test]
     fn strategy_multitag_returns_or_tagged_tasks() {
-        let strategy = GrepStrategy::MultiTag { tags: vec!["foo".to_string(), "bar".to_string()] };
+        let strategy = GrepStrategy::MultiTag {
+            tags: vec!["foo".to_string(), "bar".to_string()],
+        };
         let tasks = load_via_strategy(&strategy);
         let filtered = {
             let expr = parse_query("tag:foo OR tag:bar").unwrap();
@@ -353,11 +355,21 @@ mod query_grep_strategy {
 
     #[test]
     fn strategy_property_returns_matching_tasks() {
-        let strategy = GrepStrategy::Property { property: "priority=high".to_string() };
+        let strategy = GrepStrategy::Property {
+            property: "priority=high".to_string(),
+        };
         let tasks = load_via_strategy(&strategy);
         assert!(tasks.len() >= 2);
-        assert!(tasks.iter().any(|t| t.title.contains("task_with_property_prio")));
-        assert!(tasks.iter().any(|t| t.title.contains("task_with_tag_and_property")));
+        assert!(
+            tasks
+                .iter()
+                .any(|t| t.title.contains("task_with_property_prio"))
+        );
+        assert!(
+            tasks
+                .iter()
+                .any(|t| t.title.contains("task_with_tag_and_property"))
+        );
     }
 
     #[test]
@@ -400,7 +412,9 @@ mod query_week_view {
         let config = AgendaConfig::new(vault_path("query-week"));
         let repo = MarkdownTaskRepository::new(config);
         let expr = parse_query(query).unwrap();
-        let tasks = repo.load_tasks_for_query(&analyze_query(&expr), false).unwrap();
+        let tasks = repo
+            .load_tasks_for_query(&analyze_query(&expr), false)
+            .unwrap();
         filter_tasks(&expr, &tasks)
     }
 
@@ -449,7 +463,11 @@ mod parent_children {
         assert_eq!(children.len(), 2, "should return 2 direct children");
         assert!(children.iter().any(|c| c.title == "child1"));
         assert!(children.iter().any(|c| c.title == "child2"));
-        assert!(children.iter().all(|c| c.parent == Some("file.md:1".to_string())));
+        assert!(
+            children
+                .iter()
+                .all(|c| c.parent == Some("file.md:1".to_string()))
+        );
     }
 
     #[test]
@@ -480,7 +498,10 @@ mod parent_children {
     fn parent_filter_tag() {
         let config = AgendaConfig::new(vault_path("parent-filtered"));
         let children = task_get_direct_children(&config, "file.md:1");
-        let bug: Vec<_> = children.into_iter().filter(|c| c.tags.contains(&"bug".to_string())).collect();
+        let bug: Vec<_> = children
+            .into_iter()
+            .filter(|c| c.tags.contains(&"bug".to_string()))
+            .collect();
         assert_eq!(bug.len(), 1);
         assert_eq!(bug[0].title, "child_bug");
     }
@@ -490,7 +511,11 @@ mod parent_children {
         let config = AgendaConfig::new(vault_path("parent-nested"));
         let children = task_get_direct_children(&config, "file.md:2");
         assert_eq!(children.len(), 2, "should return 2 direct children");
-        assert!(children.iter().all(|c| c.title == "child1" || c.title == "child2"));
+        assert!(
+            children
+                .iter()
+                .all(|c| c.title == "child1" || c.title == "child2")
+        );
     }
 
     #[test]
@@ -512,10 +537,18 @@ mod parent_children {
     fn parent_mixed_ignores_non_task_lines() {
         let config = AgendaConfig::new(vault_path("parent-mixed"));
         let children = task_get_direct_children(&config, "file.md:1");
-        assert_eq!(children.len(), 2, "should return 2 children, not non-task lines");
+        assert_eq!(
+            children.len(),
+            2,
+            "should return 2 children, not non-task lines"
+        );
         assert!(children.iter().any(|c| c.title == "child1"));
         assert!(children.iter().any(|c| c.title == "child2"));
-        assert!(children.iter().all(|c| c.state == "TODO" || c.state == "DONE"));
+        assert!(
+            children
+                .iter()
+                .all(|c| c.state == "TODO" || c.state == "DONE")
+        );
     }
 }
 
@@ -537,7 +570,10 @@ mod include_children {
         let tasks = load_all("include-children-basic");
         let mut matched: Vec<_> = tasks.into_iter().filter(|t| t.title == "parent").collect();
         for task in &mut matched {
-            *task = resolve_task_tree(&AgendaConfig::new(vault_path("include-children-basic")), &task.id);
+            *task = resolve_task_tree(
+                &AgendaConfig::new(vault_path("include-children-basic")),
+                &task.id,
+            );
         }
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].children.len(), 2);
@@ -550,7 +586,10 @@ mod include_children {
         let tasks = load_all("include-children-basic");
         let mut matched: Vec<_> = tasks.into_iter().filter(|t| t.title == "parent").collect();
         for task in &mut matched {
-            *task = resolve_task_tree(&AgendaConfig::new(vault_path("include-children-basic")), &task.id);
+            *task = resolve_task_tree(
+                &AgendaConfig::new(vault_path("include-children-basic")),
+                &task.id,
+            );
         }
         assert!(matched[0].children.iter().any(|c| c.state == "DONE"));
     }
@@ -559,7 +598,10 @@ mod include_children {
     fn nested_preserves_hierarchy() {
         let mut matched = load_all("include-children-nested");
         for task in &mut matched {
-            *task = resolve_task_tree(&AgendaConfig::new(vault_path("include-children-nested")), &task.id);
+            *task = resolve_task_tree(
+                &AgendaConfig::new(vault_path("include-children-nested")),
+                &task.id,
+            );
         }
         let gp = matched.iter().find(|t| t.title == "grandparent").unwrap();
         assert_eq!(gp.children.len(), 1);
@@ -574,7 +616,10 @@ mod include_children {
         // simulate filtering — no filter, all tasks matched
         let mut matched: Vec<_> = tasks;
         for task in &mut matched {
-            *task = resolve_task_tree(&AgendaConfig::new(vault_path("include-children-nested")), &task.id);
+            *task = resolve_task_tree(
+                &AgendaConfig::new(vault_path("include-children-nested")),
+                &task.id,
+            );
         }
 
         // collect child IDs
@@ -605,8 +650,16 @@ mod include_children {
             *task = resolve_task_tree(&config, &task.id);
         }
         // only tasks with #bug get children
-        assert!(matched.iter().any(|t| t.title == "parent" && t.children.len() == 2));
-        assert!(matched.iter().any(|t| t.title == "other" && t.children.len() == 1));
+        assert!(
+            matched
+                .iter()
+                .any(|t| t.title == "parent" && t.children.len() == 2)
+        );
+        assert!(
+            matched
+                .iter()
+                .any(|t| t.title == "other" && t.children.len() == 1)
+        );
         assert!(matched.iter().all(|t| t.title != "unrelated"));
     }
 
@@ -628,7 +681,7 @@ mod include_children {
 mod task_set_body {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::task::{task_set_fields, TaskFields};
+    use crate::task::{TaskFields, task_set_fields};
 
     #[test]
     fn test_set_body_replaces_existing_body() {
@@ -742,7 +795,7 @@ mod body_blank_lines {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::{task_set_fields, TaskFields};
+    use crate::task::{TaskFields, task_set_fields};
 
     fn load() -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("body-blank-lines"));
@@ -829,7 +882,7 @@ mod body_blank_lines {
 #[cfg(test)]
 mod include_ancestors {
     use super::scenarios::*;
-    use crate::cli::{handle_get_filtered_tasks, TaskFilters};
+    use crate::cli::{TaskFilters, handle_get_filtered_tasks};
     use crate::config::AgendaConfig;
     use crate::task::Task;
 
@@ -854,19 +907,30 @@ mod include_ancestors {
             title: &title,
             query: &query,
         };
-        let result = handle_get_filtered_tasks(&config, &filters, &None, include_children, true, false);
+        let result =
+            handle_get_filtered_tasks(&config, &filters, &None, include_children, true, false);
         serde_json::from_value(result).unwrap()
     }
 
     #[test]
     fn basic_child_includes_parent_as_root() {
-        let parsed = get_ancestors("include-ancestors-basic", Some("child"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-basic",
+            Some("child"),
+            None,
+            None,
+            None,
+            false,
+        );
 
         assert_eq!(parsed.len(), 1, "should have exactly 1 root (the parent)");
         assert_eq!(parsed[0].title, "parent", "root should be the parent");
         assert_eq!(parsed[0].children.len(), 1, "parent should have 1 child");
         assert_eq!(parsed[0].children[0].title, "child");
-        assert!(parsed[0].parent.is_none(), "parent should have no parent (root)");
+        assert!(
+            parsed[0].parent.is_none(),
+            "parent should have no parent (root)"
+        );
         assert_eq!(
             parsed[0].children[0].parent.as_deref(),
             Some("file.md:1"),
@@ -876,9 +940,20 @@ mod include_ancestors {
 
     #[test]
     fn nested_child_includes_full_ancestor_tree() {
-        let parsed = get_ancestors("include-ancestors-nested", Some("child"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-nested",
+            Some("child"),
+            None,
+            None,
+            None,
+            false,
+        );
 
-        assert_eq!(parsed.len(), 1, "should have exactly 1 root (the grandparent)");
+        assert_eq!(
+            parsed.len(),
+            1,
+            "should have exactly 1 root (the grandparent)"
+        );
         assert_eq!(parsed[0].title, "grandparent");
         assert!(parsed[0].parent.is_none(), "grandparent is root");
         assert_eq!(parsed[0].children.len(), 1);
@@ -886,45 +961,93 @@ mod include_ancestors {
         assert_eq!(parent.title, "parent");
         assert_eq!(parent.children.len(), 1);
         assert_eq!(parent.children[0].title, "child");
-        assert!(parent.children[0].children.is_empty(), "leaf child has no children");
+        assert!(
+            parent.children[0].children.is_empty(),
+            "leaf child has no children"
+        );
     }
 
     #[test]
     fn root_task_unchanged() {
-        let parsed = get_ancestors("include-ancestors-nested", Some("grandparent"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-nested",
+            Some("grandparent"),
+            None,
+            None,
+            None,
+            false,
+        );
 
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].title, "grandparent");
-        assert!(parsed[0].children.is_empty(), "grandparent has no ancestors so no tree built");
+        assert!(
+            parsed[0].children.is_empty(),
+            "grandparent has no ancestors so no tree built"
+        );
     }
 
     #[test]
     fn parent_matched_directly_is_root() {
-        let parsed = get_ancestors("include-ancestors-basic", Some("parent"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-basic",
+            Some("parent"),
+            None,
+            None,
+            None,
+            false,
+        );
 
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].title, "parent");
-        assert!(parsed[0].children.is_empty(), "no children resolved without --include-children");
+        assert!(
+            parsed[0].children.is_empty(),
+            "no children resolved without --include-children"
+        );
     }
 
     #[test]
     fn intermediate_task_has_parent_as_ancestor() {
-        let parsed = get_ancestors("include-ancestors-nested", Some("parent"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-nested",
+            Some("parent"),
+            None,
+            None,
+            None,
+            false,
+        );
 
         assert_eq!(parsed.len(), 1, "should have 1 root (grandparent)");
         assert_eq!(parsed[0].title, "grandparent");
-        assert_eq!(parsed[0].children.len(), 1, "grandparent should have parent as child");
+        assert_eq!(
+            parsed[0].children.len(),
+            1,
+            "grandparent should have parent as child"
+        );
         assert_eq!(parsed[0].children[0].title, "parent");
-        assert!(parsed[0].children[0].children.is_empty(), "parent has no descendants matched");
+        assert!(
+            parsed[0].children[0].children.is_empty(),
+            "parent has no descendants matched"
+        );
     }
 
     #[test]
     fn siblings_only_matched_child_under_parent() {
-        let parsed = get_ancestors("include-ancestors-siblings", Some("child_a"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-siblings",
+            Some("child_a"),
+            None,
+            None,
+            None,
+            false,
+        );
 
         assert_eq!(parsed.len(), 1, "should have exactly 1 root (parent)");
         assert_eq!(parsed[0].title, "parent");
-        assert_eq!(parsed[0].children.len(), 1, "parent should have only matched child");
+        assert_eq!(
+            parsed[0].children.len(),
+            1,
+            "parent should have only matched child"
+        );
         assert_eq!(parsed[0].children[0].title, "child_a");
     }
 
@@ -959,10 +1082,17 @@ mod include_ancestors {
 
         let root_titles: Vec<&str> = parsed.iter().map(|t| t.title.as_str()).collect();
         assert!(root_titles.contains(&"project"), "project should be a root");
-        assert!(root_titles.contains(&"standalone"), "standalone should be a root");
+        assert!(
+            root_titles.contains(&"standalone"),
+            "standalone should be a root"
+        );
 
         let project = parsed.iter().find(|t| t.title == "project").unwrap();
-        assert_eq!(project.children.len(), 2, "project should have 2 done children");
+        assert_eq!(
+            project.children.len(),
+            2,
+            "project should have 2 done children"
+        );
         let child_titles: std::collections::HashSet<&str> =
             project.children.iter().map(|c| c.title.as_str()).collect();
         assert!(child_titles.contains("task_a"));
@@ -971,7 +1101,14 @@ mod include_ancestors {
 
     #[test]
     fn standalone_task_no_ancestors_unchanged() {
-        let parsed = get_ancestors("include-ancestors-siblings", Some("standalone"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-siblings",
+            Some("standalone"),
+            None,
+            None,
+            None,
+            false,
+        );
 
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].title, "standalone");
@@ -981,7 +1118,14 @@ mod include_ancestors {
 
     #[test]
     fn include_ancestors_with_include_children() {
-        let parsed = get_ancestors("include-ancestors-nested", Some("child"), None, None, None, true);
+        let parsed = get_ancestors(
+            "include-ancestors-nested",
+            Some("child"),
+            None,
+            None,
+            None,
+            true,
+        );
 
         assert_eq!(parsed.len(), 1, "should have 1 root (grandparent)");
         assert_eq!(parsed[0].title, "grandparent");
@@ -993,7 +1137,14 @@ mod include_ancestors {
 
     #[test]
     fn parent_ids_are_correct_in_tree() {
-        let parsed = get_ancestors("include-ancestors-nested", Some("child"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-nested",
+            Some("child"),
+            None,
+            None,
+            None,
+            false,
+        );
 
         let gp = &parsed[0];
         assert_eq!(gp.title, "grandparent");
@@ -1010,16 +1161,33 @@ mod include_ancestors {
 
     #[test]
     fn ancestor_flag_marks_ancestors_not_matched() {
-        let parsed = get_ancestors("include-ancestors-basic", Some("child"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-basic",
+            Some("child"),
+            None,
+            None,
+            None,
+            false,
+        );
 
         let parent = &parsed[0];
         assert!(parent._ancestor, "parent should be marked as ancestor");
-        assert!(!parent.children[0]._ancestor, "matched child should not be marked as ancestor");
+        assert!(
+            !parent.children[0]._ancestor,
+            "matched child should not be marked as ancestor"
+        );
     }
 
     #[test]
     fn ancestor_flag_in_nested_tree() {
-        let parsed = get_ancestors("include-ancestors-nested", Some("child"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-nested",
+            Some("child"),
+            None,
+            None,
+            None,
+            false,
+        );
 
         let gp = &parsed[0];
         assert!(gp._ancestor, "grandparent should be marked as ancestor");
@@ -1028,14 +1196,27 @@ mod include_ancestors {
         assert!(par._ancestor, "parent should be marked as ancestor");
 
         let ch = &par.children[0];
-        assert!(!ch._ancestor, "matched child should not be marked as ancestor");
+        assert!(
+            !ch._ancestor,
+            "matched child should not be marked as ancestor"
+        );
     }
 
     #[test]
     fn ancestor_flag_on_root_matched_task() {
-        let parsed = get_ancestors("include-ancestors-nested", Some("grandparent"), None, None, None, false);
+        let parsed = get_ancestors(
+            "include-ancestors-nested",
+            Some("grandparent"),
+            None,
+            None,
+            None,
+            false,
+        );
 
-        assert!(!parsed[0]._ancestor, "directly matched root should not be ancestor");
+        assert!(
+            !parsed[0]._ancestor,
+            "directly matched root should not be ancestor"
+        );
     }
 
     #[test]
@@ -1053,10 +1234,16 @@ mod include_ancestors {
         assert!(project._ancestor, "project (ancestor) should be marked");
 
         let standalone = parsed.iter().find(|t| t.title == "standalone").unwrap();
-        assert!(!standalone._ancestor, "standalone (matched) should not be marked");
+        assert!(
+            !standalone._ancestor,
+            "standalone (matched) should not be marked"
+        );
 
         for child in &project.children {
-            assert!(!child._ancestor, "matched children should not be marked as ancestor");
+            assert!(
+                !child._ancestor,
+                "matched children should not be marked as ancestor"
+            );
         }
     }
 }
@@ -1102,7 +1289,14 @@ mod cli_hyphen_values {
 
     #[test]
     fn set_line_accepts_a_dash_bullet() {
-        let args = Args::parse_from(["agenda-core", "set", "--id", "f.md:1", "--line", "- #TODO t"]);
+        let args = Args::parse_from([
+            "agenda-core",
+            "set",
+            "--id",
+            "f.md:1",
+            "--line",
+            "- #TODO t",
+        ]);
 
         match args.command {
             Commands::Set { line, .. } => assert_eq!(line.as_deref(), Some("- #TODO t")),
@@ -1112,7 +1306,14 @@ mod cli_hyphen_values {
 
     #[test]
     fn set_body_accepts_a_dash_bulleted_body() {
-        let args = Args::parse_from(["agenda-core", "set", "--id", "f.md:1", "--body", "- one\n- two"]);
+        let args = Args::parse_from([
+            "agenda-core",
+            "set",
+            "--id",
+            "f.md:1",
+            "--body",
+            "- one\n- two",
+        ]);
 
         match args.command {
             Commands::Set { body, .. } => assert_eq!(body.as_deref(), Some("- one\n- two")),
@@ -1132,7 +1333,16 @@ mod cli_hyphen_values {
 
     #[test]
     fn set_still_separates_a_following_flag_from_the_value() {
-        let args = Args::parse_from(["agenda-core", "set", "--id", "f.md:1", "--body", "- one", "--state", "DONE"]);
+        let args = Args::parse_from([
+            "agenda-core",
+            "set",
+            "--id",
+            "f.md:1",
+            "--body",
+            "- one",
+            "--state",
+            "DONE",
+        ]);
 
         match args.command {
             Commands::Set { body, state, .. } => {
@@ -1309,7 +1519,11 @@ mod input_source {
             if path.is_dir() {
                 collect(&path, base, out);
             } else if path.extension().is_some_and(|e| e == "md") {
-                let rel = path.strip_prefix(base).unwrap().to_string_lossy().to_string();
+                let rel = path
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
                 out.insert(rel, std::fs::read_to_string(&path).unwrap());
             }
         }
@@ -1557,7 +1771,7 @@ mod index_vault {
     /// take it with them.
     #[test]
     fn removing_every_property_keeps_the_identity() {
-        use crate::task::{task_set_fields, TaskFields};
+        use crate::task::{TaskFields, task_set_fields};
 
         let dir = vault(&[("notes.md", "- Buy milk #TODO @priority(A) @id(keep01)\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
@@ -1602,8 +1816,16 @@ mod index_vault {
         index_vault(&config).unwrap();
 
         let content = read(&dir, "a.md");
-        assert!(content.contains("- has one #TODO @id(1)"), "was {:?}", content);
-        assert!(content.contains("- needs one #TODO @id(2)"), "was {:?}", content);
+        assert!(
+            content.contains("- has one #TODO @id(1)"),
+            "was {:?}",
+            content
+        );
+        assert!(
+            content.contains("- needs one #TODO @id(2)"),
+            "was {:?}",
+            content
+        );
     }
 
     /// A task added after an index continues the sequence rather than restarting
@@ -1649,14 +1871,25 @@ mod index_vault {
     /// vault whose early ids were freed does not keep growing its id width.
     #[test]
     fn indexing_starts_at_one_when_one_is_free() {
-        let dir = vault(&[("a.md", "- keeps #TODO @id(5)\n- needs #TODO\n- also #TODO\n")]);
+        let dir = vault(&[(
+            "a.md",
+            "- keeps #TODO @id(5)\n- needs #TODO\n- also #TODO\n",
+        )]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         index_vault(&config).unwrap();
 
         let content = read(&dir, "a.md");
-        assert!(content.contains("- keeps #TODO @id(5)"), "was {:?}", content);
-        assert!(content.contains("- needs #TODO @id(1)"), "was {:?}", content);
+        assert!(
+            content.contains("- keeps #TODO @id(5)"),
+            "was {:?}",
+            content
+        );
+        assert!(
+            content.contains("- needs #TODO @id(1)"),
+            "was {:?}",
+            content
+        );
         assert!(content.contains("- also #TODO @id(2)"), "was {:?}", content);
     }
 

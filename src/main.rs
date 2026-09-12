@@ -1,4 +1,4 @@
-use agenda_core::cli::{get_output, CliOutput};
+use agenda_core::cli::{CliOutput, get_output};
 use std::io::Write;
 
 fn main() {

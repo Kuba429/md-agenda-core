@@ -7,6 +7,7 @@ use regex::Regex;
 
 use crate::config::AgendaConfig;
 use crate::fs_utils::split_lines_lossy;
+use crate::query::{GrepStrategy, strategy_regex};
 use crate::source::VaultSource;
 
 pub const TASK_STATES: &[&str] = &[
@@ -22,6 +23,24 @@ pub const TASK_STATES: &[&str] = &[
 ];
 
 pub const BACKLINKS_START_MARKER: &str = "<!-- BACKLINKS:START -->";
+
+/// Where a task line was found: a vault-relative path and a 1-based line number.
+///
+/// The grep used to answer with `"file:line:content"` text that its only caller
+/// split back apart, which is a round trip through a format nothing outside this
+/// process ever saw — and one a path containing a `:` cannot survive.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TaskAddress {
+    pub file: String,
+    pub line: usize,
+}
+
+impl TaskAddress {
+    /// The `path:line` id this address is handed out as.
+    pub fn id(&self) -> String {
+        format!("{}:{}", self.file, self.line)
+    }
+}
 
 pub fn pattern_get(states: &[String], excluded: Option<&HashSet<String>>) -> String {
     states
@@ -47,14 +66,11 @@ pub fn pattern_get_include(states: &[String], included: &HashSet<String>) -> Str
         .join("|")
 }
 
-/// Pattern matching any non-excluded state tag OR any of the given tags.
-/// Used as the rg candidate pattern for tag-filtered greps.
-pub fn pattern_get_tags(
-    states: &[String],
-    tags: &[String],
-    excluded: Option<&HashSet<String>>,
-) -> String {
-    let state_pattern = pattern_get(states, excluded);
+/// Pattern matching any state tag OR any of the given tags. The candidate
+/// pattern for a tag-filtered grep, which has to reach lines whose tag and state
+/// are written in either order.
+pub fn pattern_get_tags(states: &[String], tags: &[String]) -> String {
+    let state_pattern = pattern_get(states, None);
     let tag_patterns: Vec<String> = tags.iter().map(|t| format!("#{}", t)).collect();
     format!("{}|{}", state_pattern, tag_patterns.join("|"))
 }
@@ -82,12 +98,31 @@ enum LineCheck {
     /// Keep only lines carrying a state tag (i.e. actual task lines).
     /// Used when the pattern can also match non-task lines (properties, unions).
     TaskLine,
-    /// Keep only task lines carrying at least one of the tags, with a state
-    /// that is not in the excluded set.
-    TaggedTaskLine {
-        tags: Vec<String>,
-        excluded: Option<HashSet<String>>,
-    },
+    /// Keep only task lines carrying at least one of the tags. The pattern is a
+    /// union of states and tags, so it also matches a plain bullet wearing the
+    /// tag and a task that only has a state.
+    TaggedTaskLine { tags: Vec<String> },
+}
+
+/// What a strategy's matches must satisfy beyond its pattern.
+///
+/// A pure function of the strategy, which is why the strategy is the only thing
+/// a caller passes: the pattern and the check are two halves of one answer, and
+/// picking them separately is how they came to be picked in two different places.
+fn line_check_for(strategy: &GrepStrategy) -> LineCheck {
+    match strategy {
+        // The pattern is state tags and nothing else, so every match is a task line.
+        GrepStrategy::All
+        | GrepStrategy::IncludeState { .. }
+        | GrepStrategy::ExcludeState { .. } => LineCheck::PatternOnly,
+        GrepStrategy::Tag { tag } => LineCheck::TaggedTaskLine {
+            tags: vec![tag.clone()],
+        },
+        GrepStrategy::MultiTag { tags } => LineCheck::TaggedTaskLine { tags: tags.clone() },
+        // A `@key(value)` annotation, or a union of patterns, can match a line
+        // that carries no state at all.
+        GrepStrategy::Property { .. } | GrepStrategy::Union { .. } => LineCheck::TaskLine,
+    }
 }
 
 fn line_has_any_state(states: &[String], line: &str) -> bool {
@@ -102,28 +137,12 @@ fn line_check_passes(check: &LineCheck, line: Option<&str>, states: &[String]) -
             None => true,
             Some(line) => line_has_any_state(states, line),
         },
-        LineCheck::TaggedTaskLine { tags, excluded } => {
+        LineCheck::TaggedTaskLine { tags } => {
             let Some(line) = line else { return false };
 
             let has_tag = tags.iter().any(|t| line.contains(&format!("#{}", t)));
 
-            let has_valid_state = states
-                .iter()
-                .filter(|s| match excluded {
-                    Some(ex) => !ex.contains(*s),
-                    None => true,
-                })
-                .any(|s| line.contains(&format!("#{}", s)));
-
-            let has_excluded_state = states
-                .iter()
-                .filter(|s| match excluded {
-                    Some(ex) => ex.contains(*s),
-                    None => false,
-                })
-                .any(|s| line.contains(&format!("#{}", s)));
-
-            has_tag && has_valid_state && !has_excluded_state
+            has_tag && line_has_any_state(states, line)
         }
     }
 }
@@ -190,40 +209,34 @@ fn candidate_matches(
     Ok(by_file)
 }
 
-/// The single grep engine behind every `tasks_grep*` function: collects
-/// candidate matches from the source, drops matches inside backlinks sections,
-/// applies the line check, and returns matches as `file:line:content` lines.
+/// The task lines a pattern finds, as addresses.
+///
+/// Collects the candidate matches from the source, drops the ones inside a
+/// backlinks section (generated text, not the user's tasks), and applies the
+/// line check.
 fn grep_task_lines(
     config: &AgendaConfig,
     pattern: &str,
     check: &LineCheck,
-) -> Result<String, Box<dyn Error>> {
+) -> Result<Vec<TaskAddress>, Box<dyn Error>> {
     let matches_by_file: Vec<(String, Vec<(usize, String)>)> =
         candidate_matches(config, pattern)?.into_iter().collect();
 
-    let kept_per_file: Vec<Vec<(usize, String)>> = matches_by_file
+    let kept_per_file: Vec<Vec<TaskAddress>> = matches_by_file
         .par_iter()
         .map(|(filename, matches)| {
-            let (backlink_start_line, file_content) = match config.source.read_string(filename) {
-                Some(content) => {
-                    let bl_start = content
-                        .lines()
-                        .enumerate()
-                        .find(|(_, l)| l.contains(BACKLINKS_START_MARKER))
-                        .map(|(i, _)| i + 1);
-                    (bl_start, Some(content))
-                }
-                None => (None, None),
-            };
+            let file_content = config.source.read_string(filename);
+            let backlink_start_line = file_content.as_ref().and_then(|content| {
+                content
+                    .lines()
+                    .position(|l| l.contains(BACKLINKS_START_MARKER))
+                    .map(|index| index + 1)
+            });
 
             matches
                 .iter()
-                .filter_map(|(line_nr, content)| {
-                    let in_backlinks = match backlink_start_line {
-                        Some(bl_start) => *line_nr >= bl_start,
-                        None => false,
-                    };
-                    if in_backlinks {
+                .filter_map(|(line_nr, _)| {
+                    if backlink_start_line.is_some_and(|start| *line_nr >= start) {
                         return None;
                     }
 
@@ -234,79 +247,39 @@ fn grep_task_lines(
                         return None;
                     }
 
-                    Some((*line_nr, format!("{}:{}:{}", filename, line_nr, content)))
+                    Some(TaskAddress {
+                        file: filename.clone(),
+                        line: *line_nr,
+                    })
                 })
                 .collect()
         })
         .collect();
 
-    let mut kept: Vec<(usize, String)> = kept_per_file.into_iter().flatten().collect();
-    kept.sort_by_key(|(line_nr, _)| *line_nr);
-
-    Ok(kept
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect::<Vec<_>>()
-        .join("\n"))
+    let mut kept: Vec<TaskAddress> = kept_per_file.into_iter().flatten().collect();
+    kept.sort();
+    Ok(kept)
 }
 
-/// Greps all task lines, optionally excluding some states.
+/// Every task line a strategy reaches.
+///
+/// The one way in. A `GrepStrategy` answers both halves of the question — which
+/// pattern to run (`strategy_regex`) and what a match still has to satisfy
+/// (`line_check_for`) — so there is nothing left for a caller to pair up, and
+/// nothing left to pair up differently in two places.
+///
+/// Remember what the answer is for: a **superset**. `TaskFilters::apply` and
+/// `evaluate` re-check every task precisely, so returning too much is slow and
+/// returning too little is wrong.
 pub fn tasks_grep(
     config: &AgendaConfig,
-    excluded: Option<&HashSet<String>>,
-) -> Result<String, Box<dyn Error>> {
-    grep_task_lines(config, &pattern_get(&config.states, excluded), &LineCheck::PatternOnly)
-}
-
-/// Greps only task lines whose state is in the included set.
-pub fn tasks_grep_include(
-    config: &AgendaConfig,
-    included: &HashSet<String>,
-) -> Result<String, Box<dyn Error>> {
+    strategy: &GrepStrategy,
+) -> Result<Vec<TaskAddress>, Box<dyn Error>> {
     grep_task_lines(
         config,
-        &pattern_get_include(&config.states, included),
-        &LineCheck::PatternOnly,
+        &strategy_regex(strategy, &config.states),
+        &line_check_for(strategy),
     )
-}
-
-/// Greps task lines carrying the given tag (and a non-excluded state).
-pub fn tasks_grep_tag(
-    config: &AgendaConfig,
-    tag: &str,
-    excluded: Option<&HashSet<String>>,
-) -> Result<String, Box<dyn Error>> {
-    tasks_grep_multi_tag(config, &[tag.to_string()], excluded)
-}
-
-/// Greps task lines carrying any of the given tags (and a non-excluded state).
-pub fn tasks_grep_multi_tag(
-    config: &AgendaConfig,
-    tags: &[String],
-    excluded: Option<&HashSet<String>>,
-) -> Result<String, Box<dyn Error>> {
-    let pattern = pattern_get_tags(&config.states, tags, excluded);
-    let check = LineCheck::TaggedTaskLine {
-        tags: tags.to_vec(),
-        excluded: excluded.cloned(),
-    };
-    grep_task_lines(config, &pattern, &check)
-}
-
-/// Greps an arbitrary pattern, keeping every matched line that is a task line.
-/// Used for queries whose candidate set is a union of several patterns (an `OR`),
-/// where no single-purpose grep above can express the whole candidate set.
-pub fn tasks_grep_regex(config: &AgendaConfig, pattern: &str) -> Result<String, Box<dyn Error>> {
-    grep_task_lines(config, pattern, &LineCheck::TaskLine)
-}
-
-/// Greps task lines carrying a `@property(...)` annotation; `property` is a
-/// bare key or `key=value` (see `pattern_get_property`).
-pub fn tasks_grep_property(
-    config: &AgendaConfig,
-    property: &str,
-) -> Result<String, Box<dyn Error>> {
-    grep_task_lines(config, &pattern_get_property(property), &LineCheck::TaskLine)
 }
 
 #[cfg(test)]
@@ -384,96 +357,112 @@ mod tests {
         assert!(!pattern.contains("DONE"));
     }
 
+    /// A vault written under a name of its own, cleaned up when the test ends.
+    struct Vault(std::path::PathBuf);
+
+    impl Vault {
+        fn new(name: &str, files: &[(&str, &str)]) -> Vault {
+            let dir = std::env::temp_dir().join(name);
+            std::fs::remove_dir_all(&dir).ok();
+            std::fs::create_dir_all(&dir).unwrap();
+            for (filename, content) in files {
+                std::fs::write(dir.join(filename), content).unwrap();
+            }
+            Vault(dir)
+        }
+
+        fn config(&self) -> AgendaConfig {
+            AgendaConfig::new(self.0.clone())
+        }
+    }
+
+    impl Drop for Vault {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// The `path:line` ids a grep found.
+    fn ids(config: &AgendaConfig, strategy: &GrepStrategy) -> Vec<String> {
+        tasks_grep(config, strategy)
+            .unwrap()
+            .iter()
+            .map(TaskAddress::id)
+            .collect()
+    }
+
+    fn state_set(states: &[&str]) -> HashSet<String> {
+        states.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A generated backlinks section is full of task lines that are copies of
+    /// tasks elsewhere. Returning them would double every task that is linked to.
     #[test]
-    fn test_tasks_grep_includes_tasks_before_backlinks() {
-        let test_vault = std::env::temp_dir().join("test_vault_tasks");
-        std::fs::create_dir_all(&test_vault).unwrap();
-
-        let test_file = test_vault.join("test.md");
-        std::fs::write(&test_file, "# Test\n\n- #TODO task before backlinks\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- #TODO task in backlinks\n\n<!-- BACKLINKS:END -->").unwrap();
-
-        let config = AgendaConfig::new(test_vault.clone());
-
-        let result = tasks_grep(&config, None).unwrap();
-
-        eprintln!("Result:\n{}", result);
-
-        let has_task_before = result.contains("test.md:3");
-        let has_task_in_backlinks = result.contains("test.md:7") || result.contains("test.md:8");
-
-        assert!(has_task_before, "should find task before backlink section");
-        assert!(
-            !has_task_in_backlinks,
-            "should not find task inside backlink section"
+    fn test_tasks_grep_skips_the_backlinks_section() {
+        let vault = Vault::new(
+            "test_vault_tasks",
+            &[(
+                "test.md",
+                "# Test\n\n- #TODO task before backlinks\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- #TODO task in backlinks\n\n<!-- BACKLINKS:END -->",
+            )],
         );
 
-        std::fs::remove_dir_all(&test_vault).ok();
+        assert_eq!(
+            ids(&vault.config(), &GrepStrategy::All),
+            vec!["test.md:3".to_string()]
+        );
     }
 
     #[test]
-    fn test_tasks_grep_counts_file_reads() {
-        let test_vault = std::env::temp_dir().join("test_vault_file_reads");
-        std::fs::create_dir_all(&test_vault).unwrap();
+    fn test_tasks_grep_skips_the_backlinks_section_in_every_file() {
+        let files: Vec<(String, String)> = (1..=5)
+            .map(|i| {
+                (
+                    format!("file{}.md", i),
+                    format!(
+                        "# File {}\n\n- Task {} #TODO\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- Backlink #TODO\n\n<!-- BACKLINKS:END -->",
+                        i, i
+                    ),
+                )
+            })
+            .collect();
+        let borrowed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(name, content)| (name.as_str(), content.as_str()))
+            .collect();
+        let vault = Vault::new("test_vault_file_reads", &borrowed);
+
+        let found = ids(&vault.config(), &GrepStrategy::All);
 
         for i in 1..=5 {
-            let test_file = test_vault.join(format!("file{}.md", i));
-            std::fs::write(
-                &test_file,
-                format!(
-                    "# File {}\n\n- Task {} #TODO\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- Backlink #TODO\n\n<!-- BACKLINKS:END -->",
-                    i, i
-                ),
-            )
-            .unwrap();
+            assert!(found.contains(&format!("file{}.md:3", i)), "{:?}", found);
+            assert!(!found.contains(&format!("file{}.md:7", i)), "{:?}", found);
         }
-
-        let config = AgendaConfig::new(test_vault.clone());
-
-        let result = tasks_grep(&config, None).unwrap();
-
-        for i in 1..=5 {
-            assert!(
-                result.contains(&format!("file{}.md:3", i)),
-                "should find task in file{} before backlinks",
-                i
-            );
-            assert!(
-                !result.contains(&format!("file{}.md:7", i)),
-                "should NOT find backlink task in file{}",
-                i
-            );
-        }
-
-        std::fs::remove_dir_all(&test_vault).ok();
     }
 
     #[test]
     fn test_tasks_grep_property_excludes_backlinks() {
-        let test_vault = std::env::temp_dir().join("test_vault_prop");
-        std::fs::create_dir_all(&test_vault).unwrap();
+        let vault = Vault::new(
+            "test_vault_prop",
+            &[(
+                "test.md",
+                "# Test\n\n- Task #TODO @scheduled(2024-01-15)\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- Backlink @scheduled(2024-01-20)\n\n<!-- BACKLINKS:END -->",
+            )],
+        );
 
-        let test_file = test_vault.join("test.md");
-        std::fs::write(
-            &test_file,
-            "# Test\n\n- Task #TODO @scheduled(2024-01-15)\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- Backlink @scheduled(2024-01-20)\n\n<!-- BACKLINKS:END -->",
-        )
-        .unwrap();
+        let strategy = GrepStrategy::Property {
+            property: "scheduled".to_string(),
+        };
 
-        let config = AgendaConfig::new(test_vault.clone());
-
-        let result = tasks_grep_property(&config, "scheduled").unwrap();
-
-        assert!(result.contains("test.md:3"));
-        assert!(!result.contains("test.md:7"));
-
-        std::fs::remove_dir_all(&test_vault).ok();
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string()]
+        );
     }
 
     #[test]
     fn test_pattern_get_include() {
-        let mut included = HashSet::new();
-        included.insert("TODO".to_string());
-        included.insert("IN_PROGRESS".to_string());
+        let included = state_set(&["TODO", "IN_PROGRESS"]);
 
         let pattern = pattern_get_include(&default_states(), &included);
         assert!(pattern.contains("#TODO"));
@@ -483,123 +472,160 @@ mod tests {
 
     #[test]
     fn test_tasks_grep_include_only_todo() {
-        let test_vault = std::env::temp_dir().join("test_vault_include");
-        std::fs::create_dir_all(&test_vault).unwrap();
+        let vault = Vault::new(
+            "test_vault_include",
+            &[(
+                "test.md",
+                "# Test\n\n- TODO task #TODO\n- IN_PROGRESS task #IN_PROGRESS\n- DONE task #DONE\n",
+            )],
+        );
 
-        let test_file = test_vault.join("test.md");
-        std::fs::write(
-            &test_file,
-            "# Test\n\n- TODO task #TODO\n- IN_PROGRESS task #IN_PROGRESS\n- DONE task #DONE\n",
-        )
-        .unwrap();
+        let strategy = GrepStrategy::IncludeState {
+            states: state_set(&["TODO"]),
+        };
 
-        let config = AgendaConfig::new(test_vault.clone());
-
-        let mut included = HashSet::new();
-        included.insert("TODO".to_string());
-        let result = tasks_grep_include(&config, &included).unwrap();
-
-        assert!(result.contains("TODO task"));
-        assert!(!result.contains("IN_PROGRESS task"));
-        assert!(!result.contains("DONE task"));
-
-        std::fs::remove_dir_all(&test_vault).ok();
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string()]
+        );
     }
 
     #[test]
-    fn test_tasks_grep_tag_filter() {
-        let test_vault = std::env::temp_dir().join("test_vault_tag");
-        std::fs::create_dir_all(&test_vault).unwrap();
+    fn test_tasks_grep_excluded_state_is_not_read() {
+        let vault = Vault::new(
+            "test_vault_exclude",
+            &[(
+                "test.md",
+                "# Test\n\n- TODO task #TODO\n- DONE task #DONE\n",
+            )],
+        );
 
-        let test_file = test_vault.join("test.md");
-        std::fs::write(
-            &test_file,
-            "# Test\n\n- Bug task #TODO #bug\n- Feature task #TODO #feature\n- Bug done #DONE #bug\n",
-        )
-        .unwrap();
+        let strategy = GrepStrategy::ExcludeState {
+            exclude: state_set(&["DONE"]),
+        };
 
-        let config = AgendaConfig::new(test_vault.clone());
-
-        let mut excluded = HashSet::new();
-        excluded.insert("DONE".to_string());
-        let result = tasks_grep_tag(&config, "bug", Some(&excluded)).unwrap();
-
-        eprintln!("Result:\n{}", result);
-
-        assert!(result.contains("Bug task"));
-        assert!(!result.contains("Feature task"));
-        assert!(!result.contains("Bug done"));
-
-        std::fs::remove_dir_all(&test_vault).ok();
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string()]
+        );
     }
 
+    /// A tag grep looks for states *or* the tag, since the two can be written in
+    /// either order — so what it matches has to be narrowed back down to lines
+    /// that are both.
     #[test]
-    fn test_tasks_grep_tag_filter_excludes_non_task_bullets() {
-        let test_vault = std::env::temp_dir().join("test_vault_tag_non_task");
-        std::fs::create_dir_all(&test_vault).unwrap();
+    fn test_tasks_grep_tag_keeps_only_tagged_task_lines() {
+        let vault = Vault::new(
+            "test_vault_tag",
+            &[(
+                "test.md",
+                "# Test\n\n* bullet with #foo but no state\n- bullet with #bug but no state\n- real task #TODO #bug\n- another task #IN_PROGRESS\n",
+            )],
+        );
 
-        let test_file = test_vault.join("test.md");
-        std::fs::write(
-            &test_file,
-            "# Test\n\n* bullet with #foo but no state\n- bullet with #bug but no state\n- real task #TODO #bug\n- another task #IN_PROGRESS\n",
-        )
-        .unwrap();
+        let strategy = GrepStrategy::Tag {
+            tag: "bug".to_string(),
+        };
 
-        let config = AgendaConfig::new(test_vault.clone());
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:5".to_string()]
+        );
+    }
 
-        let mut excluded = HashSet::new();
-        excluded.insert("DONE".to_string());
-        let result = tasks_grep_tag(&config, "bug", Some(&excluded)).unwrap();
+    /// **A prefilter is allowed to over-return.** `state:DONE` is not the grep's
+    /// job to exclude here: `evaluate` re-checks every task it hands back, and a
+    /// grep that narrowed on its own guess is how a task the query matched goes
+    /// missing instead.
+    #[test]
+    fn test_tasks_grep_tag_does_not_second_guess_the_state() {
+        let vault = Vault::new(
+            "test_vault_tag_states",
+            &[(
+                "test.md",
+                "# Test\n\n- Bug task #TODO #bug\n- Feature task #TODO #feature\n- Bug done #DONE #bug\n",
+            )],
+        );
 
-        assert!(result.contains("real task"));
-        assert!(!result.contains("bullet with #bug"));
+        let strategy = GrepStrategy::Tag {
+            tag: "bug".to_string(),
+        };
 
-        std::fs::remove_dir_all(&test_vault).ok();
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string(), "test.md:5".to_string()]
+        );
     }
 
     #[test]
     fn test_tasks_grep_property_with_value() {
-        let test_vault = std::env::temp_dir().join("test_vault_prop_value");
-        std::fs::create_dir_all(&test_vault).unwrap();
+        let vault = Vault::new(
+            "test_vault_prop_value",
+            &[(
+                "test.md",
+                "# Test\n\n- Task A #TODO @scheduled(2024-01-01)\n- Task B #TODO @scheduled(2024-01-02)\n- Task C #TODO @scheduled(2024-01-01)\n",
+            )],
+        );
 
-        let test_file = test_vault.join("test.md");
-        std::fs::write(
-            &test_file,
-            "# Test\n\n- Task A #TODO @scheduled(2024-01-01)\n- Task B #TODO @scheduled(2024-01-02)\n- Task C #TODO @scheduled(2024-01-01)\n",
-        )
-        .unwrap();
+        let strategy = GrepStrategy::Property {
+            property: "scheduled=2024-01-01".to_string(),
+        };
 
-        let config = AgendaConfig::new(test_vault.clone());
-
-        let result = tasks_grep_property(&config, "scheduled=2024-01-01").unwrap();
-
-        assert!(result.contains("Task A"));
-        assert!(result.contains("Task C"));
-        assert!(!result.contains("Task B"));
-
-        std::fs::remove_dir_all(&test_vault).ok();
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string(), "test.md:5".to_string()]
+        );
     }
 
     #[test]
     fn test_tasks_grep_property_different_key() {
-        let test_vault = std::env::temp_dir().join("test_vault_prop_key");
-        std::fs::create_dir_all(&test_vault).unwrap();
+        let vault = Vault::new(
+            "test_vault_prop_key",
+            &[(
+                "test.md",
+                "# Test\n\n- High task #TODO @priority(high)\n- Low task #TODO @priority(low)\n- High again #TODO @priority(high)\n",
+            )],
+        );
 
-        let test_file = test_vault.join("test.md");
-        std::fs::write(
-            &test_file,
-            "# Test\n\n- High task #TODO @priority(high)\n- Low task #TODO @priority(low)\n- High again #TODO @priority(high)\n",
-        )
-        .unwrap();
+        let strategy = GrepStrategy::Property {
+            property: "priority=high".to_string(),
+        };
 
-        let config = AgendaConfig::new(test_vault.clone());
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string(), "test.md:5".to_string()]
+        );
+    }
 
-        let result = tasks_grep_property(&config, "priority=high").unwrap();
+    /// The union pattern is several patterns joined, so it reaches lines that are
+    /// not tasks at all — the `@priority(high)` written on a body line here. Those
+    /// are dropped; a task the pattern reached for another reason is not, because
+    /// narrowing on a guess is what loses tasks.
+    #[test]
+    fn test_tasks_grep_union_keeps_only_task_lines() {
+        let vault = Vault::new(
+            "test_vault_union",
+            &[(
+                "test.md",
+                "# Test\n\n- A task #TODO #urgent\n    plain body @priority(high)\n- Another #NEXT\n",
+            )],
+        );
 
-        assert!(result.contains("High task"));
-        assert!(result.contains("High again"));
-        assert!(!result.contains("Low task"));
+        let strategy = GrepStrategy::Union {
+            strategies: vec![
+                GrepStrategy::Tag {
+                    tag: "urgent".to_string(),
+                },
+                GrepStrategy::Property {
+                    property: "priority=high".to_string(),
+                },
+            ],
+        };
 
-        std::fs::remove_dir_all(&test_vault).ok();
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string(), "test.md:5".to_string()],
+            "the body line is dropped; the untagged task is not"
+        );
     }
 }

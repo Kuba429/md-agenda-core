@@ -386,10 +386,7 @@ pub fn evaluate(expr: &FilterExpr, task: &Task) -> bool {
             })
             .unwrap_or(false),
         FilterExpr::Property(key, None) => task.properties.contains_key(key),
-        FilterExpr::Title(query) => task
-            .title
-            .to_lowercase()
-            .contains(&query.to_lowercase()),
+        FilterExpr::Title(query) => task.title.to_lowercase().contains(&query.to_lowercase()),
         FilterExpr::State(state) => task.state == *state,
         FilterExpr::And(left, right) => evaluate(left, task) && evaluate(right, task),
         FilterExpr::Or(left, right) => evaluate(left, task) || evaluate(right, task),
@@ -533,22 +530,17 @@ fn strategy_priority(s: &GrepStrategy) -> u8 {
         GrepStrategy::Property { .. } => 3,
         GrepStrategy::Tag { .. } => 4,
         GrepStrategy::MultiTag { .. } => 5,
-        GrepStrategy::Union { strategies } => strategies
-            .iter()
-            .map(strategy_priority)
-            .min()
-            .unwrap_or(0),
+        GrepStrategy::Union { strategies } => {
+            strategies.iter().map(strategy_priority).min().unwrap_or(0)
+        }
     }
 }
 
 pub fn strategy_regex(strategy: &GrepStrategy, all_states: &[String]) -> String {
     match strategy {
-        GrepStrategy::All => {
-            let excluded: HashSet<String> = HashSet::new();
-            pattern_get(all_states, Some(&excluded))
-        }
-        GrepStrategy::Tag { tag } => pattern_get_tags(all_states, &[tag.clone()], None),
-        GrepStrategy::MultiTag { tags } => pattern_get_tags(all_states, tags, None),
+        GrepStrategy::All => pattern_get(all_states, None),
+        GrepStrategy::Tag { tag } => pattern_get_tags(all_states, &[tag.clone()]),
+        GrepStrategy::MultiTag { tags } => pattern_get_tags(all_states, tags),
         GrepStrategy::IncludeState { states } => pattern_get_include(all_states, states),
         GrepStrategy::ExcludeState { exclude } => pattern_get(all_states, Some(exclude)),
         GrepStrategy::Property { property } => pattern_get_property(property),
@@ -563,12 +555,18 @@ pub fn strategy_regex(strategy: &GrepStrategy, all_states: &[String]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
-use std::collections::HashSet;
+    use std::collections::HashSet;
 
-use crate::task::Task;
+    use crate::task::Task;
     use indexmap::IndexMap;
 
-    fn make_task(id: &str, title: &str, state: &str, tags: Vec<&str>, properties: Vec<(&str, &str)>) -> Task {
+    fn make_task(
+        id: &str,
+        title: &str,
+        state: &str,
+        tags: Vec<&str>,
+        properties: Vec<(&str, &str)>,
+    ) -> Task {
         Task {
             title: title.to_string(),
             state: state.to_string(),
@@ -787,10 +785,7 @@ use crate::task::Task;
     #[test]
     fn test_parse_property_exists() {
         let expr = parse_query("property:bar").unwrap();
-        assert_eq!(
-            expr,
-            FilterExpr::Property("bar".to_string(), None)
-        );
+        assert_eq!(expr, FilterExpr::Property("bar".to_string(), None));
     }
 
     #[test]
@@ -993,18 +988,9 @@ use crate::task::Task;
     #[test]
     fn test_evaluate_title() {
         let task = make_task("t:1", "buy milk", "TODO", vec![], vec![]);
-        assert!(evaluate(
-            &FilterExpr::Title("milk".to_string()),
-            &task
-        ));
-        assert!(evaluate(
-            &FilterExpr::Title("MILK".to_string()),
-            &task
-        ));
-        assert!(!evaluate(
-            &FilterExpr::Title("eggs".to_string()),
-            &task
-        ));
+        assert!(evaluate(&FilterExpr::Title("milk".to_string()), &task));
+        assert!(evaluate(&FilterExpr::Title("MILK".to_string()), &task));
+        assert!(!evaluate(&FilterExpr::Title("eggs".to_string()), &task));
     }
 
     #[test]
@@ -1088,13 +1074,7 @@ use crate::task::Task;
 
     #[test]
     fn test_parse_and_filter() {
-        let t1 = make_task(
-            "t:1",
-            "one",
-            "TODO",
-            vec!["foo"],
-            vec![("bar", "baz")],
-        );
+        let t1 = make_task("t:1", "one", "TODO", vec!["foo"], vec![("bar", "baz")]);
         let t2 = make_task(
             "t:2",
             "two",
@@ -1102,21 +1082,12 @@ use crate::task::Task;
             vec!["foo", "foo_bar"],
             vec![("bar", "baz")],
         );
-        let t3 = make_task(
-            "t:3",
-            "three",
-            "TODO",
-            vec!["foo"],
-            vec![("bar", "other")],
-        );
+        let t3 = make_task("t:3", "three", "TODO", vec!["foo"], vec![("bar", "other")]);
 
         let tasks = vec![t1.clone(), t2.clone(), t3.clone()];
 
-        let result = parse_and_filter(
-            "tag:foo AND property:bar=baz AND -tag:foo_bar",
-            &tasks,
-        )
-        .unwrap();
+        let result =
+            parse_and_filter("tag:foo AND property:bar=baz AND -tag:foo_bar", &tasks).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.contains(&t1));
     }
@@ -1136,7 +1107,13 @@ use crate::task::Task;
     #[test]
     fn test_parse_and_filter_nested() {
         let t1 = make_task("t:1", "one", "TODO", vec!["bug"], vec![]);
-        let t2 = make_task("t:2", "two", "TODO", vec!["feature"], vec![("prio", "high")]);
+        let t2 = make_task(
+            "t:2",
+            "two",
+            "TODO",
+            vec!["feature"],
+            vec![("prio", "high")],
+        );
         let t3 = make_task("t:3", "three", "TODO", vec!["bug"], vec![("prio", "high")]);
         let t4 = make_task("t:4", "four", "TODO", vec!["feature"], vec![]);
 
@@ -1153,7 +1130,12 @@ use crate::task::Task;
     fn test_analyze_simple_tag() {
         let expr = parse_query("tag:foo").unwrap();
         let strategy = analyze_query(&expr);
-        assert_eq!(strategy, GrepStrategy::Tag { tag: "foo".to_string() });
+        assert_eq!(
+            strategy,
+            GrepStrategy::Tag {
+                tag: "foo".to_string()
+            }
+        );
     }
 
     #[test]
@@ -1178,21 +1160,36 @@ use crate::task::Task;
     fn test_analyze_simple_property() {
         let expr = parse_query("property:prio").unwrap();
         let strategy = analyze_query(&expr);
-        assert_eq!(strategy, GrepStrategy::Property { property: "prio".to_string() });
+        assert_eq!(
+            strategy,
+            GrepStrategy::Property {
+                property: "prio".to_string()
+            }
+        );
     }
 
     #[test]
     fn test_analyze_property_with_value() {
         let expr = parse_query("property:prio=high").unwrap();
         let strategy = analyze_query(&expr);
-        assert_eq!(strategy, GrepStrategy::Property { property: "prio=high".to_string() });
+        assert_eq!(
+            strategy,
+            GrepStrategy::Property {
+                property: "prio=high".to_string()
+            }
+        );
     }
 
     #[test]
     fn test_analyze_or_tags() {
         let expr = parse_query("tag:foo OR tag:bar").unwrap();
         let strategy = analyze_query(&expr);
-        assert_eq!(strategy, GrepStrategy::MultiTag { tags: vec!["foo".to_string(), "bar".to_string()] });
+        assert_eq!(
+            strategy,
+            GrepStrategy::MultiTag {
+                tags: vec!["foo".to_string(), "bar".to_string()]
+            }
+        );
     }
 
     #[test]
@@ -1209,7 +1206,12 @@ use crate::task::Task;
     fn test_analyze_and_picks_tag_over_property() {
         let expr = parse_query("tag:foo AND property:prio=high").unwrap();
         let strategy = analyze_query(&expr);
-        assert_eq!(strategy, GrepStrategy::Tag { tag: "foo".to_string() });
+        assert_eq!(
+            strategy,
+            GrepStrategy::Tag {
+                tag: "foo".to_string()
+            }
+        );
     }
 
     #[test]
@@ -1236,7 +1238,9 @@ use crate::task::Task;
             strategy,
             GrepStrategy::Union {
                 strategies: vec![
-                    GrepStrategy::Tag { tag: "foo".to_string() },
+                    GrepStrategy::Tag {
+                        tag: "foo".to_string()
+                    },
                     GrepStrategy::IncludeState { states },
                 ]
             }
@@ -1254,9 +1258,15 @@ use crate::task::Task;
             strategy,
             GrepStrategy::Union {
                 strategies: vec![
-                    GrepStrategy::Property { property: "scheduled=2026-07-06".to_string() },
-                    GrepStrategy::Property { property: "scheduled=2026-07-07".to_string() },
-                    GrepStrategy::Property { property: "scheduled=2026-07-08".to_string() },
+                    GrepStrategy::Property {
+                        property: "scheduled=2026-07-06".to_string()
+                    },
+                    GrepStrategy::Property {
+                        property: "scheduled=2026-07-07".to_string()
+                    },
+                    GrepStrategy::Property {
+                        property: "scheduled=2026-07-08".to_string()
+                    },
                 ]
             }
         );
@@ -1288,13 +1298,20 @@ use crate::task::Task;
             GrepStrategy::Union {
                 strategies: vec![
                     GrepStrategy::ExcludeState { exclude },
-                    GrepStrategy::Property { property: "scheduled=2026-07-06".to_string() },
-                    GrepStrategy::Property { property: "scheduled=2026-07-07".to_string() },
+                    GrepStrategy::Property {
+                        property: "scheduled=2026-07-06".to_string()
+                    },
+                    GrepStrategy::Property {
+                        property: "scheduled=2026-07-07".to_string()
+                    },
                 ]
             }
         );
 
-        let states: Vec<String> = crate::grep::TASK_STATES.iter().map(|s| s.to_string()).collect();
+        let states: Vec<String> = crate::grep::TASK_STATES
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let regex = strategy_regex(&strategy, &states);
         assert!(regex.contains("#TODO"), "union regex must grep open states");
         for day in ["2026-07-06", "2026-07-07"] {
@@ -1319,7 +1336,9 @@ use crate::task::Task;
         let strategy = analyze_query(&expr);
         assert_eq!(
             strategy,
-            GrepStrategy::ExcludeState { exclude: HashSet::new() }
+            GrepStrategy::ExcludeState {
+                exclude: HashSet::new()
+            }
         );
     }
 
@@ -1327,7 +1346,12 @@ use crate::task::Task;
     fn test_analyze_complex_and_or() {
         let expr = parse_query("(tag:foo OR tag:bar) AND property:prio=high").unwrap();
         let strategy = analyze_query(&expr);
-        assert_eq!(strategy, GrepStrategy::MultiTag { tags: vec!["foo".to_string(), "bar".to_string()] });
+        assert_eq!(
+            strategy,
+            GrepStrategy::MultiTag {
+                tags: vec!["foo".to_string(), "bar".to_string()]
+            }
+        );
     }
 
     #[test]
@@ -1361,10 +1385,7 @@ use crate::task::Task;
         let expr = parse_query("property:scheduled=2024-01-15").unwrap();
         assert_eq!(
             expr,
-            FilterExpr::Property(
-                "scheduled".to_string(),
-                Some("2024-01-15".to_string())
-            )
+            FilterExpr::Property("scheduled".to_string(), Some("2024-01-15".to_string()))
         );
     }
 }

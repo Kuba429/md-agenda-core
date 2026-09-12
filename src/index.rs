@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::AgendaConfig;
 use crate::fs_utils::file_lines_write;
-use crate::task::{has_state, is_line_bullet, Task, ID_PROPERTY};
+use crate::task::{ID_PROPERTY, Task, has_state, is_line_bullet};
 
 /// How much an index pass changed.
 #[derive(Debug, Default, PartialEq)]
@@ -603,15 +603,19 @@ mod tests {
     #[test]
     fn nothing_changed_means_nothing_to_commit() {
         assert!(!IndexReport::default().changed());
-        assert!(IndexReport {
-            written: 1,
-            ..Default::default()
-        }
-        .changed());
-        assert!(IndexReport {
-            reassigned: 1,
-            ..Default::default()
-        }
-        .changed());
+        assert!(
+            IndexReport {
+                written: 1,
+                ..Default::default()
+            }
+            .changed()
+        );
+        assert!(
+            IndexReport {
+                reassigned: 1,
+                ..Default::default()
+            }
+            .changed()
+        );
     }
 }

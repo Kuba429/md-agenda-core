@@ -793,7 +793,10 @@ pub fn run(config: &AgendaConfig, target_filename: Option<&str>) -> Result<(), S
                         }
                     }
                     Err(e) => {
-                        errors.push(format!("Error generating backlinks for {}: {}", filename, e));
+                        errors.push(format!(
+                            "Error generating backlinks for {}: {}",
+                            filename, e
+                        ));
                     }
                 }
             }
@@ -810,7 +813,10 @@ pub fn run(config: &AgendaConfig, target_filename: Option<&str>) -> Result<(), S
                         }
                     }
                     Err(e) => {
-                        errors.push(format!("Error generating backlinks for {}: {}", filename, e));
+                        errors.push(format!(
+                            "Error generating backlinks for {}: {}",
+                            filename, e
+                        ));
                     }
                 }
             }

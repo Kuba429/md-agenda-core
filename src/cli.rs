@@ -1,12 +1,12 @@
 use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
-use crate::index::{index_task, index_vault};
 use crate::files::{
     file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
     file_content_set, files_list,
 };
-use crate::query::{analyze_query, parse_and_filter, parse_query, strategy_regex, GrepStrategy};
+use crate::index::{index_task, index_vault};
+use crate::query::{GrepStrategy, analyze_query, parse_and_filter, parse_query, strategy_regex};
 use crate::repository::MarkdownTaskRepository;
 use crate::task::task_add;
 use crate::task::task_capture;
@@ -19,15 +19,15 @@ use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
 use crate::task::tasks_filter_by_title;
 use crate::task::{
-    task_get_by_id, task_get_direct_children, task_line_set, task_set_fields, TaskFields,
-    tasks_attach_ancestors, tasks_resolve_trees, Task,
+    Task, TaskFields, task_get_by_id, task_get_direct_children, task_line_set, task_set_fields,
+    tasks_attach_ancestors, tasks_resolve_trees,
 };
 use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
 use clap::Subcommand;
 use once_cell::sync::Lazy;
 use regex::Regex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
@@ -548,7 +548,9 @@ pub(crate) fn handle_set(
     // has no subtasks" and stop being able to act on the ones it is showing.
     // One task shape for every command that returns a task.
     match task_set_fields(config, id, fields) {
-        Ok(_) => json!({"code": 200, "message": "task updated", "task": task_get_by_id(config, id)}),
+        Ok(_) => {
+            json!({"code": 200, "message": "task updated", "task": task_get_by_id(config, id)})
+        }
         Err(e) => json!({"code": 400, "error": e}),
     }
 }
@@ -829,25 +831,28 @@ pub fn get_output() -> CliOutput {
             state,
             property,
         } => handle_change(&config, task_id, state.as_deref(), property.as_ref()),
-        Commands::Backlinks { target } => {
-            match run_backlinks(&config, target.as_deref()) {
-                Ok(()) => json!({"code": 200, "message": "backlinks generated"}),
-                Err(e) => json!({"code": 400, "error": e}),
-            }
-        }
+        Commands::Backlinks { target } => match run_backlinks(&config, target.as_deref()) {
+            Ok(()) => json!({"code": 200, "message": "backlinks generated"}),
+            Err(e) => json!({"code": 400, "error": e}),
+        },
         Commands::Capture {
             title,
             target,
             state,
             property,
             tag,
-        } => handle_capture(&config, title, target.as_deref(), state.as_deref(), property, tag),
+        } => handle_capture(
+            &config,
+            title,
+            target.as_deref(),
+            state.as_deref(),
+            property,
+            tag,
+        ),
         Commands::Files {} => handle_files(&config),
         Commands::FileGet { path } => handle_file_get(&config, path),
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),
-        Commands::FileSet { path, content } => {
-            handle_file_set(&config, path, content.as_deref())
-        }
+        Commands::FileSet { path, content } => handle_file_set(&config, path, content.as_deref()),
         // Handled above, before this JSON dispatch, because their output is not
         // a `Value`.
         Commands::FilePut { .. } | Commands::FileBytes { .. } => unreachable!(),

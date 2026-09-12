@@ -31,7 +31,8 @@ static TODAY_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^today\s*([+-]\s*\d
 
 /// The format GNU `date` is asked for, and so the format its answer is checked
 /// against before it is believed.
-static RESOLVED_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$").unwrap());
+static RESOLVED_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$").unwrap());
 
 pub fn is_date_literal(expr: &str) -> bool {
     DATE_LITERAL_RE.is_match(expr)
@@ -60,7 +61,11 @@ fn to_gnu_expression(expr: &str) -> Option<String> {
     let Some(offset) = caps.get(1) else {
         return Some("today".to_string());
     };
-    let offset: String = offset.as_str().chars().filter(|c| !c.is_whitespace()).collect();
+    let offset: String = offset
+        .as_str()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     Some(format!("today {} days", offset))
 }
 
@@ -135,7 +140,10 @@ mod tests {
 
     #[test]
     fn trims_before_resolving() {
-        assert_eq!(resolve_date("  2025-09-29  "), Some("2025-09-29".to_string()));
+        assert_eq!(
+            resolve_date("  2025-09-29  "),
+            Some("2025-09-29".to_string())
+        );
     }
 
     #[test]
@@ -172,7 +180,10 @@ mod tests {
         }
         let today = resolve_date("today").unwrap();
         assert!(is_date_literal(&today), "{today} is not a date");
-        assert!(!today.contains('T'), "a bare day should carry no time: {today}");
+        assert!(
+            !today.contains('T'),
+            "a bare day should carry no time: {today}"
+        );
     }
 
     #[test]

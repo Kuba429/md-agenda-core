@@ -1,6 +1,7 @@
 use crate::config::AgendaConfig;
 use crate::fs_utils::{file_line_insert, file_lines_get, file_lines_write};
-use crate::grep::tasks_grep;
+use crate::grep::{TaskAddress, tasks_grep};
+use crate::query::GrepStrategy;
 use crate::repository::TaskRepository;
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
@@ -69,8 +70,14 @@ impl Task {
         let mut props = IndexMap::new();
         PROP_RE.find_iter(&self.raw).for_each(|m| {
             if let Some(captures) = PROP_RE.captures(m.as_str()) {
-                let key = captures.get(1).map(|c| c.as_str().to_string()).unwrap_or_default();
-                let value = captures.get(2).map(|c| c.as_str().to_string()).unwrap_or_default();
+                let key = captures
+                    .get(1)
+                    .map(|c| c.as_str().to_string())
+                    .unwrap_or_default();
+                let value = captures
+                    .get(2)
+                    .map(|c| c.as_str().to_string())
+                    .unwrap_or_default();
                 props.insert(key, value);
             }
         });
@@ -350,15 +357,16 @@ pub fn tasks_attach_ancestors(config: &AgendaConfig, mut tasks: Vec<Task>) -> Ve
 
     let matched_ids: HashSet<String> = tasks.iter().map(|t| t.id.clone()).collect();
 
-    let mut all_tasks: HashMap<String, Task> = tasks
-        .drain(..)
-        .map(|t| (t.id.clone(), t))
-        .collect();
+    let mut all_tasks: HashMap<String, Task> = tasks.drain(..).map(|t| (t.id.clone(), t)).collect();
 
     let mut to_walk: Vec<String> = all_tasks.keys().cloned().collect();
     while let Some(id) = to_walk.pop() {
-        let Some(task) = all_tasks.get(&id) else { continue };
-        let Some(parent_id) = task.parent.clone() else { continue };
+        let Some(task) = all_tasks.get(&id) else {
+            continue;
+        };
+        let Some(parent_id) = task.parent.clone() else {
+            continue;
+        };
         if all_tasks.contains_key(&parent_id) {
             continue;
         }
@@ -379,7 +387,10 @@ pub fn tasks_attach_ancestors(config: &AgendaConfig, mut tasks: Vec<Task>) -> Ve
         if let Some(ref parent_id) = task.parent
             && all_ids.contains(parent_id)
         {
-            children_map.entry(parent_id.clone()).or_default().push(task);
+            children_map
+                .entry(parent_id.clone())
+                .or_default()
+                .push(task);
             continue;
         }
         roots.push(task);
@@ -400,7 +411,9 @@ fn attach_children(
     children_map: &std::collections::HashMap<String, Vec<Task>>,
     matched_ids: &HashSet<String>,
 ) {
-    let Some(children) = children_map.get(&task.id) else { return };
+    let Some(children) = children_map.get(&task.id) else {
+        return;
+    };
     task.children = children.clone();
     for child in &mut task.children {
         if !matched_ids.contains(&child.id) && !child._ancestor {
@@ -431,7 +444,11 @@ pub fn task_filename_get(task_id: &str) -> String {
 }
 
 pub fn task_line_get(task_id: &str) -> usize {
-    task_id.split(':').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0)
+    task_id
+        .split(':')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
 }
 
 /// The file a task lives in, loaded and validated: the single entry point for
@@ -552,9 +569,7 @@ fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usiz
             return i;
         }
 
-        if is_line_bullet(line)
-            && line.chars().take_while(|c| *c == ' ').count() <= parent_indent
-        {
+        if is_line_bullet(line) && line.chars().take_while(|c| *c == ' ').count() <= parent_indent {
             return i;
         }
     }
@@ -727,17 +742,10 @@ pub fn tasks_filter_by_title(tasks: &[Task], query: &str) -> Vec<Task> {
 }
 
 pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
-    let exclude_set: HashSet<String> = HashSet::new();
-    let rg_result = tasks_grep(config, Some(&exclude_set)).unwrap_or_default();
-
-    rg_result
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.splitn(3, ':');
-            let filename = parts.next()?;
-            let line_nr = parts.next()?;
-            Some(format!("{}:{}", filename, line_nr))
-        })
+    tasks_grep(config, &GrepStrategy::All)
+        .unwrap_or_default()
+        .iter()
+        .map(TaskAddress::id)
         .collect()
 }
 
@@ -807,10 +815,7 @@ pub fn task_set_fields(
     let original_line = file.task_line();
     let task_indent = compute_line_indent(original_line);
 
-    let indent: String = original_line
-        .chars()
-        .take_while(|c| *c == ' ')
-        .collect();
+    let indent: String = original_line.chars().take_while(|c| *c == ' ').collect();
 
     let trimmed = original_line.trim_start();
     let bullet = if trimmed.starts_with("- ") {
@@ -1207,20 +1212,14 @@ mod tests {
 
     #[test]
     fn test_parse_task_body_no_body() {
-        let lines = vec![
-            "- Parent #TODO".to_string(),
-            "- Sibling #TODO".to_string(),
-        ];
+        let lines = vec!["- Parent #TODO".to_string(), "- Sibling #TODO".to_string()];
         let body = parse_task_body("test.md:1", &lines);
         assert_eq!(body, "");
     }
 
     #[test]
     fn test_parse_task_body_end_of_file() {
-        let lines = vec![
-            "- Parent #TODO".to_string(),
-            "  - Child #DONE".to_string(),
-        ];
+        let lines = vec!["- Parent #TODO".to_string(), "  - Child #DONE".to_string()];
         let body = parse_task_body("test.md:1", &lines);
         assert_eq!(body, "- Child #DONE");
     }
@@ -1356,8 +1355,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Task 2".to_string(),
@@ -1369,8 +1368,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Task 3".to_string(),
@@ -1382,8 +1381,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
         ];
 
@@ -1463,9 +1462,7 @@ mod tests {
         assert_eq!(filtered.len(), 3);
         assert!(filtered.iter().any(|t| t.title == "Task 1"));
         assert!(filtered.iter().any(|t| t.title == "Task 3 with datetime"));
-        assert!(filtered
-            .iter()
-            .any(|t| t.title == "Task 4 with date only"));
+        assert!(filtered.iter().any(|t| t.title == "Task 4 with date only"));
 
         let filtered_with_value = tasks_filter_by_property(&tasks, "scheduled", Some("2024-01-15"));
         assert_eq!(filtered_with_value.len(), 1);
@@ -1478,12 +1475,16 @@ mod tests {
         let filtered_with_datetime_value =
             tasks_filter_by_property(&tasks, "scheduled", Some("2026-04-09"));
         assert_eq!(filtered_with_datetime_value.len(), 2);
-        assert!(filtered_with_datetime_value
-            .iter()
-            .any(|t| t.title == "Task 3 with datetime"));
-        assert!(filtered_with_datetime_value
-            .iter()
-            .any(|t| t.title == "Task 4 with date only"));
+        assert!(
+            filtered_with_datetime_value
+                .iter()
+                .any(|t| t.title == "Task 3 with datetime")
+        );
+        assert!(
+            filtered_with_datetime_value
+                .iter()
+                .any(|t| t.title == "Task 4 with date only")
+        );
 
         let filtered_priority = tasks_filter_by_property(&tasks, "priority", None);
         assert_eq!(filtered_priority.len(), 1);
@@ -1506,8 +1507,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Task 2".to_string(),
@@ -1519,8 +1520,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Task 3".to_string(),
@@ -1532,8 +1533,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Task 4".to_string(),
@@ -1545,8 +1546,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
         ];
 
@@ -1558,9 +1559,11 @@ mod tests {
         let exclude_multiple: Vec<String> = vec!["DONE".to_string(), "CANCELLED".to_string()];
         let filtered2 = tasks_filter_by_states(&tasks, &exclude_multiple);
         assert_eq!(filtered2.len(), 2);
-        assert!(filtered2
-            .iter()
-            .all(|t| t.state != "DONE" && t.state != "CANCELLED"));
+        assert!(
+            filtered2
+                .iter()
+                .all(|t| t.state != "DONE" && t.state != "CANCELLED")
+        );
     }
 
     #[test]
@@ -1602,8 +1605,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
         ];
 
@@ -1628,8 +1631,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Task B".to_string(),
@@ -1641,8 +1644,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Task C".to_string(),
@@ -1654,8 +1657,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
         ];
 
@@ -1767,8 +1770,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Call mom".to_string(),
@@ -1780,8 +1783,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Buy milk".to_string(),
@@ -1793,14 +1796,18 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
         ];
 
         let filtered = tasks_filter_by_title(&tasks, "buy");
         assert_eq!(filtered.len(), 2);
-        assert!(filtered.iter().all(|t| t.title.to_lowercase().contains("buy")));
+        assert!(
+            filtered
+                .iter()
+                .all(|t| t.title.to_lowercase().contains("buy"))
+        );
 
         let filtered_case = tasks_filter_by_title(&tasks, "BUY");
         assert_eq!(filtered_case.len(), 2);
@@ -1835,8 +1842,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
             Task {
                 title: "Task with priority only".to_string(),
@@ -1861,8 +1868,8 @@ mod tests {
                 parent: None,
                 children: vec![],
                 properties: IndexMap::new(),
-            uid: None,
-            _ancestor: false,
+                uid: None,
+                _ancestor: false,
             },
         ];
 
