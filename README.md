@@ -10,7 +10,8 @@ A task is a bullet line in an ordinary markdown file:
 
 - **State** — one ALL-CAPS hashtag. The vocabulary is config, not a constant:
   ask `agenda-core states` rather than copying a list. A bullet with only
-  non-state tags is not a task, and neither is a non-bullet line carrying one.
+  non-state tags is not a task, and neither is a non-bullet line carrying one,
+  nor anything inside a fenced code block.
 - **Properties** — `@key(value)`. Typed pairs, which is what makes sorting, date
   grouping and comparison possible. A new queryable attribute should almost
   always be a property rather than a tag.

@@ -54,6 +54,13 @@ holds the mechanical workflow and outranks this file for that.
   reader knew about interior blank lines, a `--body` write drained the wrong range and left
   orphaned body lines in the file. A blank line inside a body is content; a blank only ends a body
   if no deeper-indented line follows.
+- **Every scan that reads structure from indentation must step over blank lines and code.**
+  `scan_direct_child_lines` stopped at the first blank line (indent 0), so a code block with a
+  blank line inside ended its task's subtree and every subtask below it vanished — while
+  `body_end` already knew better. Code lines also carry the snippet's indent, not the outline's,
+  and their text can look like a heading (`# comment`) or a task. `code_block::code_lines` is the
+  one definition of which lines are code; grep, index, parent, children, body, insert index and
+  child indent all read it. An unclosed fence is not a fence, so a stray one never hides tasks.
 - **The state list is config, not a constant.** `AgendaConfig` owns `states` and `done_states`;
   `grep::TASK_STATES` survives only as the default `new()` seeds from. Never read the state list
   out of a README — read the config, or ask `agenda-core states`. A copy that happens to agree

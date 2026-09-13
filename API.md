@@ -338,6 +338,10 @@ Notes on the fields, each of which has caught a client out:
   0. It is filled by `--task-id` or `--include-body`, and is `""` otherwise.
 - **`parent`** is set in list output too, by scanning back for the nearest
   less-indented task bullet.
+- **Fenced code blocks are not outline.** Their lines are never tasks, never
+  end a body or a subtree whatever their indent, and never count as headings;
+  blank lines don't end a subtree either. A fence that is never closed is not a
+  fence.
 - **`uid`** is present only on an indexed task, and is omitted entirely
   otherwise — it is not `null`.
 - A **tab counts as two spaces** when indentation is measured.
