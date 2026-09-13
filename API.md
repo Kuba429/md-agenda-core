@@ -161,6 +161,37 @@ agenda-core get --query "tag:foo AND property:bar=baz AND -tag:foo_bar"
 
 When `--query` is used, tasks are loaded without default state exclusions (DONE/CANCELLED are included). Combine with existing flags for additional AND filtering.
 
+#### Building a query from a filter
+
+Both clients turn a filter — a set of states, tags, excluded states, excluded
+tags, properties and a title — into one of these strings, and they must build the
+**same** string. The rules, in the order the groups are joined:
+
+| From | Becomes |
+|------|---------|
+| one state | `state:TODO` |
+| several states | `(state:TODO OR state:NEXT)` |
+| one tag | `tag:foo` |
+| several tags | `(tag:foo OR tag:bar)` |
+| each excluded state | `-state:DONE` |
+| each excluded tag | `-tag:foo` |
+| one value for a property key | `property:key=value` |
+| several values for one key | `(property:key=a OR property:key=b)` |
+| a key with **no** value | `property:key` — is the property there at all |
+| a title | `title:"the words"` |
+
+Groups are joined with ` AND `, in that order. A property whose key is empty, or
+whose value is written as an empty string, is **dropped** — it asks nothing, and
+emitting it produces `property:=value`, which core reads as a query for a
+property with no name. A whole query being combined with something else is
+wrapped in `(...)` first, unless it already opens and closes with one — without
+that, `tag:a OR tag:b AND property:x=1` binds the `AND` to `tag:b` alone.
+
+The clients each pin this with a table of filter → expected query
+(`web/frontend/cypress/component/FilterQuery.spec.ts`,
+`nvim/tests/filter_query.lua`), so a change on one side that the other does not
+follow fails a suite rather than being discovered.
+
 ## `add` — Add a task
 
 ```bash
