@@ -702,48 +702,63 @@ pub fn tasks_get(config: &AgendaConfig) -> Vec<Task> {
     repo.load_tasks().unwrap_or_default()
 }
 
-pub fn tasks_sort_by(tasks: &mut Vec<Task>, criteria: &[String]) {
-    if criteria.is_empty() {
-        return tasks_sort(tasks);
+/// How one criterion orders two tasks.
+///
+/// `state` compares the state as written. `tag:<name>` puts the tasks carrying
+/// that tag first, which is how a "these come first" list is expressed without a
+/// second sort flag. Anything else is a property name, compared as text — with a
+/// bare date treated as the end of its day, so `2026-01-01` sorts after
+/// `2026-01-01T09:00` rather than before it.
+fn compare_by(criterion: &str, a: &Task, b: &Task) -> std::cmp::Ordering {
+    if criterion == "state" {
+        return a.state.cmp(&b.state);
     }
 
-    tasks.sort_by(|a, b| {
-        for crit in criteria {
-            let ord = if crit == "state" {
-                a.state.cmp(&b.state)
-            } else {
-                let a_val = a.properties.get(crit);
-                let b_val = b.properties.get(crit);
-                match (a_val, b_val) {
-                    (Some(av), Some(bv)) => {
-                        let a_cmp = if av.contains('-') && !av.contains('T') {
-                            format!("{}TZZ:ZZ", av)
-                        } else {
-                            av.clone()
-                        };
-                        let b_cmp = if bv.contains('-') && !bv.contains('T') {
-                            format!("{}TZZ:ZZ", bv)
-                        } else {
-                            bv.clone()
-                        };
-                        a_cmp.cmp(&b_cmp)
-                    }
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    _ => std::cmp::Ordering::Equal,
-                }
-            };
+    if let Some(tag) = criterion.strip_prefix("tag:") {
+        let a_has = a.tags.iter().any(|t| t == tag);
+        let b_has = b.tags.iter().any(|t| t == tag);
+        // `false < true`, so comparing b to a is what puts the carriers first.
+        return b_has.cmp(&a_has);
+    }
 
-            if ord != std::cmp::Ordering::Equal {
-                return ord;
+    match (a.properties.get(criterion), b.properties.get(criterion)) {
+        (Some(left), Some(right)) => sortable_value(left).cmp(&sortable_value(right)),
+        // A task that has the property at all comes before one that does not.
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+/// A property value as it sorts. A date with no time of day is pushed to the end
+/// of its day, so "sometime on the 1st" comes after "09:00 on the 1st".
+fn sortable_value(value: &str) -> String {
+    if value.contains('-') && !value.contains('T') {
+        return format!("{}TZZ:ZZ", value);
+    }
+    value.to_string()
+}
+
+/// Sorts tasks by `criteria`, or by the vault's own default when none is given.
+///
+/// Criteria are read left to right: the first that separates two tasks decides,
+/// and tasks no criterion separates keep the order they arrived in.
+pub fn tasks_sort(config: &AgendaConfig, tasks: &mut [Task], criteria: &[String]) {
+    let criteria = if criteria.is_empty() {
+        &config.sort[..]
+    } else {
+        criteria
+    };
+
+    tasks.sort_by(|a, b| {
+        for criterion in criteria {
+            let ordering = compare_by(criterion, a, b);
+            if ordering != std::cmp::Ordering::Equal {
+                return ordering;
             }
         }
         std::cmp::Ordering::Equal
     });
-}
-
-pub fn tasks_sort(tasks: &mut Vec<Task>) {
-    tasks_sort_by(tasks, &["scheduled".to_string(), "priority".to_string()]);
 }
 
 pub fn tasks_filter_by_tag(tasks: &[Task], tag: &str) -> Vec<Task> {
@@ -1729,6 +1744,105 @@ mod tests {
         assert!(filtered.iter().all(|t| t.tags.contains(&"bug".to_string())));
     }
 
+    /// A task, as little of one as a sort test needs.
+    fn sortable(title: &str, state: &str, tags: &[&str], properties: &[(&str, &str)]) -> Task {
+        let mut props = IndexMap::new();
+        for (key, value) in properties {
+            props.insert(key.to_string(), value.to_string());
+        }
+        Task {
+            title: title.to_string(),
+            state: state.to_string(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            raw: String::new(),
+            body: String::new(),
+            id: format!("test.md:{}", title.len()),
+            parent: None,
+            children: vec![],
+            properties: props,
+            uid: None,
+            _ancestor: false,
+        }
+    }
+
+    fn titles(tasks: &[Task]) -> Vec<&str> {
+        tasks.iter().map(|t| t.title.as_str()).collect()
+    }
+
+    /// `tag:<name>` is how "these come first" is said without a second flag.
+    #[test]
+    fn test_tasks_sort_by_tag_puts_carriers_first() {
+        let mut tasks = vec![
+            sortable("plain", "TODO", &[], &[]),
+            sortable("batched", "TODO", &["batch"], &[]),
+            sortable("other", "TODO", &["urgent"], &[]),
+        ];
+
+        tasks_sort(&test_config(), &mut tasks, &["tag:batch".to_string()]);
+
+        assert_eq!(titles(&tasks), vec!["batched", "plain", "other"]);
+    }
+
+    /// A tag nobody carries separates nothing, so the order arrived in stands.
+    #[test]
+    fn test_tasks_sort_by_an_absent_tag_changes_nothing() {
+        let mut tasks = vec![
+            sortable("first", "TODO", &[], &[]),
+            sortable("second", "TODO", &["batch"], &[]),
+        ];
+
+        tasks_sort(&test_config(), &mut tasks, &["tag:nobody".to_string()]);
+
+        assert_eq!(titles(&tasks), vec!["first", "second"]);
+    }
+
+    #[test]
+    fn test_tasks_sort_falls_back_to_the_vaults_own_criteria() {
+        let mut config = test_config();
+        config.sort = vec!["tag:batch".to_string()];
+
+        let mut tasks = vec![
+            sortable("plain", "TODO", &[], &[]),
+            sortable("batched", "TODO", &["batch"], &[]),
+        ];
+
+        tasks_sort(&config, &mut tasks, &[]);
+
+        assert_eq!(titles(&tasks), vec!["batched", "plain"]);
+    }
+
+    /// The built-in default, so a vault that says nothing keeps the order it had.
+    #[test]
+    fn test_the_default_criteria_are_scheduled_then_priority() {
+        assert_eq!(test_config().sort, vec!["scheduled", "priority"]);
+    }
+
+    /// A bare date is the *end* of its day, so a task with a time that day comes
+    /// first rather than being pushed behind "sometime on the 1st".
+    #[test]
+    fn test_a_bare_date_sorts_after_a_timed_one_on_the_same_day() {
+        let mut tasks = vec![
+            sortable("all day", "TODO", &[], &[("scheduled", "2026-01-01")]),
+            sortable("at nine", "TODO", &[], &[("scheduled", "2026-01-01T09:00")]),
+        ];
+
+        tasks_sort(&test_config(), &mut tasks, &["scheduled".to_string()]);
+
+        assert_eq!(titles(&tasks), vec!["at nine", "all day"]);
+    }
+
+    #[test]
+    fn test_a_task_without_the_property_sorts_last() {
+        let mut tasks = vec![
+            sortable("none", "TODO", &[], &[]),
+            sortable("has one", "TODO", &[], &[("priority", "A")]),
+        ];
+
+        tasks_sort(&test_config(), &mut tasks, &["priority".to_string()]);
+
+        assert_eq!(titles(&tasks), vec!["has one", "none"]);
+    }
+
     #[test]
     fn test_tasks_sort_by_state() {
         let mut tasks = vec![
@@ -1773,7 +1887,7 @@ mod tests {
             },
         ];
 
-        tasks_sort_by(&mut tasks, &["state".to_string()]);
+        tasks_sort(&test_config(), &mut tasks, &["state".to_string()]);
 
         assert_eq!(tasks[0].state, "DONE");
         assert_eq!(tasks[1].state, "IN_PROGRESS");
@@ -1824,7 +1938,11 @@ mod tests {
             },
         ];
 
-        tasks_sort_by(&mut tasks, &["priority".to_string(), "state".to_string()]);
+        tasks_sort(
+            &test_config(),
+            &mut tasks,
+            &["priority".to_string(), "state".to_string()],
+        );
 
         assert_eq!(tasks[0].properties.get("priority"), Some(&"1".to_string()));
         assert_eq!(tasks[1].properties.get("priority"), Some(&"1".to_string()));
@@ -1862,7 +1980,7 @@ mod tests {
             },
         ];
 
-        tasks_sort_by(&mut tasks, &["scheduled".to_string()]);
+        tasks_sort(&test_config(), &mut tasks, &["scheduled".to_string()]);
 
         assert_eq!(tasks[0].title, "Task B");
         assert_eq!(tasks[1].title, "Task A");

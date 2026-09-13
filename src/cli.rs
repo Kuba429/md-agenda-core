@@ -18,11 +18,11 @@ use crate::task::tasks_filter_by_states;
 use crate::task::tasks_filter_by_states_included;
 use crate::task::tasks_filter_by_tag;
 use crate::task::tasks_filter_by_title;
+use crate::task::tasks_sort;
 use crate::task::{
     Task, TaskFields, task_get_by_id, task_get_direct_children, task_line_set, task_set_fields,
     tasks_attach_ancestors, tasks_resolve_trees,
 };
-use crate::task::{tasks_sort, tasks_sort_by};
 use clap::Parser;
 use clap::Subcommand;
 use once_cell::sync::Lazy;
@@ -398,6 +398,7 @@ fn handle_config(config: &AgendaConfig) -> Value {
         "defaultState": config.default_state,
         "defaultFile": config.default_file_string(),
         "captureFile": config.capture_file,
+        "sort": config.sort,
         "tabWidth": config.tab_width,
         "subtaskIndent": config.subtask_indent,
     })
@@ -466,12 +467,9 @@ fn handle_get_parent_children(
     }
 }
 
-fn sort_or_default(tasks: &mut Vec<Task>, sort: &Option<Vec<String>>) {
-    if let Some(sort_criteria) = sort {
-        tasks_sort_by(tasks, sort_criteria);
-    } else {
-        tasks_sort(tasks);
-    }
+/// Sorts by what the request asked for, or by the vault's default.
+fn sort_or_default(config: &AgendaConfig, tasks: &mut [Task], sort: &Option<Vec<String>>) {
+    tasks_sort(config, tasks, sort.as_deref().unwrap_or(&[]));
 }
 
 fn handle_query_debug(config: &AgendaConfig, query: &str) -> Value {
@@ -516,7 +514,7 @@ pub(crate) fn handle_get_filtered_tasks(
         .or_else(|_| repo.load_all_tasks(include_body))
         .unwrap_or_default();
 
-    sort_or_default(&mut tasks, sort);
+    sort_or_default(config, &mut tasks, sort);
 
     let mut tasks = match filters.apply(tasks) {
         Ok(tasks) => tasks,

@@ -28,6 +28,8 @@ struct ConfigFile {
     default_file: Option<String>,
     /// Vault-relative file `capture` targets when given no `--target`.
     capture_file: Option<String>,
+    /// What `get` sorts by when no `--sort` is given.
+    sort: Option<Vec<String>>,
     /// Indent width a task body is rendered at.
     tab_width: Option<u8>,
     /// Fallback indent step for a new subtask whose parent has no child to copy.
@@ -63,6 +65,10 @@ pub struct AgendaConfig {
     pub done_states: Vec<String>,
     /// Indent width used when rendering a task body under its task line.
     pub tab_width: u8,
+    /// What `get` sorts by when the caller names no `--sort`. Criteria are read
+    /// left to right, the first that separates two tasks wins — see
+    /// `task::tasks_sort`.
+    pub sort: Vec<String>,
     /// Fallback extra indent a new subtask gets relative to its parent bullet,
     /// used only when the parent has no existing child bullet to copy. A subtask
     /// added under a parent that already has children matches their indentation
@@ -103,6 +109,7 @@ impl AgendaConfig {
                 "CANCELLED".to_string(),
                 "ARCHIVED".to_string(),
             ],
+            sort: vec!["scheduled".to_string(), "priority".to_string()],
             tab_width: 4,
             subtask_indent: 2,
         }
@@ -166,6 +173,9 @@ impl AgendaConfig {
         }
         if let Some(capture) = file.capture_file {
             self.capture_file = relative_path(&capture)?.to_string();
+        }
+        if let Some(sort) = file.sort {
+            self.sort = sort;
         }
         if let Some(width) = file.tab_width {
             self.tab_width = width;

@@ -134,6 +134,18 @@ holds the mechanical workflow and outranks this file for that.
 - **`agenda-core config` answers what a run is actually using.** The one question a config file that
   appears to do nothing raises, and it should not need a debugger.
 
+## Sorting
+
+- **One function, and the vault's `sort` is the default.** `tasks_sort_by` and `tasks_sort` were
+  the same sort with and without criteria, and the no-criteria one had `scheduled`/`priority`
+  hardcoded. Now `tasks_sort(config, tasks, criteria)` — empty criteria means the vault's.
+- **`tag:<name>` sorts the carriers first.** How "these come first" is said without inventing a
+  second flag, and the reason `compare_by` is a named function rather than a closure in the middle
+  of the comparator.
+- **A bare date is the *end* of its day** (`sortable_value` appends `TZZ:ZZ`), so a task at 09:00
+  comes before one scheduled for "sometime that day" rather than after it. A task without the
+  property at all sorts last.
+
 ## Rust housekeeping
 
 - **`pub const X: Lazy<Regex>` is a trap** — `const` inlines the `Lazy` at every use site, so the

@@ -31,6 +31,7 @@ default for everything it does not mention.
   "defaultState": "OPEN",
   "defaultFile": "agenda.md",
   "captureFile": "inbox.md",
+  "sort": ["scheduled", "priority"],
   "tabWidth": 4,
   "subtaskIndent": 2
 }
@@ -44,6 +45,7 @@ default for everything it does not mention.
 | `defaultFile` | `agenda.md` | Vault-relative file `add` appends top-level tasks to. |
 | `captureFile` | `capture.md` | Vault-relative file `capture` targets with no `--target`. |
 | `tabWidth` | `4` | Indent a task body is rendered at. |
+| `sort` | `["scheduled", "priority"]` | What `get` sorts by with no `--sort` — see [Sort criteria](#sort-criteria). |
 | `subtaskIndent` | `2` | Fallback indent step for a new subtask whose parent has no child to copy. |
 
 **A file that cannot be read is an error, not a silent fallback.** An unknown key
@@ -105,7 +107,7 @@ agenda-core get [FLAGS]
 | `--title <TEXT>` | Filter by title (case-insensitive substring match) |
 | `--state <STATE>...` | Include only these states |
 | `--exclude-state <STATE>...` | Exclude these states |
-| `--sort <CRITERIA>...` | Sort by criteria (`state`, `scheduled`, `priority`, etc.) |
+| `--sort <CRITERIA>...` | Sort by criteria, left to right — see below. Omitted, the vault's own `sort` is used. |
 | `--include-children` | Include all children of matched tasks: the full recursive subtree, deduplicated (a child is removed from the root level). Children are **not** filtered — every one comes along, whatever its state or tags. |
 | `--include-ancestors` | Walk each matched task's parent chain to the root and return a tree: ancestors become the root tasks, with the matched tasks nested in their `children` |
 | `--include-body` | Populate each task's `body` (otherwise `""` on filtered gets) |
@@ -133,6 +135,24 @@ agenda-core get --parent "agenda.md:5" --tag bug             # children with tag
 **There is no `--group` flag.** Grouping is the client's: each groups its own way,
 and a second rule here could only drift from theirs. Sorting stays (`--sort`),
 because sorting is a property of the answer rather than of the presentation.
+
+#### Sort criteria
+
+Read left to right: the first criterion that separates two tasks decides, and
+tasks no criterion separates keep the order they arrived in (file name, then line).
+
+| Criterion | Orders by |
+|-----------|-----------|
+| `state` | the state as written |
+| `tag:<name>` | the tasks carrying that tag first — "these come first", with no second flag |
+| anything else | that property's value, as text |
+
+A task that does not carry the property at all sorts **after** one that does. A
+date with no time of day is treated as the end of its day, so `2026-01-01` comes
+after `2026-01-01T09:00` rather than before it.
+
+With no `--sort`, the vault's `sort` key decides (`scheduled`, then `priority`,
+unless `.agenda/config.json` says otherwise).
 
 ### `--query` DSL Syntax
 

@@ -27,13 +27,6 @@ learning goes to `LOG.md`.
       or what breaks if the code changes. Keep only load-bearing tests. Same for this vault's own
       `LOG.md` and `TODO.md`. A file at a time, suites green between.
 
-- #TODO make `tasks_sort`'s default criteria config-driven @effort(medium) @priority(C)
-    - `scheduled`, `priority` are hardcoded in `task.rs`. Blocked on `tasks_sort` not taking a
-      config parameter — the signature ripples into tests and callers.
-    - **The config half is no longer the obstacle** (2026-09-13): `.agenda/config.json` exists and
-      a `sort` key has somewhere to live. What is left is the signature.
-    - Also make it possible to sort by tag: tasks carrying it come before those that don't.
-
 - #TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
     - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
       `task_filename_get`/`task_line_get`. It is an *address*, not an identity: inserting a line
@@ -53,6 +46,17 @@ learning goes to `LOG.md`.
       on why they are not equivalent.
 
 ## AI Suggestions — pending
+
+- #TODO `sort` by state is alphabetical, not the cycle order @effort(low) @priority(C)
+    - `compare_by` compares `a.state.cmp(&b.state)`, so `--sort state` gives ARCHIVED, CANCELLED,
+      DELEGATED, DONE, IN_PROGRESS, LATER, NEXT, TODO, WAIT. Nobody wants that order; the cycle
+      order (`config.states`) is what "sort by state" reads as, and the config now has it in hand.
+    - `test_tasks_sort_by_state` pins the alphabetical answer, but it reads as written-to-match
+      rather than written-to-pin: the name says "sort by state" and nothing says why DONE comes
+      before TODO.
+    - **Left alone deliberately** — it reorders every view that sorts by state in both clients
+      (nvim's bundled views all do, `sort = { "priority", "state", "scheduled" }`), so it is a
+      visible change to make on purpose rather than as a side effect of making the default config.
 
 - #TODO two files with the same stem in different directories collide in the backlink index
   @effort(medium) @priority(C)
