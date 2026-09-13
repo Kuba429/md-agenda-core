@@ -5,6 +5,7 @@ use std::process::Command;
 use rayon::prelude::*;
 use regex::Regex;
 
+use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::split_lines_lossy;
 use crate::query::{GrepStrategy, strategy_regex};
@@ -212,8 +213,8 @@ fn candidate_matches(
 /// The task lines a pattern finds, as addresses.
 ///
 /// Collects the candidate matches from the source, drops the ones inside a
-/// backlinks section (generated text, not the user's tasks), and applies the
-/// line check.
+/// backlinks section (generated text, not the user's tasks) or a fenced code
+/// block (a snippet showing a task, not a task), and applies the line check.
 fn grep_task_lines(
     config: &AgendaConfig,
     pattern: &str,
@@ -226,12 +227,15 @@ fn grep_task_lines(
         .par_iter()
         .map(|(filename, matches)| {
             let file_content = config.source.read_string(filename);
-            let backlink_start_line = file_content.as_ref().and_then(|content| {
-                content
-                    .lines()
-                    .position(|l| l.contains(BACKLINKS_START_MARKER))
-                    .map(|index| index + 1)
-            });
+            let lines: Vec<&str> = match &file_content {
+                Some(content) => content.lines().collect(),
+                None => Vec::new(),
+            };
+            let code = code_lines(&lines);
+            let backlink_start_line = lines
+                .iter()
+                .position(|l| l.contains(BACKLINKS_START_MARKER))
+                .map(|index| index + 1);
 
             matches
                 .iter()
@@ -240,9 +244,12 @@ fn grep_task_lines(
                         return None;
                     }
 
-                    let line = file_content
-                        .as_ref()
-                        .and_then(|c| c.lines().nth(*line_nr - 1));
+                    let index = *line_nr - 1;
+                    if code.get(index).copied().unwrap_or(false) {
+                        return None;
+                    }
+
+                    let line = lines.get(index).copied();
                     if !line_check_passes(check, line, &config.states) {
                         return None;
                     }
@@ -594,6 +601,29 @@ mod tests {
         assert_eq!(
             ids(&vault.config(), &strategy),
             vec!["test.md:3".to_string(), "test.md:5".to_string()]
+        );
+    }
+
+    /// A snippet in a code block can show what a task looks like without being
+    /// one — flush left, indented, or with its fence opened on a bullet.
+    #[test]
+    fn test_tasks_grep_skips_task_lines_inside_code_blocks() {
+        let content = "- #TODO real\n  - ```md\n- #TODO example\n    - #DONE nested example\n    ```\n  - #TODO after\n";
+        let vault = Vault::new("test_vault_code_block", &[("test.md", content)]);
+
+        assert_eq!(
+            ids(&vault.config(), &GrepStrategy::All),
+            vec!["test.md:1".to_string(), "test.md:6".to_string()]
+        );
+
+        let handed_in = AgendaConfig::from_content(
+            [("test.md".to_string(), content.to_string())]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(
+            ids(&handed_in, &GrepStrategy::All),
+            vec!["test.md:1".to_string(), "test.md:6".to_string()]
         );
     }
 

@@ -1,3 +1,4 @@
+use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::{file_line_insert, file_lines_get, file_lines_write};
 use crate::grep::{TaskAddress, tasks_grep};
@@ -184,7 +185,8 @@ pub fn compute_parent(
     }
 
     let current_line = &file_lines[line_nr - 1];
-    if !is_line_bullet(current_line) {
+    let code = code_lines(file_lines);
+    if code[line_nr - 1] || !is_line_bullet(current_line) {
         return None;
     }
 
@@ -192,6 +194,9 @@ pub fn compute_parent(
     let mut search_indent = current_indent;
 
     for i in (0..(line_nr - 1)).rev() {
+        if code[i] {
+            continue;
+        }
         let line = &file_lines[i];
 
         if is_line_heading(line) {
@@ -242,22 +247,24 @@ pub fn compute_line_indent(line: &str) -> usize {
 ///
 /// A blank line does not end a body — a body may be paragraphed — but only if
 /// indented content follows it. Trailing blank lines belong to the file, not
-/// the task, so they are excluded. Both the reader (`parse_task_body`) and the
-/// writer (`task_set_fields`) must agree on this or a `--body` write would
-/// leave orphaned lines behind.
+/// the task, so they are excluded. A line inside a fenced code block is content
+/// whatever its indent: a snippet pasted flush left is still the task's. Both
+/// the reader (`parse_task_body`) and the writer (`task_set_fields`) must agree
+/// on this or a `--body` write would leave orphaned lines behind.
 pub fn body_end(file_lines: &[String], body_start: usize, task_indent: usize) -> usize {
+    let code = code_lines(file_lines);
     let mut end = body_start;
     let mut i = body_start;
 
     while i < file_lines.len() {
         let line = &file_lines[i];
 
-        if line.trim().is_empty() {
+        if !code[i] && line.trim().is_empty() {
             i += 1;
             continue;
         }
 
-        if compute_line_indent(line) <= task_indent {
+        if !code[i] && compute_line_indent(line) <= task_indent {
             break;
         }
 
@@ -284,11 +291,14 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
         return String::new();
     }
 
-    // Blank lines carry no indent and must not drag the dedent down to zero.
+    // Blank lines carry no indent, and code can sit flush left: neither may drag
+    // the dedent down to zero.
+    let code = &code_lines(file_lines)[line_nr..end];
     let min_indent = raw_lines
         .iter()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| compute_line_indent(line))
+        .zip(code)
+        .filter(|(line, is_code)| !**is_code && !line.trim().is_empty())
+        .map(|(line, _)| compute_line_indent(line))
         .min()
         .unwrap_or(0);
 
@@ -297,10 +307,9 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
         .map(|line| {
             if line.trim().is_empty() {
                 String::new()
-            } else if min_indent > 0 && line.len() >= min_indent {
-                line[min_indent..].to_string()
             } else {
-                line.clone()
+                let leading = line.len() - line.trim_start().len();
+                line[min_indent.min(leading)..].to_string()
             }
         })
         .collect::<Vec<_>>()
@@ -547,6 +556,13 @@ fn task_line_render<'a>(
     line
 }
 
+/// Whether a line's indentation says anything about the outline. A blank line
+/// has no indentation to read, and a line inside a code block has the
+/// snippet's; both belong to whatever subtree they sit in.
+fn shapes_outline(lines: &[String], code: &[bool], i: usize) -> bool {
+    !code[i] && !lines[i].trim().is_empty()
+}
+
 /// Returns the 0-based line indexes of the direct child tasks of the task at
 /// `parent_line_nr` (1-based): bullet task lines one nesting level deeper,
 /// skipping over each child's own subtree.
@@ -556,10 +572,16 @@ fn scan_direct_child_lines(
     parent_line_nr: usize,
 ) -> Vec<usize> {
     let parent_indent = compute_line_indent(&lines[parent_line_nr - 1]);
+    let code = code_lines(lines);
     let mut child_indexes = Vec::new();
     let mut i = parent_line_nr; // 0-based index of the line after the parent
 
     while i < lines.len() {
+        if !shapes_outline(lines, &code, i) {
+            i += 1;
+            continue;
+        }
+
         let line = &lines[i];
         let line_indent = compute_line_indent(line);
 
@@ -573,7 +595,10 @@ fn scan_direct_child_lines(
             // skip past this child's subtree
             let child_indent = line_indent;
             i += 1;
-            while i < lines.len() && compute_line_indent(&lines[i]) > child_indent {
+            while i < lines.len()
+                && (!shapes_outline(lines, &code, i)
+                    || compute_line_indent(&lines[i]) > child_indent)
+            {
                 i += 1;
             }
         } else {
@@ -588,7 +613,11 @@ fn scan_direct_child_lines(
 /// should be inserted: at the end of the parent's block, before the next
 /// heading or before the next bullet at the parent's level or shallower.
 fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usize) -> usize {
+    let code = code_lines(lines);
     for i in (parent_idx + 1)..lines.len() {
+        if code[i] {
+            continue;
+        }
         let line = &lines[i];
 
         if line.trim_start().starts_with('#') {
@@ -614,8 +643,9 @@ fn child_indent(
     parent_indent: usize,
     config: &AgendaConfig,
 ) -> usize {
-    for line in lines.iter().skip(parent_idx + 1) {
-        if line.trim().is_empty() {
+    let code = code_lines(lines);
+    for (i, line) in lines.iter().enumerate().skip(parent_idx + 1) {
+        if !shapes_outline(lines, &code, i) {
             continue;
         }
         let indent = compute_line_indent(line);
@@ -1964,5 +1994,83 @@ mod tests {
         let filtered_and = tasks_filter_by_property(&filtered_and, "priority", Some("high"));
         assert_eq!(filtered_and.len(), 1);
         assert_eq!(filtered_and[0].title, "Task with bug and priority");
+    }
+
+    fn lines_of(text: &str) -> Vec<String> {
+        text.split('\n').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn test_scan_direct_children_steps_over_blank_lines() {
+        let lines = lines_of("- #TODO parent\n  - #TODO a\n\n  - #TODO b\n\n\n  - #TODO c\n- #TODO sibling");
+        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 1), vec![1, 3, 6]);
+    }
+
+    #[test]
+    fn test_scan_direct_children_steps_over_a_blank_line_inside_a_child() {
+        let lines = lines_of("- #TODO parent\n  - #TODO a\n    - #TODO a1\n\n    - #TODO a2\n  - #TODO b");
+        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 1), vec![1, 5]);
+        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 2), vec![2, 4]);
+    }
+
+    #[test]
+    fn test_scan_direct_children_steps_over_code_blocks() {
+        let lines = lines_of(
+            "- #TODO parent\n  - #TODO a\n    - ```\n\n- #TODO flush left code\n# comment\n      ```\n  - #TODO b\n  ```\n  - #TODO fake\n  ```\n  - #TODO c",
+        );
+        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 1), vec![1, 7, 11]);
+        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 2), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn test_compute_parent_steps_over_code_that_looks_like_a_heading() {
+        let lines = lines_of("- #TODO parent\n  ```\n# not a heading\n- #TODO not a task\n  ```\n  - #TODO child");
+        assert_eq!(
+            compute_parent(&test_config(), "f.md:6", &lines),
+            Some("f.md:1".to_string())
+        );
+    }
+
+    #[test]
+    fn test_compute_parent_of_a_line_inside_code_is_none() {
+        let lines = lines_of("- #TODO parent\n  ```\n  - #TODO example\n  ```");
+        assert_eq!(compute_parent(&test_config(), "f.md:3", &lines), None);
+    }
+
+    #[test]
+    fn test_body_end_includes_code_whatever_its_indent() {
+        let lines = lines_of("- #TODO task\n  ```\nflush left\n\n  ```\n  - #TODO child\n- #TODO next");
+        assert_eq!(body_end(&lines, 1, 0), 6);
+    }
+
+    #[test]
+    fn test_parse_task_body_keeps_a_code_block_with_blank_lines() {
+        let lines = lines_of("- #TODO task\n  - ```ts\n    const a = 1;\n\n    ```\n  - #TODO child\n- #TODO next");
+        assert_eq!(
+            parse_task_body("f.md:1", &lines),
+            "- ```ts\n  const a = 1;\n\n  ```\n- #TODO child"
+        );
+    }
+
+    #[test]
+    fn test_parse_task_body_dedent_ignores_flush_left_code() {
+        let lines = lines_of("- #TODO task\n    ```\nflush left\n      deeper\n    ```\n    - #TODO child");
+        assert_eq!(
+            parse_task_body("f.md:1", &lines),
+            "```\nflush left\n  deeper\n```\n- #TODO child"
+        );
+    }
+
+    #[test]
+    fn test_child_indent_skips_bullets_inside_code() {
+        let config = test_config();
+        let lines = lines_of("- #TODO parent\n    ```\n        - fake bullet\n    ```\n    - #TODO real child");
+        assert_eq!(child_indent(&lines, 0, 0, &config), 4);
+    }
+
+    #[test]
+    fn test_subtask_insert_index_skips_code() {
+        let lines = lines_of("- #TODO parent\n  - #TODO child\n    ```\n# comment\n- bullet\n    ```\n- #TODO sibling");
+        assert_eq!(subtask_insert_index(&lines, 0, 0), 6);
     }
 }

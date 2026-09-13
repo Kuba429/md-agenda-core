@@ -1,5 +1,6 @@
 pub mod backlinks;
 pub mod cli;
+pub mod code_block;
 pub mod config;
 pub mod date;
 pub mod files;

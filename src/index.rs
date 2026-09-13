@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::AgendaConfig;
 use crate::fs_utils::file_lines_write;
+use crate::code_block::code_lines;
 use crate::task::{ID_PROPERTY, Task, has_state, is_line_bullet};
 
 /// How much an index pass changed.
@@ -222,11 +223,12 @@ fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
         let Some(lines) = config.source.read_lines(&filename) else {
             continue;
         };
-        for line in lines {
-            if !is_task_line(config, &line) {
+        let code = code_lines(&lines);
+        for (line, is_code) in lines.iter().zip(code) {
+            if is_code || !is_task_line(config, line) {
                 continue;
             }
-            if let Some(uid) = Task::from_string(config, &line, "").uid {
+            if let Some(uid) = Task::from_string(config, line, "").uid {
                 taken.insert(uid);
             }
         }
@@ -328,7 +330,7 @@ pub fn index_task(config: &AgendaConfig, address: &str) -> Result<TaskIndexRepor
     let Some(line) = lines.get(index) else {
         return Err(format!("No task at {}", address));
     };
-    if !is_task_line(config, line) {
+    if code_lines(&lines)[index] || !is_task_line(config, line) {
         return Err(format!("No task at {}", address));
     }
 
@@ -398,8 +400,9 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
     let mut needs_id: Vec<(usize, usize)> = Vec::new();
 
     for (file_index, (_, lines)) in files.iter().enumerate() {
+        let code = code_lines(lines);
         for (line_index, line) in lines.iter().enumerate() {
-            if !is_task_line(config, line) {
+            if code[line_index] || !is_task_line(config, line) {
                 continue;
             }
             report.tasks += 1;

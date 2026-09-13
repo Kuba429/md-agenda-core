@@ -1546,6 +1546,13 @@ mod input_source {
             "include-body",
             "body-blank-lines",
             "include-children-nested",
+            "children-blank-lines",
+            "children-code-block-peer",
+            "children-code-block-in-subtask",
+            "children-code-block-deep",
+            "code-block-not-tasks",
+            "code-block-fences",
+            "code-block-mutations",
         ] {
             let from_dir = AgendaConfig::new(vault_path(scenario));
             let from_content = AgendaConfig::from_content(scenario_content(scenario));
@@ -2086,5 +2093,505 @@ mod capture_ids {
         task_add(&config, "beta", None).unwrap();
 
         assert!(uid_of(&config, "beta").is_some());
+    }
+}
+
+/// Reading an outline back out of a scenario: the tasks the grep finds, and the
+/// trees the CLI builds from them.
+#[cfg(test)]
+mod outline {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::repository::MarkdownTaskRepository;
+    use crate::task::{Task, task_get_by_id, tasks_resolve_trees};
+
+    pub fn config(scenario: &str) -> AgendaConfig {
+        AgendaConfig::new(vault_path(scenario))
+    }
+
+    /// Every task in the scenario, flat, with parents — what `get` answers.
+    pub fn tasks(scenario: &str) -> Vec<Task> {
+        MarkdownTaskRepository::new(config(scenario))
+            .load_all_tasks(false)
+            .unwrap()
+    }
+
+    pub fn titles(tasks: &[Task]) -> Vec<&str> {
+        tasks.iter().map(|task| task.title.as_str()).collect()
+    }
+
+    fn id_of(scenario: &str, title: &str) -> String {
+        tasks(scenario)
+            .into_iter()
+            .find(|task| task.title == title)
+            .unwrap_or_else(|| panic!("no task titled {:?} in {}", title, scenario))
+            .id
+    }
+
+    /// One task with its subtree and body — what `get --task-id` answers, and
+    /// what the kanban's hover preview counts subtasks from.
+    pub fn tree(scenario: &str, title: &str) -> Task {
+        task_get_by_id(&config(scenario), &id_of(scenario, title))
+    }
+
+    pub fn child_titles(scenario: &str, title: &str) -> Vec<String> {
+        tree(scenario, title)
+            .children
+            .into_iter()
+            .map(|child| child.title)
+            .collect()
+    }
+
+    /// The title of a task's parent, as the flat listing reports it.
+    pub fn parent_title(scenario: &str, title: &str) -> Option<String> {
+        let all = tasks(scenario);
+        let parent_id = all.iter().find(|task| task.title == title)?.parent.clone()?;
+        all.into_iter()
+            .find(|task| task.id == parent_id)
+            .map(|task| task.title)
+    }
+
+    /// The forest `get --include-children` answers.
+    pub fn forest(scenario: &str) -> Vec<Task> {
+        tasks_resolve_trees(&config(scenario), tasks(scenario))
+    }
+}
+
+#[cfg(test)]
+mod children_blank_lines {
+    use super::outline::*;
+
+    const SCENARIO: &str = "children-blank-lines";
+
+    #[test]
+    fn blank_lines_between_subtasks_do_not_end_the_subtree() {
+        assert_eq!(
+            child_titles(SCENARIO, "plan the garden"),
+            vec!["buy seeds", "dig the beds", "fence the plot"]
+        );
+    }
+
+    #[test]
+    fn a_blank_line_between_nested_subtasks_does_not_end_their_subtree() {
+        assert_eq!(
+            child_titles(SCENARIO, "fence the plot"),
+            vec!["measure the fence", "buy posts"]
+        );
+        assert_eq!(
+            parent_title(SCENARIO, "buy posts").as_deref(),
+            Some("fence the plot")
+        );
+    }
+
+    #[test]
+    fn a_task_at_the_parents_indent_is_not_a_child() {
+        let forest = forest(SCENARIO);
+        assert_eq!(titles(&forest), vec!["plan the garden", "water the lawn"]);
+        assert_eq!(parent_title(SCENARIO, "water the lawn"), None);
+    }
+}
+
+#[cfg(test)]
+mod children_code_block_peer {
+    use super::outline::*;
+    use crate::task::task_get_direct_children;
+
+    const SCENARIO: &str = "children-code-block-peer";
+
+    #[test]
+    fn code_blocks_between_subtasks_do_not_end_the_subtree() {
+        assert_eq!(
+            child_titles(SCENARIO, "migrate the blog"),
+            vec!["export old posts", "rewrite permalinks", "redirect old urls"]
+        );
+
+        let direct = task_get_direct_children(&config(SCENARIO), "file.md:1");
+        assert_eq!(
+            titles(&direct),
+            vec!["export old posts", "rewrite permalinks", "redirect old urls"]
+        );
+    }
+
+    #[test]
+    fn every_subtask_after_a_code_block_keeps_its_parent() {
+        for title in ["export old posts", "rewrite permalinks", "redirect old urls"] {
+            assert_eq!(
+                parent_title(SCENARIO, title).as_deref(),
+                Some("migrate the blog"),
+                "{}",
+                title
+            );
+        }
+    }
+
+    #[test]
+    fn the_body_carries_both_code_blocks_whole() {
+        assert_eq!(
+            tree(SCENARIO, "migrate the blog").body,
+            "* #DONE export old posts\n\
+             * ```sh\n  rsync -a old/ new/\n\n  echo done\n  ```\n\
+             * #TODO rewrite permalinks\n\
+             ```yaml\npermalink: /:year/:slug/\n\n```\n\
+             * #TODO redirect old urls"
+        );
+    }
+
+    #[test]
+    fn the_task_after_the_subtree_is_a_root() {
+        assert_eq!(
+            titles(&forest(SCENARIO)),
+            vec!["migrate the blog", "announce the move"]
+        );
+        assert_eq!(parent_title(SCENARIO, "announce the move"), None);
+    }
+}
+
+#[cfg(test)]
+mod children_code_block_in_subtask {
+    use super::outline::*;
+
+    const SCENARIO: &str = "children-code-block-in-subtask";
+
+    #[test]
+    fn a_code_block_under_a_subtask_does_not_hide_its_peers() {
+        assert_eq!(
+            child_titles(SCENARIO, "set up the build"),
+            vec!["write the config", "add a watch script", "wire up CI"]
+        );
+    }
+
+    #[test]
+    fn the_subtask_keeps_its_code_block_as_body() {
+        let task = tree(SCENARIO, "write the config");
+        assert!(task.children.is_empty());
+        assert_eq!(
+            task.body,
+            "- ```ts\n  export default {\n    entry: \"src/main.ts\",\n\n  };\n  ```"
+        );
+    }
+
+    #[test]
+    fn a_task_after_a_code_block_under_a_plain_bullet_is_found() {
+        assert_eq!(
+            child_titles(SCENARIO, "add a watch script"),
+            vec!["ask about hot reload"]
+        );
+        assert_eq!(
+            parent_title(SCENARIO, "ask about hot reload").as_deref(),
+            Some("add a watch script")
+        );
+    }
+
+    #[test]
+    fn the_whole_forest_is_two_roots() {
+        let forest = forest(SCENARIO);
+        assert_eq!(titles(&forest), vec!["set up the build", "ship it"]);
+        assert!(forest[1].children.is_empty());
+        assert_eq!(forest[0].children[1].children[0].title, "ask about hot reload");
+    }
+}
+
+#[cfg(test)]
+mod children_code_block_deep {
+    use super::outline::*;
+    use crate::task::tasks_attach_ancestors;
+
+    const SCENARIO: &str = "children-code-block-deep";
+
+    #[test]
+    fn code_blocks_deep_in_a_subtree_do_not_hide_the_subtasks_after_them() {
+        assert_eq!(
+            child_titles(SCENARIO, "rebuild the kitchen"),
+            vec![
+                "order cabinets",
+                "pick the tiles",
+                "paint the walls",
+                "hire a plumber",
+                "install lights"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_subtask_after_two_code_blocks_four_bullets_deep_is_found() {
+        assert_eq!(
+            child_titles(SCENARIO, "order cabinets"),
+            vec!["confirm the measurements"]
+        );
+        assert_eq!(
+            parent_title(SCENARIO, "confirm the measurements").as_deref(),
+            Some("order cabinets")
+        );
+    }
+
+    #[test]
+    fn the_hierarchy_holds_through_code_blocks_at_every_level() {
+        let root = tree(SCENARIO, "rebuild the kitchen");
+        let tiles = &root.children[1];
+        assert_eq!(tiles.title, "pick the tiles");
+        assert_eq!(tiles.children.len(), 1);
+        assert_eq!(tiles.children[0].title, "order tile samples");
+        assert_eq!(tiles.children[0].children.len(), 1);
+        assert_eq!(tiles.children[0].children[0].title, "compare samples");
+    }
+
+    #[test]
+    fn leaf_subtasks_have_no_children() {
+        for title in ["paint the walls", "hire a plumber", "install lights", "clean up"] {
+            assert!(child_titles(SCENARIO, title).is_empty(), "{}", title);
+        }
+    }
+
+    #[test]
+    fn a_heading_inside_a_code_block_does_not_cut_off_the_parent() {
+        assert_eq!(
+            parent_title(SCENARIO, "install lights").as_deref(),
+            Some("rebuild the kitchen")
+        );
+
+        let matched: Vec<_> = tasks(SCENARIO)
+            .into_iter()
+            .filter(|task| task.title == "install lights")
+            .collect();
+        let roots = tasks_attach_ancestors(&config(SCENARIO), matched);
+        assert_eq!(titles(&roots), vec!["rebuild the kitchen"]);
+        assert_eq!(titles(&roots[0].children), vec!["install lights"]);
+    }
+
+    #[test]
+    fn a_task_line_inside_a_code_block_is_not_a_task() {
+        assert_eq!(
+            titles(&tasks(SCENARIO)),
+            vec![
+                "rebuild the kitchen",
+                "order cabinets",
+                "confirm the measurements",
+                "pick the tiles",
+                "order tile samples",
+                "compare samples",
+                "paint the walls",
+                "hire a plumber",
+                "install lights",
+                "clean up"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_whole_forest_is_two_roots() {
+        assert_eq!(
+            titles(&forest(SCENARIO)),
+            vec!["rebuild the kitchen", "clean up"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod code_block_not_tasks {
+    use super::outline::*;
+
+    const SCENARIO: &str = "code-block-not-tasks";
+
+    #[test]
+    fn task_lines_inside_a_code_block_are_not_found() {
+        assert_eq!(
+            titles(&tasks(SCENARIO)),
+            vec!["document the syntax", "real subtask after code", "tidy up"]
+        );
+    }
+
+    #[test]
+    fn flush_left_code_does_not_end_the_subtree() {
+        assert_eq!(
+            child_titles(SCENARIO, "document the syntax"),
+            vec!["real subtask after code"]
+        );
+    }
+
+    #[test]
+    fn a_heading_inside_code_does_not_cut_off_the_parent() {
+        assert_eq!(
+            parent_title(SCENARIO, "real subtask after code").as_deref(),
+            Some("document the syntax")
+        );
+        assert_eq!(parent_title(SCENARIO, "tidy up"), None);
+    }
+}
+
+#[cfg(test)]
+mod code_block_fences {
+    use super::outline::*;
+
+    const SCENARIO: &str = "code-block-fences";
+
+    #[test]
+    fn every_fence_variant_closes_where_it_should() {
+        assert_eq!(
+            child_titles(SCENARIO, "fence variants"),
+            vec![
+                "tilde fence",
+                "four backticks",
+                "tilde does not close backticks",
+                "uneven fences",
+                "after uneven fences"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unclosed_fence_hides_nothing() {
+        assert_eq!(
+            child_titles(SCENARIO, "unclosed fence owner"),
+            vec!["seen despite the unclosed fence"]
+        );
+    }
+
+    #[test]
+    fn no_task_looking_line_inside_a_fence_is_a_task() {
+        assert_eq!(
+            titles(&tasks(SCENARIO)),
+            vec![
+                "fence variants",
+                "tilde fence",
+                "four backticks",
+                "tilde does not close backticks",
+                "uneven fences",
+                "after uneven fences",
+                "unclosed fence owner",
+                "seen despite the unclosed fence"
+            ]
+        );
+    }
+}
+
+/// Writes around code blocks, each against a copy of the scenario so the
+/// test-vault itself is never changed.
+#[cfg(test)]
+mod code_block_mutations {
+    use super::outline::*;
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::index::{index_task, index_vault};
+    use crate::task::{TaskFields, task_add, task_capture, task_get_by_id, task_set_fields};
+    use std::collections::HashMap;
+    use tempfile::TempDir;
+
+    const SCENARIO: &str = "code-block-mutations";
+
+    fn copy() -> (TempDir, AgendaConfig) {
+        let dir = TempDir::new().unwrap();
+        std::fs::copy(
+            vault_path(SCENARIO).join("file.md"),
+            dir.path().join("file.md"),
+        )
+        .unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        (dir, config)
+    }
+
+    fn lines(dir: &TempDir) -> Vec<String> {
+        std::fs::read_to_string(dir.path().join("file.md"))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn original() -> Vec<String> {
+        std::fs::read_to_string(vault_path(SCENARIO).join("file.md"))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn an_added_subtask_lands_after_the_code_block() {
+        let (dir, config) = copy();
+
+        task_add(&config, "new child", Some("file.md:1")).unwrap();
+
+        let after = lines(&dir);
+        let before = original();
+        assert_eq!(after[..7], before[..7], "the code block is untouched");
+        assert_eq!(after[7], "  * #TODO new child");
+        assert_eq!(after[8..], before[7..]);
+
+        let parent = task_get_by_id(&config, "file.md:1");
+        let children: Vec<&str> = parent.children.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(children, vec!["existing child", "new child"]);
+    }
+
+    #[test]
+    fn a_captured_subtask_is_indented_like_the_real_child_not_the_code() {
+        let (dir, config) = copy();
+
+        let id = task_capture(
+            &config,
+            "captured child",
+            "file.md:8",
+            None,
+            &HashMap::new(),
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(id, "file.md:13");
+        assert_eq!(lines(&dir)[12], "    * #TODO captured child");
+
+        let parent = task_get_by_id(&config, "file.md:8");
+        let children: Vec<&str> = parent.children.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(children, vec!["real child", "captured child"]);
+    }
+
+    #[test]
+    fn the_body_is_the_whole_code_block_and_the_subtask_after_it() {
+        let task = tree(SCENARIO, "task with a code body");
+        assert_eq!(
+            task.body,
+            "```js\nconst flush = true;\n\n```\n- #TODO subtask under the code body"
+        );
+        assert_eq!(task.children.len(), 1);
+    }
+
+    #[test]
+    fn replacing_the_body_leaves_no_line_of_the_code_block_behind() {
+        let (dir, config) = copy();
+
+        task_set_fields(
+            &config,
+            "file.md:13",
+            &TaskFields {
+                body: Some("replaced"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let after = lines(&dir);
+        assert_eq!(after[13].trim(), "replaced");
+        assert_eq!(after[14], "- #DONE sibling at the end");
+        assert!(!after.iter().any(|line| line.contains("const flush")));
+        assert_eq!(after.len(), original().len() - 4);
+    }
+
+    #[test]
+    fn indexing_leaves_a_task_line_inside_a_code_block_alone() {
+        let (dir, config) = copy();
+
+        let report = index_vault(&config).unwrap();
+
+        let after = lines(&dir);
+        assert_eq!(after[21], "    - #TODO an example, not a task");
+        assert!(after[0].contains("@id("));
+        assert_eq!(report.tasks, 8);
+    }
+
+    #[test]
+    fn indexing_a_task_line_inside_a_code_block_is_refused() {
+        let (dir, config) = copy();
+
+        assert!(index_task(&config, "file.md:22").is_err());
+        assert_eq!(lines(&dir), original());
     }
 }
