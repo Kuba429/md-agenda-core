@@ -193,6 +193,12 @@ pub enum Commands {
         #[arg(long, allow_hyphen_values = true)]
         expr: String,
     },
+    /// Emits the whole effective config — the built-in defaults with the vault's
+    /// own `.agenda/config.json` applied over them.
+    ///
+    /// What the run is *actually* using, which is the one question a config file
+    /// that appears to do nothing raises. Touches no tasks.
+    Config {},
     /// Emits the vault's state vocabulary: `{ "states": [...], "done": [...] }`,
     /// so a client reads the recognised states and which are terminal from here
     /// instead of hardcoding its own copy.
@@ -236,7 +242,7 @@ fn command_writes(command: &Commands) -> bool {
 /// The config a run reads through: a directory, or content handed in.
 fn build_config(args: &Args) -> Result<AgendaConfig, String> {
     let Some(input) = &args.input else {
-        return Ok(AgendaConfig::new(get_vault_dir(args)));
+        return AgendaConfig::load(get_vault_dir(args));
     };
 
     if args.vault_dir.is_some() {
@@ -380,6 +386,21 @@ fn handle_states(config: &AgendaConfig) -> Value {
         .filter(|s| config.is_done_state(s))
         .collect();
     json!({ "states": config.states, "done": done })
+}
+
+/// The effective config: the defaults, with the vault's own file applied.
+fn handle_config(config: &AgendaConfig) -> Value {
+    json!({
+        "code": 200,
+        "vaultDir": config.vault_dir_string(),
+        "states": config.states,
+        "doneStates": config.done_states,
+        "defaultState": config.default_state,
+        "defaultFile": config.default_file_string(),
+        "captureFile": config.capture_file,
+        "tabWidth": config.tab_width,
+        "subtaskIndent": config.subtask_indent,
+    })
 }
 
 /// Answers with what the pass changed, not with a message: the caller decides
@@ -858,6 +879,7 @@ pub fn get_output() -> CliOutput {
         Commands::FilePut { .. } | Commands::FileBytes { .. } => unreachable!(),
         Commands::Date { expr } => handle_date(expr),
         Commands::States {} => handle_states(&config),
+        Commands::Config {} => handle_config(&config),
         Commands::Index { task_id } => match task_id {
             Some(address) => handle_index_task(&config, address),
             None => handle_index(&config),

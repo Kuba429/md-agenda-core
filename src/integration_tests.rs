@@ -2145,7 +2145,11 @@ mod outline {
     /// The title of a task's parent, as the flat listing reports it.
     pub fn parent_title(scenario: &str, title: &str) -> Option<String> {
         let all = tasks(scenario);
-        let parent_id = all.iter().find(|task| task.title == title)?.parent.clone()?;
+        let parent_id = all
+            .iter()
+            .find(|task| task.title == title)?
+            .parent
+            .clone()?;
         all.into_iter()
             .find(|task| task.id == parent_id)
             .map(|task| task.title)
@@ -2202,19 +2206,31 @@ mod children_code_block_peer {
     fn code_blocks_between_subtasks_do_not_end_the_subtree() {
         assert_eq!(
             child_titles(SCENARIO, "migrate the blog"),
-            vec!["export old posts", "rewrite permalinks", "redirect old urls"]
+            vec![
+                "export old posts",
+                "rewrite permalinks",
+                "redirect old urls"
+            ]
         );
 
         let direct = task_get_direct_children(&config(SCENARIO), "file.md:1");
         assert_eq!(
             titles(&direct),
-            vec!["export old posts", "rewrite permalinks", "redirect old urls"]
+            vec![
+                "export old posts",
+                "rewrite permalinks",
+                "redirect old urls"
+            ]
         );
     }
 
     #[test]
     fn every_subtask_after_a_code_block_keeps_its_parent() {
-        for title in ["export old posts", "rewrite permalinks", "redirect old urls"] {
+        for title in [
+            "export old posts",
+            "rewrite permalinks",
+            "redirect old urls",
+        ] {
             assert_eq!(
                 parent_title(SCENARIO, title).as_deref(),
                 Some("migrate the blog"),
@@ -2287,7 +2303,10 @@ mod children_code_block_in_subtask {
         let forest = forest(SCENARIO);
         assert_eq!(titles(&forest), vec!["set up the build", "ship it"]);
         assert!(forest[1].children.is_empty());
-        assert_eq!(forest[0].children[1].children[0].title, "ask about hot reload");
+        assert_eq!(
+            forest[0].children[1].children[0].title,
+            "ask about hot reload"
+        );
     }
 }
 
@@ -2337,7 +2356,12 @@ mod children_code_block_deep {
 
     #[test]
     fn leaf_subtasks_have_no_children() {
-        for title in ["paint the walls", "hire a plumber", "install lights", "clean up"] {
+        for title in [
+            "paint the walls",
+            "hire a plumber",
+            "install lights",
+            "clean up",
+        ] {
             assert!(child_titles(SCENARIO, title).is_empty(), "{}", title);
         }
     }

@@ -2002,15 +2002,27 @@ mod tests {
 
     #[test]
     fn test_scan_direct_children_steps_over_blank_lines() {
-        let lines = lines_of("- #TODO parent\n  - #TODO a\n\n  - #TODO b\n\n\n  - #TODO c\n- #TODO sibling");
-        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 1), vec![1, 3, 6]);
+        let lines = lines_of(
+            "- #TODO parent\n  - #TODO a\n\n  - #TODO b\n\n\n  - #TODO c\n- #TODO sibling",
+        );
+        assert_eq!(
+            scan_direct_child_lines(&test_config(), &lines, 1),
+            vec![1, 3, 6]
+        );
     }
 
     #[test]
     fn test_scan_direct_children_steps_over_a_blank_line_inside_a_child() {
-        let lines = lines_of("- #TODO parent\n  - #TODO a\n    - #TODO a1\n\n    - #TODO a2\n  - #TODO b");
-        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 1), vec![1, 5]);
-        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 2), vec![2, 4]);
+        let lines =
+            lines_of("- #TODO parent\n  - #TODO a\n    - #TODO a1\n\n    - #TODO a2\n  - #TODO b");
+        assert_eq!(
+            scan_direct_child_lines(&test_config(), &lines, 1),
+            vec![1, 5]
+        );
+        assert_eq!(
+            scan_direct_child_lines(&test_config(), &lines, 2),
+            vec![2, 4]
+        );
     }
 
     #[test]
@@ -2018,13 +2030,21 @@ mod tests {
         let lines = lines_of(
             "- #TODO parent\n  - #TODO a\n    - ```\n\n- #TODO flush left code\n# comment\n      ```\n  - #TODO b\n  ```\n  - #TODO fake\n  ```\n  - #TODO c",
         );
-        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 1), vec![1, 7, 11]);
-        assert_eq!(scan_direct_child_lines(&test_config(), &lines, 2), Vec::<usize>::new());
+        assert_eq!(
+            scan_direct_child_lines(&test_config(), &lines, 1),
+            vec![1, 7, 11]
+        );
+        assert_eq!(
+            scan_direct_child_lines(&test_config(), &lines, 2),
+            Vec::<usize>::new()
+        );
     }
 
     #[test]
     fn test_compute_parent_steps_over_code_that_looks_like_a_heading() {
-        let lines = lines_of("- #TODO parent\n  ```\n# not a heading\n- #TODO not a task\n  ```\n  - #TODO child");
+        let lines = lines_of(
+            "- #TODO parent\n  ```\n# not a heading\n- #TODO not a task\n  ```\n  - #TODO child",
+        );
         assert_eq!(
             compute_parent(&test_config(), "f.md:6", &lines),
             Some("f.md:1".to_string())
@@ -2039,13 +2059,16 @@ mod tests {
 
     #[test]
     fn test_body_end_includes_code_whatever_its_indent() {
-        let lines = lines_of("- #TODO task\n  ```\nflush left\n\n  ```\n  - #TODO child\n- #TODO next");
+        let lines =
+            lines_of("- #TODO task\n  ```\nflush left\n\n  ```\n  - #TODO child\n- #TODO next");
         assert_eq!(body_end(&lines, 1, 0), 6);
     }
 
     #[test]
     fn test_parse_task_body_keeps_a_code_block_with_blank_lines() {
-        let lines = lines_of("- #TODO task\n  - ```ts\n    const a = 1;\n\n    ```\n  - #TODO child\n- #TODO next");
+        let lines = lines_of(
+            "- #TODO task\n  - ```ts\n    const a = 1;\n\n    ```\n  - #TODO child\n- #TODO next",
+        );
         assert_eq!(
             parse_task_body("f.md:1", &lines),
             "- ```ts\n  const a = 1;\n\n  ```\n- #TODO child"
@@ -2054,7 +2077,8 @@ mod tests {
 
     #[test]
     fn test_parse_task_body_dedent_ignores_flush_left_code() {
-        let lines = lines_of("- #TODO task\n    ```\nflush left\n      deeper\n    ```\n    - #TODO child");
+        let lines =
+            lines_of("- #TODO task\n    ```\nflush left\n      deeper\n    ```\n    - #TODO child");
         assert_eq!(
             parse_task_body("f.md:1", &lines),
             "```\nflush left\n  deeper\n```\n- #TODO child"
@@ -2064,13 +2088,17 @@ mod tests {
     #[test]
     fn test_child_indent_skips_bullets_inside_code() {
         let config = test_config();
-        let lines = lines_of("- #TODO parent\n    ```\n        - fake bullet\n    ```\n    - #TODO real child");
+        let lines = lines_of(
+            "- #TODO parent\n    ```\n        - fake bullet\n    ```\n    - #TODO real child",
+        );
         assert_eq!(child_indent(&lines, 0, 0, &config), 4);
     }
 
     #[test]
     fn test_subtask_insert_index_skips_code() {
-        let lines = lines_of("- #TODO parent\n  - #TODO child\n    ```\n# comment\n- bullet\n    ```\n- #TODO sibling");
+        let lines = lines_of(
+            "- #TODO parent\n  - #TODO child\n    ```\n# comment\n- bullet\n    ```\n- #TODO sibling",
+        );
         assert_eq!(subtask_insert_index(&lines, 0, 0), 6);
     }
 }

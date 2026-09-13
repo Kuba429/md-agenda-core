@@ -18,6 +18,46 @@ written against. Neither parses markdown itself.
 echo '["set","--id","notes.md:1","--body","- const re = /\d+/g;"]' | agenda-core --args-stdin
 ```
 
+## The vault's config — `.agenda/config.json`
+
+A vault tunes what the CLI does by writing this file. It is **optional**: a vault
+without one behaves exactly as it always has, and a file naming one key keeps the
+default for everything it does not mention.
+
+```json
+{
+  "states": ["OPEN", "DOING", "SHIPPED"],
+  "doneStates": ["SHIPPED"],
+  "defaultState": "OPEN",
+  "defaultFile": "agenda.md",
+  "captureFile": "inbox.md",
+  "tabWidth": 4,
+  "subtaskIndent": 2
+}
+```
+
+| Key | Default | What it decides |
+|-----|---------|-----------------|
+| `states` | the nine below | Every state the vault recognises, **in cycle order**. This is what makes a line a task at all. |
+| `doneStates` | `DONE`, `CANCELLED`, `ARCHIVED` | Which of `states` mean finished. Naming `states` and not this drops any default that the new vocabulary does not contain. |
+| `defaultState` | `TODO` | The state a new task is given. |
+| `defaultFile` | `agenda.md` | Vault-relative file `add` appends top-level tasks to. |
+| `captureFile` | `capture.md` | Vault-relative file `capture` targets with no `--target`. |
+| `tabWidth` | `4` | Indent a task body is rendered at. |
+| `subtaskIndent` | `2` | Fallback indent step for a new subtask whose parent has no child to copy. |
+
+**A file that cannot be read is an error, not a silent fallback.** An unknown key
+is refused and the real ones are named; a `doneStates` or `defaultState` naming
+something that is not in `states` is refused, because it could never be reached;
+a path leaving the vault is refused. A config that quietly does nothing is
+indistinguishable from one that is working, which is the failure a config file
+exists to avoid.
+
+`--input` reads no config file: handed-in content has no directory behind it, so
+the defaults are the whole answer.
+
+Ask `agenda-core config` for what a run is **actually** using.
+
 ## Task IDs
 
 Format: `<filename>:<line>` (e.g., `agenda.md:5`, `notes.md:10`). This is an
@@ -38,8 +78,10 @@ one. Two things write it, and never a read:
 
 ## States
 
-The cycle is config (`AgendaConfig::states`), not a constant — ask
-`agenda-core states` rather than copying it. The bundled default is:
+The cycle is config — a vault sets it in `.agenda/config.json` (above), and
+`agenda-core states` answers what this vault actually uses. **Ask, never copy**:
+every copy of this list that has been written down has drifted. The bundled
+default is:
 
 TODO → IN_PROGRESS → DONE → NEXT → WAIT → DELEGATED → LATER → CANCELLED →
 ARCHIVED → (cycles back)
@@ -141,6 +183,24 @@ agenda-core change --task-id "agenda.md:5" --state "DONE"
 agenda-core change --task-id "agenda.md:5" --property "scheduled" "2024-01-15"
 agenda-core change --task-id "agenda.md:5" --property "priority"  # removes property
 ```
+
+### `change` and `set` are not the same edit
+
+Both can set a state or a property, and they write the line **differently on
+purpose**:
+
+- **`change` edits the text in place.** The rest of the line is left byte for
+  byte as the author wrote it — property order, spacing, where the tags sit.
+- **`set` re-renders the line** from the parsed task: properties sorted by key,
+  `@id` written first, every tag moved to the end.
+
+So `set --property a=1` reformats the whole line and `change --property a 1` does
+not. Reach for `change` for a surgical edit to a line a person wrote, and for
+`set` when the line is being rewritten anyway (`--title`, `--body`, `--line`, or
+several fields at once).
+
+The same reasoning is why `index` stamps `@id` as a text edit rather than a
+re-render: an index pass must not turn into a reformat of the user's notes.
 
 ## `set` — Modify task line
 
@@ -278,6 +338,19 @@ Touches no vault. A date already in the app's format passes through unchanged;
 error — the expression simply did not resolve.
 
 Core carries no clock dependency, which is why even the offsets go out to `date`.
+
+## `config` — The effective config
+
+```bash
+agenda-core config
+# {"captureFile":"capture.md","code":200,"defaultFile":"/vault/agenda.md",
+#  "defaultState":"TODO","doneStates":[...],"states":[...],
+#  "subtaskIndent":2,"tabWidth":4,"vaultDir":"/vault"}
+```
+
+The built-in defaults with the vault's own `.agenda/config.json` applied over
+them — what this run is using, which is the one question a config file that
+appears to do nothing raises. Touches no tasks.
 
 ## `states` — The state vocabulary
 

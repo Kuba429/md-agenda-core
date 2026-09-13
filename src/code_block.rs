@@ -142,7 +142,9 @@ mod tests {
     #[test]
     fn indentation_does_not_decide_where_a_block_ends() {
         assert_eq!(
-            marked("        - ```\nflush left\n  - #TODO looks like a task\n# looks like a heading\n```\n- after"),
+            marked(
+                "        - ```\nflush left\n  - #TODO looks like a task\n# looks like a heading\n```\n- after"
+            ),
             vec![false, true, true, true, true, false]
         );
     }
@@ -174,7 +176,10 @@ mod tests {
 
     #[test]
     fn a_longer_fence_closes_a_shorter_one() {
-        assert_eq!(marked("```\nx\n`````\nafter"), vec![false, true, true, false]);
+        assert_eq!(
+            marked("```\nx\n`````\nafter"),
+            vec![false, true, true, false]
+        );
     }
 
     #[test]

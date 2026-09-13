@@ -25,9 +25,9 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::file_lines_write;
-use crate::code_block::code_lines;
 use crate::task::{ID_PROPERTY, Task, has_state, is_line_bullet};
 
 /// How much an index pass changed.
