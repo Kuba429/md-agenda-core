@@ -67,12 +67,9 @@ holds the mechanical workflow and outranks this file for that.
   today is still a copy.
 - **A refusal is cheaper than a half-supported path.** `--args-stdin` refuses `file-put` outright
   rather than letting its bytes be eaten as arguments — stdin cannot carry both.
-- **`backlinks` reads through `VaultSource` like everything else.** It used to walk the directory
-  itself (`scan_dir_recursive`, which descended into dot-directories the loader skips) and read
-  files with its own `read_file_content`, which made `source.rs`'s "there is one loader, not two"
-  false. The **stem** key stays — a `[[link]]` names a file by its stem alone, so an index keyed on
-  the vault-relative path could not be looked up from a link. That is a different key over the same
-  loader, not a second loader.
+- **One loader, and now nothing dodges it.** `backlinks` was the last reader that walked the vault
+  itself, with a second set of rules; removing the feature removed the exception, and
+  `source.rs`'s "there is one loader, not two" is simply true.
 
 ## Identity
 
@@ -173,10 +170,10 @@ holds the mechanical workflow and outranks this file for that.
   `evaluate` re-checks precisely, and a grep narrowing on its own guess is how a matching task goes
   missing. The `excluded` argument the tag greps used to take was never passed by anything but a
   test, and it was that guess.
-- **A "fold these two functions together" note can be a semantics decision in disguise.**
-  `collect_backlinks_using_index` and its `_with_duplicates` variant are not equivalent —
-  `extract_blocks_for_source` already returns every matching block per source, so the dup path
-  double-counts when a source links the target twice. Left unfolded.
+- **A "fold these two functions together" note can be a semantics decision in disguise.** Two
+  backlink collectors looked like duplicates and were not: one double-counted a source that linked
+  the target twice. Both are gone with the feature, but the lesson stands — read what the
+  difference *does* before deleting one of them.
 
 ## What has been measured
 

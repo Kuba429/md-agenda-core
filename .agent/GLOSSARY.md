@@ -29,10 +29,6 @@ The parsed AST of the query DSL (`query.rs`): `Tag`, `Property(key, Option<value
 
 The filter language accepted by `parse_query` — `tag:`, `property:key` / `property:key=value`, `state:`, `title:"..."`, boolean `AND`/`OR`, and `-` prefix negation, with parens for grouping. Documented for consumers (the frontend) in `API.md`; `query.rs` is the implementation source of truth.
 
-## Backlinks section
-
-Content between `<!-- BACKLINKS:START -->` and `<!-- BACKLINKS:END -->` markers in a file. Auto-excluded from all grep/task results (`backlinks.rs` + the backlink-line filtering in `grep.rs`) so that backlinked references to a task don't get double-counted as tasks themselves.
-
 ## TaskRepository
 
 The trait (`repository.rs`) abstracting task storage — one method, `load_tasks`. `MarkdownTaskRepository` is the only implementation, and carries the richer reads (`load_all_tasks`, `load_tasks_for_query`) as inherent methods — it composes `AgendaConfig` + the `grep`/`task` modules. Exists so callers (`cli.rs`) go through one seam rather than calling `grep`/`task` functions directly; also the extension point if a non-Markdown-file backend is ever added.

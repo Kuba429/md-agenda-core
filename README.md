@@ -23,8 +23,7 @@ A task is a bullet line in an ordinary markdown file:
   task's *address* (`file.md:5`), which changes when a line is inserted above it.
 
 Everything is driven by a vault directory (`--vault-dir`, or `AGENDA_VAULT_DIR`)
-and answered as JSON. Tasks between `<!-- BACKLINKS:START -->` and
-`<!-- BACKLINKS:END -->` are excluded from every result.
+and answered as JSON.
 
 ## The CLI
 

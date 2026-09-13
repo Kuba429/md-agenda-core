@@ -1,4 +1,3 @@
-use crate::backlinks::run as run_backlinks;
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
 use crate::files::{
@@ -134,10 +133,6 @@ pub enum Commands {
         #[arg(long, num_args = 1..=2)]
         property: Option<Vec<String>>,
     },
-    Backlinks {
-        #[arg(index = 1)]
-        target: Option<String>,
-    },
     Capture {
         #[arg(long, allow_hyphen_values = true)]
         title: String,
@@ -231,7 +226,6 @@ fn command_writes(command: &Commands) -> bool {
             | Commands::Add { .. }
             | Commands::Change { .. }
             | Commands::Capture { .. }
-            | Commands::Backlinks { .. }
             | Commands::FileEnsure { .. }
             | Commands::FilePut { .. }
             | Commands::FileSet { .. }
@@ -850,10 +844,6 @@ pub fn get_output() -> CliOutput {
             state,
             property,
         } => handle_change(&config, task_id, state.as_deref(), property.as_ref()),
-        Commands::Backlinks { target } => match run_backlinks(&config, target.as_deref()) {
-            Ok(()) => json!({"code": 200, "message": "backlinks generated"}),
-            Err(e) => json!({"code": 400, "error": e}),
-        },
         Commands::Capture {
             title,
             target,

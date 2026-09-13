@@ -23,8 +23,6 @@ pub const TASK_STATES: &[&str] = &[
     "ARCHIVED",
 ];
 
-pub const BACKLINKS_START_MARKER: &str = "<!-- BACKLINKS:START -->";
-
 /// Where a task line was found: a vault-relative path and a 1-based line number.
 ///
 /// The grep used to answer with `"file:line:content"` text that its only caller
@@ -213,8 +211,8 @@ fn candidate_matches(
 /// The task lines a pattern finds, as addresses.
 ///
 /// Collects the candidate matches from the source, drops the ones inside a
-/// backlinks section (generated text, not the user's tasks) or a fenced code
-/// block (a snippet showing a task, not a task), and applies the line check.
+/// fenced code block (a snippet showing a task, not a task), and applies the
+/// line check.
 fn grep_task_lines(
     config: &AgendaConfig,
     pattern: &str,
@@ -232,18 +230,10 @@ fn grep_task_lines(
                 None => Vec::new(),
             };
             let code = code_lines(&lines);
-            let backlink_start_line = lines
-                .iter()
-                .position(|l| l.contains(BACKLINKS_START_MARKER))
-                .map(|index| index + 1);
 
             matches
                 .iter()
                 .filter_map(|(line_nr, _)| {
-                    if backlink_start_line.is_some_and(|start| *line_nr >= start) {
-                        return None;
-                    }
-
                     let index = *line_nr - 1;
                     if code.get(index).copied().unwrap_or(false) {
                         return None;
@@ -402,34 +392,13 @@ mod tests {
         states.iter().map(|s| s.to_string()).collect()
     }
 
-    /// A generated backlinks section is full of task lines that are copies of
-    /// tasks elsewhere. Returning them would double every task that is linked to.
     #[test]
-    fn test_tasks_grep_skips_the_backlinks_section() {
-        let vault = Vault::new(
-            "test_vault_tasks",
-            &[(
-                "test.md",
-                "# Test\n\n- #TODO task before backlinks\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- #TODO task in backlinks\n\n<!-- BACKLINKS:END -->",
-            )],
-        );
-
-        assert_eq!(
-            ids(&vault.config(), &GrepStrategy::All),
-            vec!["test.md:3".to_string()]
-        );
-    }
-
-    #[test]
-    fn test_tasks_grep_skips_the_backlinks_section_in_every_file() {
+    fn test_tasks_grep_reaches_every_file_in_the_vault() {
         let files: Vec<(String, String)> = (1..=5)
             .map(|i| {
                 (
                     format!("file{}.md", i),
-                    format!(
-                        "# File {}\n\n- Task {} #TODO\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- Backlink #TODO\n\n<!-- BACKLINKS:END -->",
-                        i, i
-                    ),
+                    format!("# File {}\n\n- Task {} #TODO\n", i, i),
                 )
             })
             .collect();
@@ -443,18 +412,14 @@ mod tests {
 
         for i in 1..=5 {
             assert!(found.contains(&format!("file{}.md:3", i)), "{:?}", found);
-            assert!(!found.contains(&format!("file{}.md:7", i)), "{:?}", found);
         }
     }
 
     #[test]
-    fn test_tasks_grep_property_excludes_backlinks() {
+    fn test_tasks_grep_property_finds_the_annotated_task() {
         let vault = Vault::new(
             "test_vault_prop",
-            &[(
-                "test.md",
-                "# Test\n\n- Task #TODO @scheduled(2024-01-15)\n\n<!-- BACKLINKS:START -->\n## Backlinks\n\n- Backlink @scheduled(2024-01-20)\n\n<!-- BACKLINKS:END -->",
-            )],
+            &[("test.md", "# Test\n\n- Task #TODO @scheduled(2024-01-15)\n")],
         );
 
         let strategy = GrepStrategy::Property {

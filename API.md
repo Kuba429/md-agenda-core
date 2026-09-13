@@ -336,17 +336,6 @@ agenda-core capture --title "Bug" --target "agenda.md" --state "TODO" --tag "bug
 agenda-core capture --title "Buy milk" --target "agenda.md:5"    # as subtask of task at line 5
 ```
 
-## `backlinks` — Generate backlinks
-
-```bash
-agenda-core backlinks [TARGET]
-```
-
-```bash
-agenda-core backlinks              # all files
-agenda-core backlinks "target.md"  # specific file
-```
-
 ## `index` — Give every task a durable id
 
 ```bash
@@ -519,4 +508,4 @@ Mutations return a `code` field:
 - `200` on success, with command-specific fields (e.g., `"message"`, `"task"`, `"taskId"`, `"newLine"`)
 - `400` on failure, e.g.: `{"code": 400, "error": "Invalid state: XYZ"}`
 
-All errors — including backlink generation failures and I/O errors — use this JSON format. No panics, no stderr-only messages, no non-zero exit codes.
+All errors — I/O failures included — use this JSON format. No panics, no stderr-only messages, no non-zero exit codes.

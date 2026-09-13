@@ -40,11 +40,6 @@ learning goes to `LOG.md`.
       unindexed vault, or one typed by hand between index runs — since under this scheme it becomes
       unaddressable.
 
-- LATER #TODO fold `collect_backlinks_using_index` into the `_with_duplicates` variant
-  @effort(low) @priority(C)
-    - Only tests call the non-duplicates one. See the TODO in `backlinks.rs` and the `LOG.md` note
-      on why they are not equivalent.
-
 ## AI Suggestions — pending
 
 - #TODO `sort` by state is alphabetical, not the cycle order @effort(low) @priority(C)
@@ -57,16 +52,6 @@ learning goes to `LOG.md`.
     - **Left alone deliberately** — it reorders every view that sorts by state in both clients
       (nvim's bundled views all do, `sort = { "priority", "state", "scheduled" }`), so it is a
       visible change to make on purpose rather than as a side effect of making the default config.
-
-- #TODO two files with the same stem in different directories collide in the backlink index
-  @effort(medium) @priority(C)
-    - `scan_vault_files` keys on the **basename stem** into a `HashMap<String, PathBuf>`, so
-      `a/notes.md` and `b/notes.md` are one key and the later scan wins — one of them silently has
-      no backlinks.
-    - The key is right for the syntax: a `[[link]]` names a file by its stem alone, so an index
-      keyed on the vault-relative path could not be looked up from a link. The question is what an
-      *ambiguous* link should do — pick the nearest, pick both, or report the collision — and that
-      is a syntax decision. Decide before changing anything.
 
 - #TODO `get` is seven commands under one name @effort(medium) @priority(C)
     - `Commands::Get` carries seventeen flags, and `get_output` dispatches them through an if-else
