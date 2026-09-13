@@ -113,6 +113,27 @@ holds the mechanical workflow and outranks this file for that.
   `&AgendaConfig` now. That is the price of the vocabulary being config, and it is the reason it
   had drifted.
 
+## The vault's own config
+
+- **`.agenda/config.json`, every key optional** (2026-09-13). Before it, `AgendaConfig` was built
+  twice in `cli.rs` and both times with the defaults — so `states`, `capture_file`, `tab_width` and
+  the rest were constants wearing a struct, and every "it is config" claim in this repo and in
+  `CLAUDE.md` was aspirational. `agenda-core states` could only ever answer the bundled nine, which
+  is why both clients kept copies of it.
+- **A config that cannot be read is an error, not a silent fallback.** An unknown key is refused
+  *and the real ones are named*; a `doneStates` or `defaultState` that is not in `states` is refused
+  because it could never be reached; a path leaving the vault is refused, by the same rule
+  `files.rs` applies. A config quietly doing nothing is indistinguishable from one that is working,
+  which is the whole failure a config file exists to avoid.
+- **Naming `states` and not `doneStates` drops the built-in done states the new vocabulary does not
+  contain.** A vault of `OPEN`/`DOING`/`SHIPPED` must not be left holding `DONE`, `CANCELLED` and
+  `ARCHIVED` as terminal states that no task can reach.
+- **`--input` reads no config file.** Handed-in content has no directory behind it, so the defaults
+  are the whole answer — `vault_dir` is `.` there and reading `./.agenda/config.json` would be
+  someone else's config.
+- **`agenda-core config` answers what a run is actually using.** The one question a config file that
+  appears to do nothing raises, and it should not need a debugger.
+
 ## Rust housekeeping
 
 - **`pub const X: Lazy<Regex>` is a trap** — `const` inlines the `Lazy` at every use site, so the
@@ -152,6 +173,25 @@ holds the mechanical workflow and outranks this file for that.
   `capture` 19 ms, against 66 ms for a plain `get --state TODO` and 2 ms for `states`. Creating a
   task is a third of the cost of listing them. **Do not optimise this without a new measurement** —
   a cache here would buy a few milliseconds and cost the guarantee that a hand-typed id is seen.
+
+## Two edits, on purpose
+
+- **`change` edits the line in place; `set` re-renders it.** `change` leaves the rest of the line
+  byte for byte as the author wrote it; `set` sorts properties by key, writes `@id` first and moves
+  tags to the end. So `set --property a=1` reformats a line and `change --property a 1` does not.
+  **Kept deliberately** (2026-09-13) and written into `API.md`: `change` for a surgical edit to a
+  line a person wrote, `set` when the line is being rewritten anyway. `index` stamps `@id` as a text
+  edit for the same reason — a pass over the vault must not become a reformat of the user's notes.
+
+## The grammar the clients share
+
+- **Filter → query is written down in `API.md` and pinned on both sides.** Both clients build the
+  same DSL string from the same filter, and they had already drifted. The tables are
+  `web/frontend/cypress/component/FilterQuery.spec.ts` and `nvim/tests/filter_query.lua`, and
+  writing them found a real bug: the plugin emitted `property:=high` for a property with an empty
+  key, which core reads as a query for a property with no name. **Two implementations of one
+  grammar are allowed here only because a change to one that the other does not follow now fails a
+  suite.**
 
 ## Documentation
 

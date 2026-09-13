@@ -30,6 +30,8 @@ learning goes to `LOG.md`.
 - #TODO make `tasks_sort`'s default criteria config-driven @effort(medium) @priority(C)
     - `scheduled`, `priority` are hardcoded in `task.rs`. Blocked on `tasks_sort` not taking a
       config parameter — the signature ripples into tests and callers.
+    - **The config half is no longer the obstacle** (2026-09-13): `.agenda/config.json` exists and
+      a `sort` key has somewhere to live. What is left is the signature.
     - Also make it possible to sort by tag: tasks carrying it come before those that don't.
 
 - #TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
@@ -62,35 +64,6 @@ learning goes to `LOG.md`.
       *ambiguous* link should do — pick the nearest, pick both, or report the collision — and that
       is a syntax decision. Decide before changing anything.
 
-- #TODO nothing can construct a config, so "it is config" is not yet true @effort(high) @priority(A)
-    - `config.rs` says behaviour is tuned "by constructing a different config — not by editing call
-      sites", and `CLAUDE.md` tells clients to ask `agenda-core states` rather than copy a list
-      "which is how every copy of it has gone stale". Outside tests, `AgendaConfig` is built in
-      exactly two places (`cli.rs:239`, `cli.rs:252`) and both take the defaults. No file is read,
-      no flag sets a field, and one unit test in `grep.rs` is the only code in the repo that ever
-      assigns `states`.
-    - So `states`, `done_states`, `default_state`, `capture_file`, `default_file`, `tab_width` and
-      `subtask_indent` are constants wearing a struct. `agenda-core states` can only ever answer the
-      bundled nine, which is why the frontend demoted reading it (`web/frontend/.agent/TODO.md` M7)
-      and why `nvim/lua/md-agenda/init.lua` keeps its own copy of the nine.
-    - It is the blocker under several items in all three vaults, so it is worth naming as one thing
-      rather than three symptoms. **Decide the shape first**: a `.agenda/config.json` beside the
-      other vault documents, or flags, or both. A file is the answer the clients are already shaped
-      for — the web serves its own config from the backend, and nvim's `opts` is a file too.
-
-- #TODO `set` and `change` are two implementations of one operation, and they disagree
-  @effort(medium) @priority(B)
-    - `task_set_fields` parses the line into a `Task`, edits the struct, and re-renders it with
-      `task_line_render` — which sorts properties by key, writes `@id` first and moves every tag to
-      the end. `task_change_state` and `task_change_property` edit the raw text in place and keep
-      whatever order the author wrote.
-    - So `set --property a=1` reformats the user's whole line and `change --property a 1` does not,
-      for one user-visible intention. `index.rs::line_with_id` already argues the in-place case in
-      its doc comment — "re-rendering would turn an index pass into a reformat of the user's notes"
-      — and that argument does not stop being true for `set`.
-    - Pick the regime, then delete the other. If in-place wins, `Change` is a thin alias for `Set`
-      and a whole subcommand leaves the CLI surface. **Both clients call both**, so decide first.
-
 - #TODO `get` is seven commands under one name @effort(medium) @priority(C)
     - `Commands::Get` carries seventeen flags, and `get_output` dispatches them through an if-else
       chain of seven mutually exclusive branches: `--query-debug`, `--uid`, `--task-id`,
@@ -108,3 +81,5 @@ learning goes to `LOG.md`.
 |---|---|
 | **C1** | **A file normalises on write** — LF endings, a trailing newline, `U+FFFD` for undecodable bytes — and that is a written guarantee (see the module doc on `fs_utils`), not an accident. What matters is guaranteed: the number of lines and their order never change, so a line is never lost. Byte-exact round-tripping would mean giving up `Vec<String>`, which every module is written against. |
 | **D2** | **A capture into a never-indexed vault mints nothing.** `mint_id` answers `None` for a vault with no ids, so `capture` and `add` write a plain task line; once a vault has been indexed even once, every task made afterwards is born with an id. Chosen over minting always because indexing rewrites every file and is offered behind a confirmation for that reason — creating a task must not be what quietly starts writing identities into notes whose owner never asked. The cost is named: the check reads every task line on each capture, on a path the user triggers by hand. |
+| **C3** | **A vault's own settings live in `.agenda/config.json`**, every key optional, refusing an unknown key rather than ignoring it (2026-09-13). Chosen over flags because the CLI is spawned per HTTP request — flags would have put the vocabulary in the web backend rather than in the vault — and because the clients are already shaped for a file. `agenda-core config` answers what a run is actually using. |
+| **C4** | **`change` and `set` stay two edits.** `change` edits the line in place and keeps the author's ordering; `set` re-renders it. Both are documented in `API.md` with when to reach for which. Folding them would have meant either reformatting lines people hand-ordered on the first `set`, or giving up the one canonical shape a rewrite produces. |
