@@ -2724,7 +2724,7 @@ mod code_block_mutations {
 #[cfg(test)]
 mod portals {
     use super::scenarios::*;
-    use crate::bullet::{bullet_by_address, bullet_by_uid};
+    use crate::bullet::{bullet_by_address, bullet_by_uid, bullet_set};
     use crate::config::AgendaConfig;
 
     fn config() -> AgendaConfig {
@@ -2768,6 +2768,93 @@ mod portals {
     #[test]
     fn a_source_that_does_not_exist_is_none() {
         assert_eq!(bullet_by_uid(&config(), "zz"), None);
+    }
+
+    fn copy() -> (tempfile::TempDir, AgendaConfig) {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+        for name in ["a.md", "sub/b.md"] {
+            std::fs::copy(vault_path("portals").join(name), dir.path().join(name)).unwrap();
+        }
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        (dir, config)
+    }
+
+    fn read(dir: &tempfile::TempDir, name: &str) -> String {
+        std::fs::read_to_string(dir.path().join(name)).unwrap()
+    }
+
+    fn a_md_with_second_line_block(block: &str) -> String {
+        let original = std::fs::read_to_string(vault_path("portals").join("a.md")).unwrap();
+        let lines: Vec<&str> = original.lines().collect();
+        let mut out = vec![lines[0].to_string()];
+        out.push(block.to_string());
+        out.extend(lines[4..].iter().map(|l| l.to_string()));
+        out.join("\n") + "\n"
+    }
+
+    /// The subtree under `c1` is replaced and nothing around it moves: the
+    /// second child, the portal line and the other file are byte for byte as
+    /// they were.
+    #[test]
+    fn setting_a_body_replaces_the_subtree_and_nothing_else() {
+        let (dir, config) = copy();
+        let before_b = read(&dir, "sub/b.md");
+
+        let bullet = bullet_set(&config, "c1", None, Some("- new one\n  - nested\n- new two")).unwrap();
+
+        assert_eq!(bullet.body, "- new one\n  - nested\n- new two");
+        assert_eq!(bullet.text, "first child @id(c1)\ncontinuation line");
+        assert_eq!(
+            read(&dir, "a.md"),
+            a_md_with_second_line_block(
+                "  - first child @id(c1)\n    continuation line\n    - new one\n      - nested\n    - new two"
+            )
+        );
+        assert_eq!(read(&dir, "sub/b.md"), before_b);
+    }
+
+    /// A text that dropped the id gets it back: an identity must not die on an
+    /// edit made through a portal.
+    #[test]
+    fn setting_a_text_keeps_the_id_and_writes_continuation_at_the_child_indent() {
+        let (dir, config) = copy();
+
+        let bullet = bullet_set(&config, "c1", Some("renamed\nstill renamed"), None).unwrap();
+
+        assert_eq!(bullet.uid.as_deref(), Some("c1"));
+        assert_eq!(bullet.text, "renamed @id(c1)\nstill renamed");
+        assert_eq!(bullet.body, "- grandchild #TODO @id(t1)");
+        assert_eq!(
+            read(&dir, "a.md"),
+            a_md_with_second_line_block(
+                "  - renamed @id(c1)\n    still renamed\n    - grandchild #TODO @id(t1)"
+            )
+        );
+    }
+
+    #[test]
+    fn an_empty_body_removes_the_subtree_and_keeps_the_continuation() {
+        let (dir, config) = copy();
+
+        let bullet = bullet_set(&config, "c1", None, Some("")).unwrap();
+
+        assert_eq!(bullet.body, "");
+        assert_eq!(
+            read(&dir, "a.md"),
+            a_md_with_second_line_block("  - first child @id(c1)\n    continuation line")
+        );
+    }
+
+    #[test]
+    fn a_write_to_an_unknown_id_or_a_handed_in_vault_is_refused() {
+        let (_dir, config) = copy();
+        assert!(bullet_set(&config, "zz", Some("x"), None).is_err());
+
+        let handed_in = AgendaConfig::from_content(
+            [("a.md".to_string(), "- x @id(1)\n".to_string())].into_iter().collect(),
+        );
+        assert!(bullet_set(&handed_in, "1", Some("y"), None).is_err());
     }
 
     #[test]

@@ -18,8 +18,11 @@ use serde::Serialize;
 
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
+use crate::fs_utils::file_lines_write;
+use crate::index::line_with_id;
 use crate::task::{
-    Task, body_end, compute_line_indent, dedent_lines, has_state, is_line_bullet, task_get_by_id,
+    Task, body_end, child_indent, compute_line_indent, dedent_lines, has_state, is_line_bullet,
+    task_get_by_id,
 };
 
 /// One bullet, resolved: where it is, what it says, and what hangs under it.
@@ -258,6 +261,103 @@ pub fn parse_path(path: &str) -> Result<Vec<usize>, String> {
                 .map_err(|_| format!("{} is not a bullet path", path))
         })
         .collect()
+}
+
+/// The bullet marker a line was written with, so a rewrite keeps it.
+fn marker_of(line: &str) -> &'static str {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("* ") {
+        "*"
+    } else if trimmed.starts_with("+ ") {
+        "+"
+    } else {
+        "-"
+    }
+}
+
+/// Rewrites the bullet wearing `uid`: its text, its subtree, or both — the
+/// write behind a portal, which is why it is addressed by id and not by line.
+///
+/// `text` is the bullet's own text as `BulletRef::text` reports it: its first
+/// line replaces the bullet line (indent and marker kept, and the `@id` put back
+/// if the text dropped it — an identity must not die on an edit), its other
+/// lines are written as continuation lines at the child indent. `body` is the
+/// subtree as `BulletRef::body` reports it, written at the child indent with
+/// its own nesting kept. A field not given is left as it was. Answers the bullet
+/// re-read from disk, so what is returned is what was kept.
+pub fn bullet_set(
+    config: &AgendaConfig,
+    uid: &str,
+    text: Option<&str>,
+    body: Option<&str>,
+) -> Result<BulletRef, String> {
+    if !config.source.is_writable() {
+        return Err("the vault cannot be written to".to_string());
+    }
+    let (filename, index) =
+        bullet_line_by_uid(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
+    let Some(mut lines) = config.source.read_lines(&filename) else {
+        return Err(format!("No such file: {}", filename));
+    };
+
+    let line = lines[index].clone();
+    let indent = compute_line_indent(&line);
+    let indent_text: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+    let marker = marker_of(&line);
+    // Read before the subtree is drained — it is the subtree that says how deep
+    // a child sits in this file.
+    let base = " ".repeat(child_indent(&lines, index, indent, config));
+
+    let code = code_lines(&lines);
+    let end = body_end(&lines, index + 1, indent);
+    let first_child = (index + 1..end)
+        .find(|&i| is_node(&lines, &code, i))
+        .unwrap_or(end);
+    let kept_continuation: Vec<String> = lines[index + 1..first_child].to_vec();
+    let kept_body: Vec<String> = lines[first_child..end].to_vec();
+    lines.drain(index + 1..end);
+
+    let mut inserted: Vec<String> = Vec::new();
+    match text {
+        Some(text) => {
+            let mut parts = text.split('\n');
+            let first = parts.next().unwrap_or("").trim();
+            let own = format!("{}{} {}", indent_text, marker, first);
+            lines[index] = line_with_id(&own, uid);
+            for continuation in parts {
+                inserted.push(indent_child_line(&base, continuation));
+            }
+        }
+        None => inserted.extend(kept_continuation),
+    }
+    match body {
+        Some(body) => {
+            if !body.trim().is_empty() {
+                for body_line in body.split('\n') {
+                    inserted.push(indent_child_line(&base, body_line));
+                }
+            }
+        }
+        None => inserted.extend(kept_body),
+    }
+    for (offset, inserted_line) in inserted.into_iter().enumerate() {
+        lines.insert(index + 1 + offset, inserted_line);
+    }
+
+    let path = config.vault_dir.join(&filename);
+    file_lines_write(path.to_string_lossy().as_ref(), &lines)
+        .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
+
+    bullet_by_address(config, &format!("{}:{}", filename, index + 1))
+}
+
+/// A line of a subtree, indented under its bullet. Blank lines stay blank.
+fn indent_child_line(base: &str, line: &str) -> String {
+    if line.trim().is_empty() {
+        String::new()
+    } else {
+        format!("{}{}", base, line)
+    }
 }
 
 #[cfg(test)]

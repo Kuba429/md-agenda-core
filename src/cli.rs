@@ -1,4 +1,4 @@
-use crate::bullet::{bullet_by_address, bullet_by_uid};
+use crate::bullet::{bullet_by_address, bullet_by_uid, bullet_set};
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
 use crate::files::{
@@ -194,6 +194,18 @@ pub enum Commands {
         #[arg(long)]
         address: Option<String>,
     },
+    /// Rewrites the bullet wearing `--uid`: its text, its subtree, or both.
+    /// The write behind a portal. Answers the bullet as `bullet` would, re-read.
+    BulletSet {
+        #[arg(long)]
+        uid: String,
+        // allow_hyphen_values: both are user markdown, and a subtree opens with
+        // the "- " bullet.
+        #[arg(long, allow_hyphen_values = true)]
+        text: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        body: Option<String>,
+    },
     /// Reads a written date expression ("next friday", "today+3") as a date.
     /// Touches no vault.
     Date {
@@ -254,6 +266,7 @@ fn command_writes(command: &Commands) -> bool {
             | Commands::FilePut { .. }
             | Commands::FileSet { .. }
             | Commands::Index { .. }
+            | Commands::BulletSet { .. }
     )
 }
 
@@ -686,6 +699,21 @@ fn handle_bullet(config: &AgendaConfig, uid: Option<&str>, address: Option<&str>
     }
 }
 
+fn handle_bullet_set(
+    config: &AgendaConfig,
+    uid: &str,
+    text: Option<&str>,
+    body: Option<&str>,
+) -> Value {
+    if text.is_none() && body.is_none() {
+        return json!({"code": 400, "error": "Either --text or --body is required"});
+    }
+    match bullet_set(config, uid, text, body) {
+        Ok(bullet) => json!({"code": 200, "bullet": bullet}),
+        Err(error) => json!({"code": 400, "error": error}),
+    }
+}
+
 fn handle_files(config: &AgendaConfig) -> Value {
     json!({"code": 200, "files": files_list(config)})
 }
@@ -931,6 +959,9 @@ pub fn get_output() -> CliOutput {
         ),
         Commands::Bullet { uid, address } => {
             handle_bullet(&config, uid.as_deref(), address.as_deref())
+        }
+        Commands::BulletSet { uid, text, body } => {
+            handle_bullet_set(&config, uid, text.as_deref(), body.as_deref())
         }
         Commands::Files {} => handle_files(&config),
         Commands::FileGet { path } => handle_file_get(&config, path),

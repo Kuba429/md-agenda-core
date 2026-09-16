@@ -642,7 +642,7 @@ fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usiz
 /// fixed step. `config.subtask_indent` is the fallback used only when the parent
 /// has no child to copy — so existing vaults keep their layout and a vault that
 /// indents subtasks its own way is honoured without a config change.
-fn child_indent(
+pub(crate) fn child_indent(
     lines: &[String],
     parent_idx: usize,
     parent_indent: usize,
