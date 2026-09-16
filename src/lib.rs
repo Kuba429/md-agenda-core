@@ -10,5 +10,6 @@ pub mod index;
 pub mod integration_tests;
 pub mod query;
 pub mod repository;
+pub mod search;
 pub mod source;
 pub mod task;

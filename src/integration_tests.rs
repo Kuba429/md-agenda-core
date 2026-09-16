@@ -2726,6 +2726,7 @@ mod portals {
     use super::scenarios::*;
     use crate::bullet::{bullet_by_address, bullet_by_uid, bullet_set};
     use crate::config::AgendaConfig;
+    use crate::search::search_text;
 
     fn config() -> AgendaConfig {
         AgendaConfig::new(vault_path("portals"))
@@ -2855,6 +2856,28 @@ mod portals {
             [("a.md".to_string(), "- x @id(1)\n".to_string())].into_iter().collect(),
         );
         assert!(bullet_set(&handed_in, "1", Some("y"), None).is_err());
+    }
+
+    /// The reverse lookup before a source is deleted: every reference to it,
+    /// wherever it is — and not one inside a code block.
+    #[test]
+    fn a_literal_search_finds_every_reference_outside_code() {
+        let config = config();
+
+        let found: Vec<String> = search_text(&config, "![[id:c1]]")
+            .into_iter()
+            .map(|m| m.address)
+            .collect();
+        assert_eq!(found, vec!["a.md:6"]);
+
+        let found: Vec<String> = search_text(&config, "![[id:p1]]")
+            .into_iter()
+            .map(|m| m.address)
+            .collect();
+        assert_eq!(found, vec!["sub/b.md:1"]);
+
+        assert!(search_text(&config, "![[id:none]]").is_empty());
+        assert!(search_text(&config, "").is_empty());
     }
 
     #[test]

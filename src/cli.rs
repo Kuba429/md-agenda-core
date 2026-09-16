@@ -8,6 +8,7 @@ use crate::files::{
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::query::{GrepStrategy, analyze_query, parse_and_filter, parse_query, strategy_regex};
 use crate::repository::MarkdownTaskRepository;
+use crate::search::search_text;
 use crate::task::task_add;
 use crate::task::task_capture;
 use crate::task::task_change_property;
@@ -205,6 +206,14 @@ pub enum Commands {
         text: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         body: Option<String>,
+    },
+    /// Every line containing this exact text, as `{ address, text }`. Lines in
+    /// fenced code are skipped. A reverse lookup for a client that has the
+    /// literal — what references this bullet — with no meaning attached here.
+    Search {
+        // allow_hyphen_values: the text is whatever the caller is looking for.
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
     },
     /// Reads a written date expression ("next friday", "today+3") as a date.
     /// Touches no vault.
@@ -714,6 +723,10 @@ fn handle_bullet_set(
     }
 }
 
+fn handle_search(config: &AgendaConfig, text: &str) -> Value {
+    json!({"code": 200, "matches": search_text(config, text)})
+}
+
 fn handle_files(config: &AgendaConfig) -> Value {
     json!({"code": 200, "files": files_list(config)})
 }
@@ -963,6 +976,7 @@ pub fn get_output() -> CliOutput {
         Commands::BulletSet { uid, text, body } => {
             handle_bullet_set(&config, uid, text.as_deref(), body.as_deref())
         }
+        Commands::Search { text } => handle_search(&config, text),
         Commands::Files {} => handle_files(&config),
         Commands::FileGet { path } => handle_file_get(&config, path),
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),
