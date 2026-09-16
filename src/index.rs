@@ -279,7 +279,7 @@ fn is_task_line(config: &AgendaConfig, line: &str) -> bool {
 /// alone. Deliberately a text edit rather than a re-render: re-rendering would
 /// also reorder properties and normalise spacing on every task in the vault,
 /// turning an index pass into a reformat of the user's notes.
-fn line_with_id(line: &str, uid: &str) -> String {
+pub(crate) fn line_with_id(line: &str, uid: &str) -> String {
     let stamp = format!("@{}({})", ID_PROPERTY, uid);
     let existing = format!("@{}(", ID_PROPERTY);
 
@@ -292,54 +292,122 @@ fn line_with_id(line: &str, uid: &str) -> String {
     format!("{}{}{}", &line[..start], stamp, &line[start + end + 1..])
 }
 
-/// What giving one task an id came to.
+/// What giving one bullet an id came to.
 pub struct TaskIndexReport {
-    /// The id the task now wears — the one it already had, or the fresh one.
+    /// The id the bullet now wears — the one it already had, or the fresh one.
     pub uid: String,
-    /// Whether anything was written. False when the task already had an id.
+    /// Whether anything was written. False when the bullet already had an id.
     pub written: bool,
+    /// Where the bullet was found, as `path:line`.
+    pub address: String,
+    /// The line reached, indent and marker stripped — what a client checks
+    /// against the bullet it *meant* before trusting the id.
+    pub text: String,
 }
 
-/// Gives **one** task an id, and writes one line of one file.
+/// Where a walk to a bullet starts.
+pub enum IndexRoot {
+    /// A `path:line` address — the bullet itself, or the root of a path.
+    Address(String),
+    /// The bullet wearing this id, wherever it is.
+    Uid(String),
+    /// A vault file's top level; needs a path.
+    File(String),
+}
+
+/// One bullet, named by a root and the child-index path down from it.
+pub struct IndexTarget {
+    pub root: IndexRoot,
+    pub path: Vec<usize>,
+}
+
+impl IndexTarget {
+    pub fn address(address: &str) -> Self {
+        IndexTarget {
+            root: IndexRoot::Address(address.to_string()),
+            path: Vec::new(),
+        }
+    }
+}
+
+/// The line's text as a client sees it: indent and bullet marker gone, the
+/// rest — `@id` included — as written.
+fn bullet_text(line: &str) -> String {
+    let trimmed = line.trim_start();
+    trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("+ "))
+        .unwrap_or(trimmed)
+        .trim_end()
+        .to_string()
+}
+
+/// Gives **one** bullet an id, and writes one line of one file.
 ///
 /// The whole-vault pass is the right answer to "make this vault comparable"; it
-/// is an absurd answer to "I want to record an hour against this task", which is
-/// what asking for it there amounted to — rewriting every file in the vault, and
-/// asking permission first, so a person could start a clock only by consenting
-/// to a change across their notes.
+/// is an absurd answer to "I want to record an hour against this task", or "I
+/// want to point at this bullet from another note" — which is what asking for
+/// it there amounted to: rewriting every file in the vault, and asking
+/// permission first.
 ///
-/// The id is the smallest free one, exactly as a pass would hand out: the vault
-/// is read to see what is taken, and only the target line is rewritten. A task
-/// that already has an id is left alone and answers with it, so calling this
-/// twice is the same as calling it once.
+/// Any bullet line, task or not: a portal's source is whatever the user was
+/// looking at. The id is the smallest free one, exactly as a pass would hand
+/// out: the vault is read to see what is taken, and only the target line is
+/// rewritten. A bullet that already has an id is left alone and answers with
+/// it, so calling this twice is the same as calling it once.
 ///
 /// Unlike `mint_id`, this **does** give the first id in a vault that has none:
-/// it is not a side effect of typing a task, it is somebody asking for this task
-/// to be identifiable.
-pub fn index_task(config: &AgendaConfig, address: &str) -> Result<TaskIndexReport, String> {
+/// it is not a side effect of typing a task, it is somebody asking for this
+/// bullet to be identifiable.
+pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskIndexReport, String> {
     if !config.source.is_writable() {
         return Err("the vault cannot be written to".to_string());
     }
 
-    let (filename, line_number) = split_address(address)?;
+    let (filename, start) = match &target.root {
+        IndexRoot::Address(address) => {
+            let (filename, line_number) = split_address(address)?;
+            let index = line_number
+                .checked_sub(1)
+                .ok_or_else(|| format!("No bullet at {}", address))?;
+            (filename, Some(index))
+        }
+        IndexRoot::Uid(uid) => crate::bullet::bullet_line_by_uid(config, uid)
+            .map(|(filename, index)| (filename, Some(index)))
+            .ok_or_else(|| format!("No bullet with id {}", uid))?,
+        IndexRoot::File(filename) => {
+            if target.path.is_empty() {
+                return Err("--file needs --path".to_string());
+            }
+            (filename.clone(), None)
+        }
+    };
 
     let Some(mut lines) = config.source.read_lines(&filename) else {
         return Err(format!("No such file: {}", filename));
     };
-    let Some(index) = line_number.checked_sub(1) else {
-        return Err(format!("No task at {}", address));
+    if let Some(index) = start
+        && index >= lines.len()
+    {
+        return Err(format!("No bullet at {}:{}", filename, index + 1));
+    }
+
+    let Some(index) = crate::bullet::walk_path(&lines, start, &target.path) else {
+        return Err(format!("No bullet at that path in {}", filename));
     };
-    let Some(line) = lines.get(index) else {
-        return Err(format!("No task at {}", address));
-    };
-    if code_lines(&lines)[index] || !is_task_line(config, line) {
-        return Err(format!("No task at {}", address));
+    let address = format!("{}:{}", filename, index + 1);
+    let line = &lines[index];
+    if code_lines(&lines)[index] || !is_line_bullet(line) {
+        return Err(format!("No bullet at {}", address));
     }
 
     if let Some(uid) = Task::from_string(config, line, "").uid {
         return Ok(TaskIndexReport {
             uid,
             written: false,
+            address,
+            text: bullet_text(line),
         });
     }
 
@@ -350,6 +418,7 @@ pub fn index_task(config: &AgendaConfig, address: &str) -> Result<TaskIndexRepor
     let fresh = sequence.allocate();
 
     lines[index] = line_with_id(&lines[index], &fresh);
+    let text = bullet_text(&lines[index]);
     let path = config.vault_dir.join(&filename);
     file_lines_write(path.to_string_lossy().as_ref(), &lines)
         .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
@@ -360,6 +429,8 @@ pub fn index_task(config: &AgendaConfig, address: &str) -> Result<TaskIndexRepor
     Ok(TaskIndexReport {
         uid: fresh,
         written: true,
+        address,
+        text,
     })
 }
 

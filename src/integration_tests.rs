@@ -1616,7 +1616,7 @@ mod input_source {
 #[cfg(test)]
 mod index_vault {
     use crate::config::AgendaConfig;
-    use crate::index::{index_task, index_vault};
+    use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
     use tempfile::TempDir;
 
     fn vault(files: &[(&str, &str)]) -> TempDir {
@@ -1663,7 +1663,7 @@ mod index_vault {
         ]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        let report = index_task(&config, "notes.md:2").unwrap();
+        let report = index_task(&config, &IndexTarget::address("notes.md:2")).unwrap();
 
         assert!(report.written);
         let lines: Vec<String> = read(&dir, "notes.md").lines().map(String::from).collect();
@@ -1679,7 +1679,7 @@ mod index_vault {
         let dir = vault(&[("notes.md", "- taken #TODO @id(1)\n- next #TODO\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        let report = index_task(&config, "notes.md:2").unwrap();
+        let report = index_task(&config, &IndexTarget::address("notes.md:2")).unwrap();
 
         assert_eq!(report.uid, "2");
     }
@@ -1691,7 +1691,7 @@ mod index_vault {
         let dir = vault(&[("notes.md", "- Buy milk #TODO @id(abc)\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        let report = index_task(&config, "notes.md:1").unwrap();
+        let report = index_task(&config, &IndexTarget::address("notes.md:1")).unwrap();
 
         assert_eq!(report.uid, "abc");
         assert!(!report.written);
@@ -1705,7 +1705,7 @@ mod index_vault {
         let dir = vault(&[("notes.md", "- alone #TODO\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        let report = index_task(&config, "notes.md:1").unwrap();
+        let report = index_task(&config, &IndexTarget::address("notes.md:1")).unwrap();
 
         assert!(report.written);
         assert!(read(&dir, "notes.md").contains(&format!("@id({})", report.uid)));
@@ -1716,10 +1716,10 @@ mod index_vault {
         let dir = vault(&[("notes.md", "# A heading\n- a task #TODO\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        assert!(index_task(&config, "notes.md:1").is_err(), "a heading");
-        assert!(index_task(&config, "notes.md:9").is_err(), "past the end");
-        assert!(index_task(&config, "nope.md:1").is_err(), "no such file");
-        assert!(index_task(&config, "notes.md").is_err(), "not an address");
+        assert!(index_task(&config, &IndexTarget::address("notes.md:1")).is_err(), "a heading");
+        assert!(index_task(&config, &IndexTarget::address("notes.md:9")).is_err(), "past the end");
+        assert!(index_task(&config, &IndexTarget::address("nope.md:1")).is_err(), "no such file");
+        assert!(index_task(&config, &IndexTarget::address("notes.md")).is_err(), "not an address");
     }
 
     /// A plain bullet's id is taken too. A portal source need not be a task,
@@ -1735,7 +1735,7 @@ mod index_vault {
         assert_eq!(lines[0], "- prose @id(1)");
         assert_eq!(lines[1], "- a task #TODO @id(2)");
 
-        let report = index_task(&config, "notes.md:2").unwrap();
+        let report = index_task(&config, &IndexTarget::address("notes.md:2")).unwrap();
         assert_eq!(report.uid, "2");
     }
 
@@ -1756,6 +1756,69 @@ mod index_vault {
         assert_eq!(lines[0], "- one #TODO @id(1)");
         assert_eq!(lines[1], "- copied prose @id(2)");
         assert_eq!(lines[2], "- plain prose");
+    }
+
+    /// A plain bullet is a source of identity too. One line changes.
+    #[test]
+    fn a_plain_bullet_gains_an_id_by_address() {
+        let dir = vault(&[("notes.md", "- a task #TODO\n- just prose\n  - a child\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_task(&config, &IndexTarget::address("notes.md:2")).unwrap();
+
+        assert!(report.written);
+        assert_eq!(report.address, "notes.md:2");
+        assert_eq!(report.text, format!("just prose @id({})", report.uid));
+        assert_eq!(
+            read(&dir, "notes.md"),
+            format!("- a task #TODO\n- just prose @id({})\n  - a child\n", report.uid)
+        );
+    }
+
+    /// A client that knows a bullet's place in the tree, not its line: the walk
+    /// steps over a blank line, a continuation line and a fenced block, exactly
+    /// as the web parser does.
+    #[test]
+    fn a_bullet_is_reached_by_path_under_a_task_a_uid_or_a_file() {
+        let dir = vault(&[(
+            "notes.md",
+            "- root #TODO @id(r)\n  - first\n    runs on\n\n    ```\n    - fake\n    ```\n    - one\n    - two\n  - second\n- other\n- third\n",
+        )]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let by_task = IndexTarget {
+            root: IndexRoot::Address("notes.md:1".to_string()),
+            path: vec![0, 1],
+        };
+        let report = index_task(&config, &by_task).unwrap();
+        assert_eq!((report.address.as_str(), report.text.as_str()), ("notes.md:9", "two @id(1)"));
+
+        let by_uid = IndexTarget {
+            root: IndexRoot::Uid("r".to_string()),
+            path: vec![1],
+        };
+        let report = index_task(&config, &by_uid).unwrap();
+        assert_eq!(report.address, "notes.md:10");
+        assert_eq!(report.text, "second @id(2)");
+
+        let by_file = IndexTarget {
+            root: IndexRoot::File("notes.md".to_string()),
+            path: vec![2],
+        };
+        let report = index_task(&config, &by_file).unwrap();
+        assert_eq!(report.address, "notes.md:12");
+        assert_eq!(report.text, "third @id(3)");
+
+        let missing = IndexTarget {
+            root: IndexRoot::Address("notes.md:1".to_string()),
+            path: vec![0, 7],
+        };
+        assert!(index_task(&config, &missing).is_err(), "no such step");
+        let no_path = IndexTarget {
+            root: IndexRoot::File("notes.md".to_string()),
+            path: vec![],
+        };
+        assert!(index_task(&config, &no_path).is_err(), "a file needs a path");
     }
 
     /// A button the user can press twice must be safe to press twice.
@@ -2531,7 +2594,7 @@ mod code_block_mutations {
     use super::outline::*;
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::index::{index_task, index_vault};
+    use crate::index::{IndexTarget, index_task, index_vault};
     use crate::task::{TaskFields, task_add, task_capture, task_get_by_id, task_set_fields};
     use std::collections::HashMap;
     use tempfile::TempDir;
@@ -2651,7 +2714,7 @@ mod code_block_mutations {
     fn indexing_a_task_line_inside_a_code_block_is_refused() {
         let (dir, config) = copy();
 
-        assert!(index_task(&config, "file.md:22").is_err());
+        assert!(index_task(&config, &IndexTarget::address("file.md:22")).is_err());
         assert_eq!(lines(&dir), original());
     }
 }

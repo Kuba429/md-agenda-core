@@ -4,7 +4,7 @@ use crate::files::{
     file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
     file_content_set, files_list,
 };
-use crate::index::{index_task, index_vault};
+use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::query::{GrepStrategy, analyze_query, parse_and_filter, parse_query, strategy_regex};
 use crate::repository::MarkdownTaskRepository;
 use crate::task::task_add;
@@ -209,9 +209,20 @@ pub enum Commands {
     /// A client that needs a task to be identifiable — to record hours against
     /// it, to point at it from another document — asks for that, not for a pass
     /// over every file in the vault.
+    ///
+    /// The bullet need not be a task: a portal's source is whatever bullet the
+    /// user was looking at. `--path a.b` walks child indexes down from the root
+    /// (`--task-id`, `--uid`, or a whole `--file`), which is how a client that
+    /// knows a bullet's place in the tree but not its line number names it.
     Index {
         #[arg(long)]
         task_id: Option<String>,
+        #[arg(long)]
+        uid: Option<String>,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        path: Option<String>,
     },
 }
 
@@ -414,16 +425,49 @@ fn handle_index(config: &AgendaConfig) -> Value {
     }
 }
 
-/// One task's id, minted if it had none.
-fn handle_index_task(config: &AgendaConfig, address: &str) -> Value {
-    match index_task(config, address) {
+/// One bullet's id, minted if it had none.
+fn handle_index_target(config: &AgendaConfig, target: &IndexTarget) -> Value {
+    match index_task(config, target) {
         Ok(report) => json!({
             "code": 200,
             "uid": report.uid,
             "written": report.written,
+            "address": report.address,
+            "text": report.text,
         }),
         Err(error) => json!({ "code": 400, "error": error }),
     }
+}
+
+/// Which bullet an `index` invocation names, or why it names none. Exactly one
+/// root may be given; a path needs one.
+fn index_target(
+    task_id: &Option<String>,
+    uid: &Option<String>,
+    file: &Option<String>,
+    path: &Option<String>,
+) -> Result<Option<IndexTarget>, String> {
+    let roots: Vec<IndexRoot> = [
+        task_id.as_ref().map(|a| IndexRoot::Address(a.clone())),
+        uid.as_ref().map(|u| IndexRoot::Uid(u.clone())),
+        file.as_ref().map(|f| IndexRoot::File(f.clone())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    if roots.len() > 1 {
+        return Err("--task-id, --uid and --file name three different roots".to_string());
+    }
+    let Some(root) = roots.into_iter().next() else {
+        if path.is_some() {
+            return Err("--path needs --task-id, --uid or --file".to_string());
+        }
+        return Ok(None);
+    };
+
+    let path = crate::bullet::parse_path(path.as_deref().unwrap_or(""))?;
+    Ok(Some(IndexTarget { root, path }))
 }
 
 /// The task wearing this durable id, resolved like `get --task-id` once found.
@@ -868,9 +912,15 @@ pub fn get_output() -> CliOutput {
         Commands::Date { expr } => handle_date(expr),
         Commands::States {} => handle_states(&config),
         Commands::Config {} => handle_config(&config),
-        Commands::Index { task_id } => match task_id {
-            Some(address) => handle_index_task(&config, address),
-            None => handle_index(&config),
+        Commands::Index {
+            task_id,
+            uid,
+            file,
+            path,
+        } => match index_target(task_id, uid, file, path) {
+            Ok(Some(target)) => handle_index_target(&config, &target),
+            Ok(None) => handle_index(&config),
+            Err(error) => json!({ "code": 400, "error": error }),
         },
     };
 
