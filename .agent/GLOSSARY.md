@@ -64,6 +64,22 @@ inserted above it. Its `uid` is its **identity**: an `@id(...)` in the line itse
 Written by `index` and by `mint_id`, but only in a vault that already has ids. Every id in the API
 is still the address.
 
+## Bullet path
+
+`bullet.rs` — a bullet named by its place in the outline rather than its line: `3.1` is the
+second child of the file's fourth top-level bullet. Children are bullet lines nested under a
+bullet (blank lines, continuation prose and fenced code are not); a bullet's parent is the
+nearest earlier bullet with a smaller indent. `walk_path` goes down from a root (an address,
+a uid, or a file's top level), `bullet_path` reads back up. The walk mirrors the web parser
+(`markdown.ts::parseMarkdownIntoTree`), which is the whole reason it exists.
+
+## BulletRef
+
+`bullet.rs` — one bullet resolved: `address`, `uid`, `path`, its own `text` (line plus
+continuation lines), its `body` (the subtree, dedented) and the `task` on it if the line
+is one. `bullet_by_uid` answers `None` for an id nothing wears — an answer, not an error.
+`bullet_set` is the write side, by uid.
+
 ## Index
 
 `index.rs` — `index_vault` walks every file and writes an `@id(...)` into every task line that

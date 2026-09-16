@@ -81,6 +81,21 @@ holds the mechanical workflow and outranks this file for that.
 - **"Does this vault use ids?" is answered by the vault, not by a flag.** An empty set of ids makes
   `mint_id` answer `None`, so a never-indexed vault keeps its notes unmarked and an indexed one
   gets every new task identified. Nothing to keep in sync, nothing to migrate.
+- **Any bullet may carry an id; the pass mints fresh ones for tasks only** (2026-09-16). A plain
+  bullet is a portal's source, so `taken_ids`, `index_task` and the duplicate half of
+  `index_vault` read every bullet line — an id the pass did not count is one it hands out twice.
+  But "index" does not mean "stamp every note": a prose bullet gets an id when somebody asks for
+  *that* bullet (`index --task-id` / `--uid` / `--file`, with `--path`).
+- **`bullet --uid` answers `null` for an id nothing wears, with code 200.** A removed source is
+  something a client *draws*; every client turns `code >= 400` into an error toast. Same shape as
+  `date: null`.
+- **A path is how a client names a bullet it cannot address.** The outline editor's document has
+  no blank lines and its own indent width, so a `path:line` computed from it is a guess. The walk
+  in `bullet.rs` mirrors `markdown.ts::parseMarkdownIntoTree` (bullet lines outside fences,
+  parent = nearest earlier bullet with smaller indent) and the answer carries the line's `text` so
+  the caller verifies before trusting the id. Where they can still disagree: tabs (`compute_line_indent`
+  counts one as two, the web counts one as one character) and odd indents (the web floors to
+  levels of two).
 
 ## Query and grep
 

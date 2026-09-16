@@ -68,15 +68,25 @@ this task now" and cannot answer "is this the same task as that one".
 
 A task may also carry a durable **identity**, `@id(...)` in its own line, lifted
 out of `properties` into the response's `uid` field. `get --uid <id>` resolves
-one. Two things write it, and never a read:
+a task by it; `bullet --uid <id>` resolves **any bullet** by it. Three things
+write one, and never a read:
 
 - `index` — the pass over the whole vault, which renumbers from the smallest
   free id and reissues duplicates.
+- `index --task-id <addr>` (or `--uid` / `--file`, with `--path`) — one id for
+  one bullet, on demand, task or not.
 - `capture` / `add` — a task created in a vault that **already has ids** is born
   with one, so it can be paired in a diff before the next index pass. A vault
   with no ids in it is left alone: indexing rewrites every file and is a
   deliberate act, so creating a task is not what starts writing identities into
   notes whose owner never asked.
+
+**Any bullet line may carry an id**, not only a task. A plain bullet with one is
+a *source* something else points at (a client's portal: `![[id:7]]` embeds the
+bullet wearing `@id(7)`). Every id in the vault counts as taken, whatever line
+it is on, and a duplicate on a plain bullet is reissued by `index` exactly as a
+duplicate on a task is — but the whole-vault pass hands **fresh** ids to tasks
+only. A prose bullet gets one when somebody asks for that bullet.
 
 ## States
 
@@ -340,15 +350,30 @@ agenda-core capture --title "Buy milk" --target "agenda.md:5"    # as subtask of
 
 ```bash
 agenda-core index                          # {"code":200,"written":12,"reassigned":1,"tasks":40,"files":6}
-agenda-core index --task-id "notes.md:12"  # {"code":200,"uid":"7","written":true}
+agenda-core index --task-id "notes.md:12"  # {"code":200,"uid":"7","written":true,"address":"notes.md:12","text":"Buy milk #TODO @id(7)"}
+agenda-core index --task-id "notes.md:12" --path 0.2   # the third child of the first child of that bullet
+agenda-core index --uid 7 --path 1                     # the second child of the bullet wearing @id(7)
+agenda-core index --file notes.md --path 3.1           # the second child of the file's fourth top-level bullet
 ```
 
-`--task-id` gives **that one task** an id: the smallest free one, written into
-that line and no other, leaving every other file alone. A task that already has
-an id answers with it and writes nothing (`"written": false`), so asking twice is
-asking once. This is what a client wants when it needs one task to be
-identifiable — to record hours against it, to point at it from another document
-— and a whole-vault pass is not an acceptable price for that.
+`--task-id` gives **that one bullet** an id — a task line or a plain bullet: the
+smallest free one, written into that line and no other, leaving every other file
+alone. A bullet that already has an id answers with it and writes nothing
+(`"written": false`), so asking twice is asking once. This is what a client
+wants when it needs one bullet to be identifiable — to record hours against a
+task, to embed a bullet from another document — and a whole-vault pass is not an
+acceptable price for that.
+
+**`--path`** names a bullet by its place in the outline instead of by its line:
+`a.b.c` is child `a` of the root, then child `b` of that, then child `c`. The
+root is the bullet at `--task-id`, the bullet wearing `--uid`, or the top level
+of `--file` (which needs a path). Children are the bullet lines nested under a
+bullet, in order; blank lines, continuation prose and fenced code are not
+children. It exists because an outline editor knows where a bullet sits and
+cannot know its line number — its document has no blank lines and its own
+indentation. The answer carries `address` and `text` (the line without indent
+and marker) so the caller can check it reached the bullet it meant **before**
+trusting the id.
 
 Writes an `@id(...)` into every task line that has none, and reissues any id two
 tasks share — the normal result of copying a task line. Ids are spelled in a
@@ -363,6 +388,62 @@ client checks before making a commit out of it.
 
 `capture` and `add` also write an id, but only in a vault that already has some:
 see [Task IDs](#task-ids).
+
+## `bullet` — One bullet, task or not
+
+```bash
+agenda-core bullet --uid 7
+agenda-core bullet --address notes.md:12
+# {"code":200,"bullet":{"address":"notes.md:12","uid":"7","path":"3.1",
+#   "text":"first child @id(7)\ncontinuation line",
+#   "body":"- grandchild #TODO @id(t1)\n- second",
+#   "task":null}}
+agenda-core bullet --uid nope               # {"code":200,"bullet":null}
+```
+
+| Field | What it is |
+|-------|------------|
+| `address` | `path:line`, where the bullet is now |
+| `uid` | its `@id(...)`, or `null` |
+| `path` | its place in the file's outline, `3.1` — what `index --file <f> --path` would take, and what a client narrows onto |
+| `text` | its own line without indent and marker, plus any continuation lines under it, dedented and joined with `\n`. The `@id` stays in the text |
+| `body` | its subtree, from the first child bullet to the end of its block, dedented so a direct child sits at column 0; `""` when there is none |
+| `task` | the task on that line, resolved as `get --task-id` would, or `null` for a plain bullet |
+
+**A `--uid` nothing wears answers `"bullet": null` with code 200.** A source
+that no longer exists is an answer — a client draws the thing pointing at it as
+removed — and every client turns a `code >= 400` into an error message. An
+`--address` that is not a bullet line is a 400.
+
+## `bullet-set` — Write one bullet by its id
+
+```bash
+agenda-core bullet-set --uid 7 --text "renamed"                 # the line; the @id is kept
+agenda-core bullet-set --uid 7 --body $'- child one\n  - nested'  # the subtree
+agenda-core bullet-set --uid 7 --text $'first\nsecond line' --body ""   # both; "" clears the subtree
+```
+
+The write behind an embed: the caller has an id, not a line number, because the
+line may have moved. `--text` is the bullet's text as `bullet` reports it — its
+first line replaces the bullet line (indent and marker kept; the `@id` is put
+back if the text dropped it), the rest become continuation lines. `--body` is
+the subtree as `bullet` reports it, written under the bullet at the indent the
+file already uses for its children, with the body's own nesting kept. A field
+not given is left as it was; at least one must be. Answers the bullet re-read
+from disk, in `bullet`'s shape, so what comes back is what was kept. Refused
+under `--input`.
+
+## `search` — Every line containing a text
+
+```bash
+agenda-core search --text '![[id:7]]'
+# {"code":200,"matches":[{"address":"notes.md:12","text":"- ![[id:7]]"},{"address":"sub/b.md:1","text":"- see ![[id:7]] too"}]}
+```
+
+A literal substring search over every line of every file, in vault order. Lines
+inside fenced code are skipped. An empty text matches nothing. Core attaches no
+meaning to the text: this is the reverse lookup for a client that has the
+literal it is looking for — what references this bullet, before it is deleted.
 
 ## `date` — Resolve a written date
 
