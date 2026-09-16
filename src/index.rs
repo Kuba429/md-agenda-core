@@ -212,11 +212,13 @@ impl IdSequence {
     }
 }
 
-/// Every id the vault currently wears.
+/// Every id the vault currently wears — on any bullet, task or not.
 ///
 /// Read in full, always: a candidate must be checked against ids *below* the
 /// task being written as well as above it, and the cache is a hint that a
-/// hand-edit can already have overtaken.
+/// hand-edit can already have overtaken. A plain bullet can carry an id too
+/// (a portal source), and one the pass did not count is one it would hand out
+/// a second time.
 fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
     let mut taken = HashSet::new();
     for filename in config.source.list_files() {
@@ -225,7 +227,7 @@ fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
         };
         let code = code_lines(&lines);
         for (line, is_code) in lines.iter().zip(code) {
-            if is_code || !is_task_line(config, line) {
+            if is_code || !is_line_bullet(line) {
                 continue;
             }
             if let Some(uid) = Task::from_string(config, line, "").uid {
@@ -402,15 +404,23 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
     for (file_index, (_, lines)) in files.iter().enumerate() {
         let code = code_lines(lines);
         for (line_index, line) in lines.iter().enumerate() {
-            if code[line_index] || !is_task_line(config, line) {
+            if code[line_index] || !is_line_bullet(line) {
                 continue;
             }
-            report.tasks += 1;
+            let is_task = is_task_line(config, line);
+            if is_task {
+                report.tasks += 1;
+            }
 
+            // A plain bullet is a source of identity too: a duplicate on one is
+            // reissued exactly as on a task, but a plain bullet *without* an id
+            // is left alone — stamping every note in the vault is not what a
+            // pass means.
             match Task::from_string(config, line, "").uid {
                 Some(uid) if taken.insert(uid.clone()) => continue,
                 Some(_) => report.reassigned += 1,
-                None => report.written += 1,
+                None if is_task => report.written += 1,
+                None => continue,
             }
             needs_id.push((file_index, line_index));
         }

@@ -1722,6 +1722,42 @@ mod index_vault {
         assert!(index_task(&config, "notes.md").is_err(), "not an address");
     }
 
+    /// A plain bullet's id is taken too. A portal source need not be a task,
+    /// and an id the pass did not count is one it hands out twice.
+    #[test]
+    fn a_plain_bullets_id_is_never_handed_out_again() {
+        let dir = vault(&[("notes.md", "- prose @id(1)\n- a task #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        index_vault(&config).unwrap();
+
+        let lines: Vec<String> = read(&dir, "notes.md").lines().map(String::from).collect();
+        assert_eq!(lines[0], "- prose @id(1)");
+        assert_eq!(lines[1], "- a task #TODO @id(2)");
+
+        let report = index_task(&config, "notes.md:2").unwrap();
+        assert_eq!(report.uid, "2");
+    }
+
+    /// A copied prose line carrying an id is a duplicate like a copied task line,
+    /// and the second copy is reissued; a prose line with no id stays unmarked.
+    #[test]
+    fn a_duplicate_id_on_a_plain_bullet_is_reissued() {
+        let dir = vault(&[(
+            "notes.md",
+            "- one #TODO @id(1)\n- copied prose @id(1)\n- plain prose\n",
+        )]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_vault(&config).unwrap();
+
+        assert_eq!((report.reassigned, report.written, report.tasks), (1, 0, 1));
+        let lines: Vec<String> = read(&dir, "notes.md").lines().map(String::from).collect();
+        assert_eq!(lines[0], "- one #TODO @id(1)");
+        assert_eq!(lines[1], "- copied prose @id(2)");
+        assert_eq!(lines[2], "- plain prose");
+    }
+
     /// A button the user can press twice must be safe to press twice.
     #[test]
     fn running_it_again_changes_nothing() {
