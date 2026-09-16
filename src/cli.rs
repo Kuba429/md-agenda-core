@@ -1,3 +1,4 @@
+use crate::bullet::{bullet_by_address, bullet_by_uid};
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
 use crate::files::{
@@ -180,6 +181,18 @@ pub enum Commands {
         // with the "- " bullet.
         #[arg(long, allow_hyphen_values = true)]
         content: Option<String>,
+    },
+    /// Resolves one bullet — task or not — by its durable id or its address:
+    /// where it is, its text, its subtree, and the task on it if it is one.
+    ///
+    /// A `--uid` nothing wears answers `"bullet": null` with code 200. A portal
+    /// whose source is gone is drawn as removed, which is an answer and not an
+    /// error; the clients turn every `code >= 400` into an error message.
+    Bullet {
+        #[arg(long)]
+        uid: Option<String>,
+        #[arg(long)]
+        address: Option<String>,
     },
     /// Reads a written date expression ("next friday", "today+3") as a date.
     /// Touches no vault.
@@ -659,6 +672,20 @@ fn handle_capture(
     }
 }
 
+fn handle_bullet(config: &AgendaConfig, uid: Option<&str>, address: Option<&str>) -> Value {
+    match (uid, address) {
+        (Some(_), Some(_)) => {
+            json!({"code": 400, "error": "--uid and --address name two different bullets"})
+        }
+        (Some(uid), None) => json!({"code": 200, "bullet": bullet_by_uid(config, uid)}),
+        (None, Some(address)) => match bullet_by_address(config, address) {
+            Ok(bullet) => json!({"code": 200, "bullet": bullet}),
+            Err(error) => json!({"code": 400, "error": error}),
+        },
+        (None, None) => json!({"code": 400, "error": "Either --uid or --address is required"}),
+    }
+}
+
 fn handle_files(config: &AgendaConfig) -> Value {
     json!({"code": 200, "files": files_list(config)})
 }
@@ -902,6 +929,9 @@ pub fn get_output() -> CliOutput {
             property,
             tag,
         ),
+        Commands::Bullet { uid, address } => {
+            handle_bullet(&config, uid.as_deref(), address.as_deref())
+        }
         Commands::Files {} => handle_files(&config),
         Commands::FileGet { path } => handle_file_get(&config, path),
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),

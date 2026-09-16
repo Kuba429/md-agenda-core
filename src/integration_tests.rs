@@ -2718,3 +2718,67 @@ mod code_block_mutations {
         assert_eq!(lines(&dir), original());
     }
 }
+
+/// A portal embeds a bullet by id, so a bullet — task or not — has to answer
+/// for itself: where it is, what it says, what hangs under it.
+#[cfg(test)]
+mod portals {
+    use super::scenarios::*;
+    use crate::bullet::{bullet_by_address, bullet_by_uid};
+    use crate::config::AgendaConfig;
+
+    fn config() -> AgendaConfig {
+        AgendaConfig::new(vault_path("portals"))
+    }
+
+    #[test]
+    fn a_plain_bullet_resolves_by_uid_with_its_continuation_and_subtree() {
+        let bullet = bullet_by_uid(&config(), "c1").unwrap();
+
+        assert_eq!(bullet.address, "a.md:2");
+        assert_eq!(bullet.path, "0.0");
+        assert_eq!(bullet.uid.as_deref(), Some("c1"));
+        assert_eq!(bullet.text, "first child @id(c1)\ncontinuation line");
+        assert_eq!(bullet.body, "- grandchild #TODO @id(t1)");
+        assert!(bullet.task.is_none(), "not a task line");
+    }
+
+    #[test]
+    fn a_subtree_is_dedented_to_its_direct_children() {
+        let bullet = bullet_by_uid(&config(), "p1").unwrap();
+
+        assert_eq!(bullet.path, "0");
+        assert_eq!(bullet.text, "Project @id(p1)");
+        assert_eq!(
+            bullet.body,
+            "- first child @id(c1)\n  continuation line\n  - grandchild #TODO @id(t1)\n- second child"
+        );
+    }
+
+    #[test]
+    fn a_task_line_carries_its_task() {
+        let bullet = bullet_by_uid(&config(), "t1").unwrap();
+
+        let task = bullet.task.expect("a task line resolves its task");
+        assert_eq!(task.id, "a.md:4");
+        assert_eq!(task.title, "grandchild");
+        assert_eq!(task.uid.as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn a_source_that_does_not_exist_is_none() {
+        assert_eq!(bullet_by_uid(&config(), "zz"), None);
+    }
+
+    #[test]
+    fn a_bullet_resolves_by_address_too() {
+        let bullet = bullet_by_address(&config(), "sub/b.md:1").unwrap();
+        assert_eq!(bullet.text, "![[id:p1]]");
+        assert_eq!(bullet.uid, None);
+        assert_eq!(bullet.path, "0");
+
+        assert!(bullet_by_address(&config(), "a.md:8").is_err(), "a heading");
+        assert!(bullet_by_address(&config(), "a.md:99").is_err(), "past the end");
+        assert!(bullet_by_address(&config(), "nope.md:1").is_err(), "no such file");
+    }
+}

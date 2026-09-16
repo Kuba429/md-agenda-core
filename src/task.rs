@@ -285,15 +285,20 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
     let task_indent = compute_line_indent(task_line);
 
     let end = body_end(file_lines, line_nr, task_indent);
-    let raw_lines = &file_lines[line_nr..end];
+    let code = code_lines(file_lines);
+    dedent_lines(&file_lines[line_nr..end], &code[line_nr..end])
+}
 
+/// The lines with their shared indentation taken off, joined with newlines.
+///
+/// Blank lines carry no indent, and code can sit flush left: neither may drag
+/// the dedent down to zero. The one rule for turning a run of file lines into
+/// a body a client can parse, shared by a task's body and a bullet's subtree.
+pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
     if raw_lines.is_empty() {
         return String::new();
     }
 
-    // Blank lines carry no indent, and code can sit flush left: neither may drag
-    // the dedent down to zero.
-    let code = &code_lines(file_lines)[line_nr..end];
     let min_indent = raw_lines
         .iter()
         .zip(code)

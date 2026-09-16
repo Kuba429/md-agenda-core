@@ -25,6 +25,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::bullet::bullet_text;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::file_lines_write;
@@ -328,19 +329,6 @@ impl IndexTarget {
             path: Vec::new(),
         }
     }
-}
-
-/// The line's text as a client sees it: indent and bullet marker gone, the
-/// rest — `@id` included — as written.
-fn bullet_text(line: &str) -> String {
-    let trimmed = line.trim_start();
-    trimmed
-        .strip_prefix("- ")
-        .or_else(|| trimmed.strip_prefix("* "))
-        .or_else(|| trimmed.strip_prefix("+ "))
-        .unwrap_or(trimmed)
-        .trim_end()
-        .to_string()
 }
 
 /// Gives **one** bullet an id, and writes one line of one file.

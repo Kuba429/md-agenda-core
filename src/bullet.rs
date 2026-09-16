@@ -14,9 +14,120 @@
 //! node with a strictly smaller indent, and blank or continuation lines are
 //! nobody's children.
 
+use serde::Serialize;
+
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
-use crate::task::{Task, compute_line_indent, is_line_bullet};
+use crate::task::{
+    Task, body_end, compute_line_indent, dedent_lines, has_state, is_line_bullet, task_get_by_id,
+};
+
+/// One bullet, resolved: where it is, what it says, and what hangs under it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BulletRef {
+    /// `path:line`, 1-based — the address a client can act on *now*.
+    pub address: String,
+    pub uid: Option<String>,
+    /// The child-index path from the file's top level, `3.1`.
+    pub path: String,
+    /// The bullet's own text: its line without indent and marker, then any
+    /// continuation lines (indented prose before the first child bullet),
+    /// dedented, joined with `\n`. The `@id(...)` stays in — a client hides
+    /// it in the render, never in the text.
+    pub text: String,
+    /// The subtree: from the first child bullet to the end of the block,
+    /// dedented so a direct child sits at column 0. `""` when there is none.
+    pub body: String,
+    /// The task on this line, resolved as `get --task-id` would, when the line
+    /// is one. A client acting on a portal's state or chips needs the task, not
+    /// the text.
+    pub task: Option<Task>,
+}
+
+/// The bullet's own text and its subtree, split where the first child bullet
+/// begins. Both are dedented with the rule a task body uses.
+fn split_text_and_body(lines: &[String], index: usize) -> (String, String) {
+    let code = code_lines(lines);
+    let indent = compute_line_indent(&lines[index]);
+    let end = body_end(lines, index + 1, indent);
+
+    let first_child = (index + 1..end)
+        .find(|&i| is_node(lines, &code, i))
+        .unwrap_or(end);
+
+    let continuation = dedent_lines(&lines[index + 1..first_child], &code[index + 1..first_child]);
+    let body = dedent_lines(&lines[first_child..end], &code[first_child..end]);
+
+    let own = bullet_text(&lines[index]);
+    let text = if continuation.trim().is_empty() {
+        own
+    } else {
+        format!("{}\n{}", own, continuation.trim_end())
+    };
+    (text, body)
+}
+
+/// The line's text as a client sees it: indent and bullet marker gone, the
+/// rest — `@id` included — as written.
+pub(crate) fn bullet_text(line: &str) -> String {
+    let trimmed = line.trim_start();
+    trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("+ "))
+        .unwrap_or(trimmed)
+        .trim_end()
+        .to_string()
+}
+
+fn resolve(config: &AgendaConfig, filename: &str, lines: &[String], index: usize) -> BulletRef {
+    let address = format!("{}:{}", filename, index + 1);
+    let line = &lines[index];
+    let (text, body) = split_text_and_body(lines, index);
+    let task = if has_state(config, line) {
+        Some(task_get_by_id(config, &address))
+    } else {
+        None
+    };
+
+    BulletRef {
+        uid: Task::from_string(config, line, "").uid,
+        path: bullet_path(lines, index),
+        address,
+        text,
+        body,
+        task,
+    }
+}
+
+/// The bullet at a `path:line` address, or why there is none there.
+pub fn bullet_by_address(config: &AgendaConfig, address: &str) -> Result<BulletRef, String> {
+    let (filename, line) = address
+        .rsplit_once(':')
+        .ok_or_else(|| format!("{} is not a bullet address", address))?;
+    let line_number: usize = line
+        .parse()
+        .map_err(|_| format!("{} is not a bullet address", address))?;
+    let Some(lines) = config.source.read_lines(filename) else {
+        return Err(format!("No such file: {}", filename));
+    };
+    let index = line_number
+        .checked_sub(1)
+        .filter(|&i| i < lines.len())
+        .ok_or_else(|| format!("No bullet at {}", address))?;
+    if !is_node(&lines, &code_lines(&lines), index) {
+        return Err(format!("No bullet at {}", address));
+    }
+    Ok(resolve(config, filename, &lines, index))
+}
+
+/// The bullet wearing `uid`, wherever it has moved to — or `None`. A source
+/// that no longer exists is an *answer*: a portal draws it as removed.
+pub fn bullet_by_uid(config: &AgendaConfig, uid: &str) -> Option<BulletRef> {
+    let (filename, index) = bullet_line_by_uid(config, uid)?;
+    let lines = config.source.read_lines(&filename)?;
+    Some(resolve(config, &filename, &lines, index))
+}
 
 /// The file and 0-based line of the bullet wearing `uid`, anywhere in the
 /// vault. Files are visited in sorted order and lines top to bottom, so two
