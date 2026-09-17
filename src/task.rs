@@ -516,6 +516,22 @@ impl TaskFileRef {
         })
     }
 
+    /// Loads a task to write to, refusing an address that no longer holds one.
+    ///
+    /// An address is `path:line`, and a line inserted above a task moves it. A
+    /// client holding the old address would otherwise write onto whatever sits
+    /// there now — a plain bullet took a whole task body as its own subtree.
+    fn load_task(config: &AgendaConfig, task_id: &str) -> Result<TaskFileRef, String> {
+        let file = TaskFileRef::load(config, task_id)?;
+        if !has_state(config, file.task_line()) {
+            return Err(format!(
+                "No task at {} any more — the file has changed; nothing was written",
+                task_id
+            ));
+        }
+        Ok(file)
+    }
+
     fn task_line(&self) -> &String {
         &self.lines[self.line_nr - 1]
     }
@@ -825,7 +841,7 @@ pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
 }
 
 pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> Result<String, String> {
-    let mut file = TaskFileRef::load(config, id)?;
+    let mut file = TaskFileRef::load_task(config, id)?;
     file.lines[file.line_nr - 1] = line.to_string();
     file.write()?;
     Ok(line.to_string())
@@ -885,7 +901,7 @@ pub fn task_set_fields(
         return Err(format!("Invalid state: {}", s));
     }
 
-    let mut file = TaskFileRef::load(config, task_id)?;
+    let mut file = TaskFileRef::load_task(config, task_id)?;
 
     let original_line = file.task_line();
     let task_indent = compute_line_indent(original_line);
@@ -1036,7 +1052,7 @@ pub fn task_change_state(
     task_id: &str,
     new_state: &str,
 ) -> Result<(), String> {
-    let mut file = TaskFileRef::load(config, task_id)?;
+    let mut file = TaskFileRef::load_task(config, task_id)?;
 
     let updated = line_with_state(config, file.task_line(), new_state);
     file.lines[file.line_nr - 1] = updated;
@@ -1049,7 +1065,7 @@ pub fn task_change_property(
     key: &str,
     value: Option<&str>,
 ) -> Result<(), String> {
-    let mut file = TaskFileRef::load(config, task_id)?;
+    let mut file = TaskFileRef::load_task(config, task_id)?;
 
     let original_line = file.task_line();
 

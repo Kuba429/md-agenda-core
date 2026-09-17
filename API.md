@@ -331,6 +331,23 @@ agenda-core set --id "agenda.md:5" --title "Done!" --state "DONE" --tag win --pr
 
 If both `--line` and any field args are provided, returns `{"code": 400, "error": "Cannot use --line with field arguments..."}`.
 
+### Naming the task by its `@id`
+
+```bash
+agenda-core set --uid 7 --body $'- note'   # the task wearing @id(7), wherever it is now
+```
+
+`--uid` takes the place of `--id`; giving both is a 400, and a uid no task
+wears is a 404 with nothing written. An address is `path:line`, so a line
+inserted above a task moves it — a client that keeps a task open while other
+writes land in the same file names it by `--uid` when it has one.
+
+### A write to a line that is not a task is refused
+
+`set`, `set --line` and `change` check that the address still holds a task line
+before writing, and answer 400 with nothing written when it does not. A stale
+address used to write onto whatever line had moved into its place.
+
 ## `capture` — Add task to file or as subtask
 
 `--target` is optional. If not provided, defaults to `capture.md`. Can be a filename (appends to file) or a task ID (adds as subtask).

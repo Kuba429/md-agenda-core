@@ -1465,6 +1465,7 @@ mod cli_set_response {
             &config,
             Some("tasks.md:1"),
             None,
+            None,
             &TaskFields {
                 tags: Some(&tags),
                 ..Default::default()
@@ -2890,5 +2891,122 @@ mod portals {
         assert!(bullet_by_address(&config(), "a.md:8").is_err(), "a heading");
         assert!(bullet_by_address(&config(), "a.md:99").is_err(), "past the end");
         assert!(bullet_by_address(&config(), "nope.md:1").is_err(), "no such file");
+    }
+}
+
+/// A task's address is `path:line`, and a line inserted above it moves the task
+/// without telling the client holding the old address. A write aimed at that
+/// address used to land on whatever line now sits there — a plain bullet took a
+/// task's whole body as its own subtree. A write whose address no longer holds a
+/// task is refused, and a client that knows the task's `@id` can name it instead.
+#[cfg(test)]
+mod stale_address {
+    use super::scenarios::*;
+    use crate::cli::handle_set;
+    use crate::config::AgendaConfig;
+    use crate::task::{TaskFields, task_change_property, task_change_state, task_line_set};
+
+    fn restore(original: &str) {
+        std::fs::write(vault_path("stale-address").join("tasks.md"), original).unwrap();
+    }
+
+    fn read() -> String {
+        std::fs::read_to_string(vault_path("stale-address").join("tasks.md")).unwrap()
+    }
+
+    #[test]
+    fn set_refuses_a_line_that_is_not_a_task() {
+        let original = read();
+        let config = AgendaConfig::new(vault_path("stale-address"));
+
+        let response = handle_set(
+            &config,
+            Some("tasks.md:2"),
+            None,
+            None,
+            &TaskFields {
+                body: Some("- the body of some other task"),
+                ..Default::default()
+            },
+        );
+        let after = read();
+        restore(&original);
+
+        assert_eq!(response["code"], 400, "response: {}", response);
+        assert_eq!(after, original);
+    }
+
+    #[test]
+    fn a_raw_line_write_refuses_a_line_that_is_not_a_task() {
+        let original = read();
+        let config = AgendaConfig::new(vault_path("stale-address"));
+
+        let result = task_line_set(&config, "tasks.md:2", "* #TODO replaced");
+        let after = read();
+        restore(&original);
+
+        assert!(result.is_err());
+        assert_eq!(after, original);
+    }
+
+    #[test]
+    fn change_refuses_a_line_that_is_not_a_task() {
+        let original = read();
+        let config = AgendaConfig::new(vault_path("stale-address"));
+
+        let state = task_change_state(&config, "tasks.md:2", "DONE");
+        let property = task_change_property(&config, "tasks.md:4", "priority", Some("1"));
+        let after = read();
+        restore(&original);
+
+        assert!(state.is_err());
+        assert!(property.is_err());
+        assert_eq!(after, original);
+    }
+
+    #[test]
+    fn set_by_uid_writes_the_task_wearing_it() {
+        let original = read();
+        let config = AgendaConfig::new(vault_path("stale-address"));
+
+        let response = handle_set(
+            &config,
+            None,
+            Some("s2"),
+            None,
+            &TaskFields {
+                body: Some("- rewritten note"),
+                ..Default::default()
+            },
+        );
+        let after = read();
+        restore(&original);
+
+        assert_eq!(response["code"], 200, "response: {}", response);
+        assert_eq!(response["task"]["id"], "tasks.md:3");
+        assert!(after.contains("* #TODO second task @id(s2)\n    - rewritten note\n"));
+        assert!(after.contains("* #TODO first task\n    - a plain bullet under it\n"));
+    }
+
+    #[test]
+    fn set_by_an_unknown_uid_writes_nothing() {
+        let original = read();
+        let config = AgendaConfig::new(vault_path("stale-address"));
+
+        let response = handle_set(
+            &config,
+            None,
+            Some("nope"),
+            None,
+            &TaskFields {
+                body: Some("- lost"),
+                ..Default::default()
+            },
+        );
+        let after = read();
+        restore(&original);
+
+        assert_eq!(response["code"], 404, "response: {}", response);
+        assert_eq!(after, original);
     }
 }

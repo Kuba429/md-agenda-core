@@ -100,6 +100,10 @@ pub enum Commands {
     Set {
         #[arg(short, long)]
         id: Option<String>,
+        /// Names the task by its durable `@id(...)` instead of its address, so a
+        /// write reaches the same task after lines above it have moved.
+        #[arg(long)]
+        uid: Option<String>,
         // allow_hyphen_values: these carry raw markdown written by the user. A
         // task line and most body lines open with the "- " bullet, so without
         // this clap rejects the value as an unknown flag.
@@ -510,16 +514,18 @@ fn index_target(
 /// A whole-vault scan, deliberately: a `@id(...)` can be anywhere, and the point
 /// of asking by id rather than by address is that the caller does *not* know
 /// where the task is any more.
-fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
-    let repo = MarkdownTaskRepository::new(config.clone());
-    let found = repo
+fn task_address_by_uid(config: &AgendaConfig, wanted: &str) -> Option<String> {
+    MarkdownTaskRepository::new(config.clone())
         .load_all_tasks(false)
         .unwrap_or_default()
         .into_iter()
-        .find(|task| task.uid.as_deref() == Some(wanted));
+        .find(|task| task.uid.as_deref() == Some(wanted))
+        .map(|task| task.id)
+}
 
-    match found {
-        Some(task) => json!({ "task": task_get_by_id(config, &task.id) }),
+fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
+    match task_address_by_uid(config, wanted) {
+        Some(address) => json!({ "task": task_get_by_id(config, &address) }),
         None => json!({ "code": 404, "error": format!("No task with id {}", wanted) }),
     }
 }
@@ -608,6 +614,7 @@ pub(crate) fn handle_get_filtered_tasks(
 pub(crate) fn handle_set(
     config: &AgendaConfig,
     id: Option<&str>,
+    uid: Option<&str>,
     line: Option<&str>,
     fields: &TaskFields,
 ) -> Value {
@@ -617,9 +624,24 @@ pub(crate) fn handle_set(
         return json!({"code": 400, "error": "Cannot use --line with field arguments (--title, --state, --property, --tag, --body). They are mutually exclusive."});
     }
 
-    let id = match id {
-        Some(id) => id,
-        None => return json!({"code": 400, "error": "Missing required argument: --id"}),
+    let resolved;
+    let id = match (id, uid) {
+        (Some(_), Some(_)) => {
+            return json!({"code": 400, "error": "--id and --uid both name a task; give one"});
+        }
+        (Some(id), None) => id,
+        (None, Some(uid)) => match task_address_by_uid(config, uid) {
+            Some(address) => {
+                resolved = address;
+                resolved.as_str()
+            }
+            None => {
+                return json!({"code": 404, "error": format!("No task with id {}; nothing was written", uid)});
+            }
+        },
+        (None, None) => {
+            return json!({"code": 400, "error": "Missing required argument: --id or --uid"});
+        }
     };
 
     if let Some(line) = line {
@@ -926,6 +948,7 @@ pub fn get_output() -> CliOutput {
         }
         Commands::Set {
             id,
+            uid,
             line,
             title,
             state,
@@ -948,7 +971,7 @@ pub fn get_output() -> CliOutput {
                 clear_properties: *remove_properties,
                 body: body.as_deref(),
             };
-            handle_set(&config, id.as_deref(), line.as_deref(), &fields)
+            handle_set(&config, id.as_deref(), uid.as_deref(), line.as_deref(), &fields)
         }
         Commands::Add { title, task_id } => handle_add(&config, title, task_id.as_deref()),
         Commands::Change {
