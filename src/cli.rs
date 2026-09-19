@@ -144,6 +144,10 @@ pub enum Commands {
         title: String,
         #[arg(long)]
         target: Option<String>,
+        /// The bullet to capture under, named by its `@id`. An address moves
+        /// when a line above it does; an id does not.
+        #[arg(long)]
+        target_uid: Option<String>,
         #[arg(long)]
         state: Option<String>,
         #[arg(long, num_args = 1..)]
@@ -702,11 +706,28 @@ fn handle_capture(
     config: &AgendaConfig,
     title: &str,
     target: Option<&str>,
+    target_uid: Option<&str>,
     state: Option<&str>,
     property: &Option<Vec<String>>,
     tag: &Option<Vec<String>>,
 ) -> Value {
-    let target = target.unwrap_or(&config.capture_file);
+    if target.is_some() && target_uid.is_some() {
+        return json!({"code": 400, "error": "--target and --target-uid name two different places"});
+    }
+
+    // Resolved here rather than inside the capture: what an id names is a bullet's
+    // *current* address, and that is the only thing the write below can use.
+    let resolved = match target_uid {
+        None => None,
+        Some(uid) => match crate::bullet::bullet_line_by_uid(config, uid) {
+            Some((filename, index)) => Some(format!("{}:{}", filename, index + 1)),
+            None => return json!({"code": 400, "error": format!("No bullet wears @id({})", uid)}),
+        },
+    };
+
+    let target = resolved
+        .as_deref()
+        .unwrap_or_else(|| target.unwrap_or(&config.capture_file));
     let tags: Vec<String> = tag.as_ref().map(|t| t.to_vec()).unwrap_or_default();
     let properties = parse_property_args(property);
 
@@ -971,7 +992,13 @@ pub fn get_output() -> CliOutput {
                 clear_properties: *remove_properties,
                 body: body.as_deref(),
             };
-            handle_set(&config, id.as_deref(), uid.as_deref(), line.as_deref(), &fields)
+            handle_set(
+                &config,
+                id.as_deref(),
+                uid.as_deref(),
+                line.as_deref(),
+                &fields,
+            )
         }
         Commands::Add { title, task_id } => handle_add(&config, title, task_id.as_deref()),
         Commands::Change {
@@ -982,6 +1009,7 @@ pub fn get_output() -> CliOutput {
         Commands::Capture {
             title,
             target,
+            target_uid,
             state,
             property,
             tag,
@@ -989,6 +1017,7 @@ pub fn get_output() -> CliOutput {
             &config,
             title,
             target.as_deref(),
+            target_uid.as_deref(),
             state.as_deref(),
             property,
             tag,

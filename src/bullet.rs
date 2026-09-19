@@ -58,7 +58,10 @@ fn split_text_and_body(lines: &[String], index: usize) -> (String, String) {
         .find(|&i| is_node(lines, &code, i))
         .unwrap_or(end);
 
-    let continuation = dedent_lines(&lines[index + 1..first_child], &code[index + 1..first_child]);
+    let continuation = dedent_lines(
+        &lines[index + 1..first_child],
+        &code[index + 1..first_child],
+    );
     let body = dedent_lines(&lines[first_child..end], &code[first_child..end]);
 
     let own = bullet_text(&lines[index]);

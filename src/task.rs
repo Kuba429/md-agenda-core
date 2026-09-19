@@ -1134,7 +1134,7 @@ pub fn task_capture(
         tags,
     );
 
-    // A target containing ':' is a parent task id; otherwise it's a filename.
+    // A target containing ':' is a bullet's address; otherwise it's a filename.
     if target.contains(':') {
         capture_as_subtask(config, target, &task_line)
     } else {
@@ -1151,12 +1151,16 @@ fn capture_as_subtask(
         if task_line_get(parent_id) == 0 {
             format!("Invalid task ID: {}", parent_id)
         } else {
-            format!("Parent task not found: {}", parent_id)
+            format!("Parent bullet not found: {}", parent_id)
         }
     })?;
 
-    if !has_state(config, file.task_line()) {
-        return Err(format!("Target is not a task: {}", parent_id));
+    // Any bullet, not only a task. A client's destination is a path of plain
+    // bullets — a year, a day, an hour — and the task goes under the last of them;
+    // where it lands is the same question either way. A line that is no bullet at
+    // all is still refused: there is nothing there to be under.
+    if !is_line_bullet(file.task_line()) {
+        return Err(format!("Target is not a bullet: {}", parent_id));
     }
 
     let parent_idx = file.line_nr - 1;

@@ -1717,10 +1717,22 @@ mod index_vault {
         let dir = vault(&[("notes.md", "# A heading\n- a task #TODO\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        assert!(index_task(&config, &IndexTarget::address("notes.md:1")).is_err(), "a heading");
-        assert!(index_task(&config, &IndexTarget::address("notes.md:9")).is_err(), "past the end");
-        assert!(index_task(&config, &IndexTarget::address("nope.md:1")).is_err(), "no such file");
-        assert!(index_task(&config, &IndexTarget::address("notes.md")).is_err(), "not an address");
+        assert!(
+            index_task(&config, &IndexTarget::address("notes.md:1")).is_err(),
+            "a heading"
+        );
+        assert!(
+            index_task(&config, &IndexTarget::address("notes.md:9")).is_err(),
+            "past the end"
+        );
+        assert!(
+            index_task(&config, &IndexTarget::address("nope.md:1")).is_err(),
+            "no such file"
+        );
+        assert!(
+            index_task(&config, &IndexTarget::address("notes.md")).is_err(),
+            "not an address"
+        );
     }
 
     /// A plain bullet's id is taken too. A portal source need not be a task,
@@ -1772,7 +1784,10 @@ mod index_vault {
         assert_eq!(report.text, format!("just prose @id({})", report.uid));
         assert_eq!(
             read(&dir, "notes.md"),
-            format!("- a task #TODO\n- just prose @id({})\n  - a child\n", report.uid)
+            format!(
+                "- a task #TODO\n- just prose @id({})\n  - a child\n",
+                report.uid
+            )
         );
     }
 
@@ -1792,7 +1807,10 @@ mod index_vault {
             path: vec![0, 1],
         };
         let report = index_task(&config, &by_task).unwrap();
-        assert_eq!((report.address.as_str(), report.text.as_str()), ("notes.md:9", "two @id(1)"));
+        assert_eq!(
+            (report.address.as_str(), report.text.as_str()),
+            ("notes.md:9", "two @id(1)")
+        );
 
         let by_uid = IndexTarget {
             root: IndexRoot::Uid("r".to_string()),
@@ -1819,7 +1837,10 @@ mod index_vault {
             root: IndexRoot::File("notes.md".to_string()),
             path: vec![],
         };
-        assert!(index_task(&config, &no_path).is_err(), "a file needs a path");
+        assert!(
+            index_task(&config, &no_path).is_err(),
+            "a file needs a path"
+        );
     }
 
     /// A button the user can press twice must be safe to press twice.
@@ -2193,6 +2214,33 @@ mod capture_ids {
         task_add(&config, "beta", None).unwrap();
 
         assert!(uid_of(&config, "beta").is_some());
+    }
+
+    /// A client's destination is a path of plain bullets — a year, a day, an
+    /// hour — and a task captured into one goes under the last of them. The
+    /// target used to have to be a task, which made a nested destination
+    /// unreachable without the client writing the line itself.
+    #[test]
+    fn a_plain_bullet_is_a_target() {
+        let (_dir, config) = vault("- 2026\n  - 03-07\n- other\n");
+
+        let id = task_capture(&config, "beta", "a.md:2", None, &HashMap::new(), &[])
+            .expect("a bullet is somewhere a task can go");
+
+        assert_eq!(id, "a.md:3");
+        let written = std::fs::read_to_string(_dir.path().join("a.md")).unwrap();
+        assert_eq!(written, "- 2026\n  - 03-07\n    * #TODO beta\n- other\n");
+    }
+
+    /// A line that is no bullet at all is still refused: there is nothing there
+    /// for the task to be under.
+    #[test]
+    fn a_line_that_is_not_a_bullet_is_refused() {
+        let (_dir, config) = vault("# a heading\n- 2026\n");
+
+        let refused = task_capture(&config, "beta", "a.md:1", None, &HashMap::new(), &[]);
+
+        assert!(refused.is_err());
     }
 }
 
@@ -2803,7 +2851,13 @@ mod portals {
         let (dir, config) = copy();
         let before_b = read(&dir, "sub/b.md");
 
-        let bullet = bullet_set(&config, "c1", None, Some("- new one\n  - nested\n- new two")).unwrap();
+        let bullet = bullet_set(
+            &config,
+            "c1",
+            None,
+            Some("- new one\n  - nested\n- new two"),
+        )
+        .unwrap();
 
         assert_eq!(bullet.body, "- new one\n  - nested\n- new two");
         assert_eq!(bullet.text, "first child @id(c1)\ncontinuation line");
@@ -2854,7 +2908,9 @@ mod portals {
         assert!(bullet_set(&config, "zz", Some("x"), None).is_err());
 
         let handed_in = AgendaConfig::from_content(
-            [("a.md".to_string(), "- x @id(1)\n".to_string())].into_iter().collect(),
+            [("a.md".to_string(), "- x @id(1)\n".to_string())]
+                .into_iter()
+                .collect(),
         );
         assert!(bullet_set(&handed_in, "1", Some("y"), None).is_err());
     }
@@ -2889,8 +2945,14 @@ mod portals {
         assert_eq!(bullet.path, "0");
 
         assert!(bullet_by_address(&config(), "a.md:8").is_err(), "a heading");
-        assert!(bullet_by_address(&config(), "a.md:99").is_err(), "past the end");
-        assert!(bullet_by_address(&config(), "nope.md:1").is_err(), "no such file");
+        assert!(
+            bullet_by_address(&config(), "a.md:99").is_err(),
+            "past the end"
+        );
+        assert!(
+            bullet_by_address(&config(), "nope.md:1").is_err(),
+            "no such file"
+        );
     }
 }
 

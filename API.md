@@ -348,20 +348,35 @@ writes land in the same file names it by `--uid` when it has one.
 before writing, and answer 400 with nothing written when it does not. A stale
 address used to write onto whatever line had moved into its place.
 
-## `capture` — Add task to file or as subtask
+## `capture` — Add task to a file, or under a bullet
 
-`--target` is optional. If not provided, defaults to `capture.md`. Can be a filename (appends to file) or a task ID (adds as subtask).
+`--target` is optional. If not provided, defaults to `capture.md`. Can be a
+filename (appends to file) or an **address** (adds under the bullet at that
+line).
 
 ```bash
-agenda-core capture --title <TEXT> [--target <TARGET>] [--state <STATE>] [--property <PROP>...] [--tag <TAG>...]
+agenda-core capture --title <TEXT> [--target <TARGET> | --target-uid <UID>] [--state <STATE>] [--property <PROP>...] [--tag <TAG>...]
 ```
 
 ```bash
 agenda-core capture --title "New task"                           # to capture.md (default)
 agenda-core capture --title "New task" --target "agenda.md"      # append to file
 agenda-core capture --title "Bug" --target "agenda.md" --state "TODO" --tag "bug" --property "priority(high)"
-agenda-core capture --title "Buy milk" --target "agenda.md:5"    # as subtask of task at line 5
+agenda-core capture --title "Buy milk" --target "agenda.md:5"    # under the bullet at line 5
+agenda-core capture --title "Buy milk" --target-uid 7            # under the bullet wearing @id(7)
 ```
+
+**The bullet a task is captured under need not be a task.** A client's
+destination is a path of plain bullets — a year, a day, an hour — and the task
+goes under the last of them, at the indent that bullet's children already use.
+A target line that is no bullet at all is refused: there is nothing there for
+the task to be under.
+
+`--target-uid` names that bullet by its `@id` instead of its address, for the
+same reason `set --uid` does: a line inserted above a bullet moves it, and a
+client holding the old address would write somewhere else. The two flags are
+mutually exclusive, and a uid nothing wears is a 400 rather than a capture into
+the default file.
 
 ## `index` — Give every task a durable id
 
