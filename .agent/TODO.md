@@ -22,19 +22,6 @@ learning goes to `LOG.md`.
 
 ## Planned
 
-- #TODO `files --all`: list every file, not only `.md` @effort(low) @priority(A)
-    - `files_list` (`files.rs`) → `source.rs::list_files` → `collect_markdown_files`, which filters
-      on the extension. The web client's file explorer needs the images, videos and everything else
-      the vault holds; this is the same wall D42 hit when a canvas wanted a file of its own.
-    - `Commands::Files {}` (`cli.rs:159`) gains `all: bool`; `collect_markdown_files` becomes
-      `collect_files(dir, base, markdown_only, out)`. **Dotfiles stay skipped either way** — an
-      explorer offering to overwrite `.agenda/config` is a way to break the client from inside it.
-    - The answer shape and the bare `files` behaviour must not move a character: `api/commands.ts`
-      and every other caller read `{ files: string[] }`. Plus `API.md` under *Whole files* and a
-      scenario holding a `.md` and a non-`.md` file.
-    - Asked for by `web/frontend/.agent/FILE-EXPLORER.md`; size and mtime are deliberately left
-      out, and would be `--stat` answering objects rather than a second command.
-
 - #TODO prune the noise: comments, tests, vault @effort(high) @priority(B)
     - Delete comments that restate the code beside them; a comment earns its place by saying *why*,
       or what breaks if the code changes. Keep only load-bearing tests. Same for this vault's own

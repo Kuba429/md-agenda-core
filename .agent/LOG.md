@@ -70,6 +70,15 @@ holds the mechanical workflow and outranks this file for that.
 - **One loader, and now nothing dodges it.** `backlinks` was the last reader that walked the vault
   itself, with a second set of rules; removing the feature removed the exception, and
   `source.rs`'s "there is one loader, not two" is simply true.
+- **`files` lists `.md` and that is the boundary, not a gap** (the user, 2026-09-22). Core parses
+  and operates on bullets and tasks; **file management is not core's responsibility and is not
+  common across the clients** — a terminal has a file manager, the neovim client has one, and the
+  browser is the one client with none, which is why the web client is growing its own. So a request
+  for "list every file, images and videos too" is answered *there*, by a backend route walking the
+  vault, exactly as git is (web's D23). The tempting answer is a two-line `--all` flag here, and it
+  is refused on purpose. What core keeps is the byte-level plumbing both clients already use —
+  `file-get`, `file-ensure`, `file-set`, `file-put`, `file-bytes` — which is a vault's read and
+  write, with no listing, no walking and no notion of a folder, a tree or a file kind.
 
 ## Identity
 
