@@ -3072,3 +3072,81 @@ mod stale_address {
         assert_eq!(after, original);
     }
 }
+
+/// Templates sit in `.agenda/templates/`, and a template's content does not exist
+/// for anything but inserting it: the walk skips every dot-directory, so no read
+/// or write of the vault's content reaches them.
+#[cfg(test)]
+mod hidden_templates {
+    use super::scenarios::*;
+    use crate::bullet::bullet_by_uid;
+    use crate::config::AgendaConfig;
+    use crate::files::files_list;
+    use crate::index::index_vault;
+    use crate::query::GrepStrategy;
+    use crate::repository::MarkdownTaskRepository;
+    use crate::search::search_text;
+
+    const TEMPLATE: &str = ".agenda/templates/meeting.md";
+
+    fn config() -> AgendaConfig {
+        AgendaConfig::new(vault_path("hidden-templates"))
+    }
+
+    #[test]
+    fn get_finds_only_the_task_outside_the_templates() {
+        let repo = MarkdownTaskRepository::new(config());
+        let all: Vec<String> = repo
+            .load_all_tasks(true)
+            .unwrap()
+            .into_iter()
+            .map(|task| task.title)
+            .collect();
+        let grepped: Vec<String> = repo
+            .load_tasks_for_query(&GrepStrategy::All, false)
+            .unwrap()
+            .into_iter()
+            .map(|task| task.title)
+            .collect();
+
+        assert_eq!(all, vec!["visible task"]);
+        assert_eq!(grepped, vec!["visible task"]);
+    }
+
+    #[test]
+    fn search_does_not_reach_a_template() {
+        assert!(search_text(&config(), "zanzibar").is_empty());
+    }
+
+    #[test]
+    fn files_does_not_list_a_template() {
+        assert_eq!(files_list(&config()), vec!["note.md"]);
+    }
+
+    #[test]
+    fn an_id_inside_a_template_names_no_bullet() {
+        assert_eq!(bullet_by_uid(&config(), "tpl1"), None);
+    }
+
+    #[test]
+    fn index_writes_nothing_into_a_template() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(dir.path().join(".agenda/templates")).unwrap();
+        for name in ["note.md", TEMPLATE] {
+            std::fs::copy(
+                vault_path("hidden-templates").join(name),
+                dir.path().join(name),
+            )
+            .unwrap();
+        }
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_vault(&config).unwrap();
+
+        assert_eq!(report.tasks, 1);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(TEMPLATE)).unwrap(),
+            std::fs::read_to_string(vault_path("hidden-templates").join(TEMPLATE)).unwrap()
+        );
+    }
+}
