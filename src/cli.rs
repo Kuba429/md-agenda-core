@@ -2,8 +2,8 @@ use crate::bullet::{bullet_by_address, bullet_by_uid, bullet_set};
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
 use crate::files::{
-    file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
-    file_content_set, files_list,
+    file_content_delete, file_content_ensure, file_content_get, file_content_put_bytes,
+    file_content_read_bytes, file_content_set, files_list,
 };
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::query::{GrepStrategy, analyze_query, parse_and_filter, parse_query, strategy_regex};
@@ -181,6 +181,11 @@ pub enum Commands {
         #[arg(long)]
         path: String,
     },
+    /// Removes one vault file. A directory or a missing file is refused.
+    FileDelete {
+        #[arg(long)]
+        path: String,
+    },
     /// Replaces a whole vault file's content (creating it when missing).
     /// `--content` omitted writes an empty file.
     FileSet {
@@ -282,6 +287,7 @@ fn command_writes(command: &Commands) -> bool {
             | Commands::FileEnsure { .. }
             | Commands::FilePut { .. }
             | Commands::FileSet { .. }
+            | Commands::FileDelete { .. }
             | Commands::Index { .. }
             | Commands::BulletSet { .. }
     )
@@ -795,6 +801,13 @@ fn handle_file_set(config: &AgendaConfig, path: &str, content: Option<&str>) -> 
     }
 }
 
+fn handle_file_delete(config: &AgendaConfig, path: &str) -> Value {
+    match file_content_delete(config, path) {
+        Ok(()) => json!({"code": 200, "message": "file deleted", "path": path}),
+        Err(e) => json!({"code": 400, "error": e}),
+    }
+}
+
 fn handle_file_put(config: &AgendaConfig, path: &str) -> CliOutput {
     use std::io::Read;
     let mut bytes = Vec::new();
@@ -1033,6 +1046,7 @@ pub fn get_output() -> CliOutput {
         Commands::FileGet { path } => handle_file_get(&config, path),
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),
         Commands::FileSet { path, content } => handle_file_set(&config, path, content.as_deref()),
+        Commands::FileDelete { path } => handle_file_delete(&config, path),
         // Handled above, before this JSON dispatch, because their output is not
         // a `Value`.
         Commands::FilePut { .. } | Commands::FileBytes { .. } => unreachable!(),

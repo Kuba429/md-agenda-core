@@ -74,6 +74,17 @@ pub fn file_content_read_bytes(config: &AgendaConfig, path: &str) -> Result<Vec<
     fs::read(&full).map_err(|e| format!("Cannot read {}: {}", path, e))
 }
 
+/// Removes one file. A directory is refused rather than emptied — the one thing a
+/// caller deleting a file never means — and a missing file is an error, so a
+/// delete that did nothing says so.
+pub fn file_content_delete(config: &AgendaConfig, path: &str) -> Result<(), String> {
+    let full = resolve_vault_path(config, path)?;
+    if full.is_dir() {
+        return Err(format!("{} is a directory, not a file", path));
+    }
+    fs::remove_file(&full).map_err(|e| format!("Cannot delete {}: {}", path, e))
+}
+
 /// Replaces the file's content wholesale, creating the file (and parent
 /// directories) when missing. A trailing newline is ensured — vault files are
 /// line-based, and every other writer ends them with one.

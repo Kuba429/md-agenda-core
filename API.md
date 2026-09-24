@@ -527,12 +527,20 @@ agenda-core file-get --path notes.md                  # {"code":200,"path":"note
 agenda-core file-ensure --path notes.md               # same, but creates it empty when missing
 agenda-core file-set --path notes.md --content "- x"  # replaces the whole file, creating it and its parents
 agenda-core file-set --path notes.md                  # no --content: an empty file
+agenda-core file-delete --path notes.md               # removes it; a directory or a missing file is a 400
 ```
 
 Two more are **binary-safe**, for content that cannot travel as an argument:
 `file-put --path <p>` writes the raw bytes on stdin, and `file-bytes --path <p>`
 writes a file's raw bytes to stdout. Both are how an image reaches and leaves a
 vault; every other command answers JSON.
+
+**Nothing under a dot-directory is content.** Every read of the vault — `get`,
+`search`, `files`, `bullet --uid`, `index` — walks past `.agenda`, `.git` and any
+other directory whose name starts with a dot. That is what lets a client keep
+text there that must never be found as tasks (the web client's templates live in
+`.agenda/templates/`); `file-get`/`file-set`/`file-delete` still reach such a
+path when it is named.
 
 A file **normalises on write**: LF endings, a trailing newline, and `U+FFFD` for
 bytes that are not valid UTF-8. What is guaranteed is what matters — the number

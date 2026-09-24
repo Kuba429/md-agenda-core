@@ -1359,8 +1359,8 @@ mod files_crud {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::files::{
-        file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
-        file_content_set, files_list,
+        file_content_delete, file_content_ensure, file_content_get, file_content_put_bytes,
+        file_content_read_bytes, file_content_set, files_list,
     };
 
     #[test]
@@ -1412,6 +1412,26 @@ mod files_crud {
         file_content_set(&config, "daily/2026-07-18", "- wrote something #TODO").unwrap();
         let kept = file_content_ensure(&config, "daily/2026-07-18").unwrap();
         assert_eq!(kept, "- wrote something #TODO\n");
+    }
+
+    #[test]
+    fn file_delete_removes_a_file_and_refuses_what_is_not_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        file_content_set(&config, "sub/gone.md", "- x").unwrap();
+
+        file_content_delete(&config, "sub/gone.md").unwrap();
+
+        assert!(!dir.path().join("sub/gone.md").exists());
+        assert!(
+            file_content_delete(&config, "sub/gone.md").is_err(),
+            "missing"
+        );
+        assert!(file_content_delete(&config, "sub").is_err(), "a directory");
+        assert!(
+            file_content_delete(&config, "../outside.md").is_err(),
+            "outside"
+        );
     }
 
     #[test]
