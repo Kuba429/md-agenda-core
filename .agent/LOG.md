@@ -158,6 +158,12 @@ holds the mechanical workflow and outranks this file for that.
   without a new measurement** — a cache buys milliseconds and costs the guarantee that a
   hand-typed id is seen.
 
+- **`search-bullets` on 2 000 files / 200 000 lines** (2026-09-26, the `#[ignore]`d
+  `measure_a_large_vault`): 20–40 ms for a selective query, ~95 ms when the prefilter names every
+  file, ~200 ms for a word on every line. The last is spent building candidates, which is why a
+  match's trail and task are built only for the `limit` answered, and why ASCII text is searched
+  with `str` rather than folded a char at a time.
+
 ## Two edits, on purpose
 
 - **`change` edits the line in place; `set` re-renders it.** `change` leaves the rest of the line
