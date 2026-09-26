@@ -31,3 +31,5 @@
 * under `k1` the last child lands after the closing fence, before `After`: the bullet-shaped line inside the fence is code
 * every other line of the file is byte for byte as it was
 * an unknown uid, an empty text and a multi-line text are refused
+* `--file b.md` appends `- new line` at the top level after the last line that is not blank — past the fence, before the trailing blank line
+* `--file empty.md` writes the line as the file's first; a file that does not exist is refused

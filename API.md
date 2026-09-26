@@ -470,6 +470,7 @@ under `--input`.
 ```bash
 agenda-core bullet-add --uid 7 --text '![[id:12]]'                   # last child (the default)
 agenda-core bullet-add --uid 7 --text 'call the bank' --position first
+agenda-core bullet-add --file journal/2026-09-26.md --text '![[id:12]]'   # a whole file: top level, at the end
 # {"code":200,"bullet":{"address":"notes.md:15","uid":null,"path":"3.2",
 #   "text":"![[id:12]]","body":"","task":null}}
 ```
@@ -483,8 +484,16 @@ past blank lines inside it and past fenced code, whatever the code looks like �
 and before the blank line that ends it; **first** means before the first child
 bullet, after any continuation lines. No other line is touched. Answers the new
 bullet re-read from disk, in `bullet`'s shape — its `address` and `path` are
-where it landed. An unknown `--uid`, an empty or multi-line `--text` and a
-`--position` other than `first`/`last` are 400s. Refused under `--input`.
+where it landed.
+
+`--file` in place of `--uid` is for a place that is a whole file: the line is
+written as `- <text>` at the top level, after the file's last line that is not
+blank (trailing blank lines stay after it). The file must exist — `file-ensure`
+makes one — and `--position first` is refused with it.
+
+An unknown `--uid`, a missing `--file`, both or neither, an empty or multi-line
+`--text` and a `--position` other than `first`/`last` are 400s. Refused under
+`--input`.
 
 ## `search` — Every line containing a text
 

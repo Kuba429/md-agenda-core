@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Resolves a vault-relative file path, refusing anything that could reach
 /// outside the vault: absolute paths and `..` components.
-fn resolve_vault_path(config: &AgendaConfig, path: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_vault_path(config: &AgendaConfig, path: &str) -> Result<PathBuf, String> {
     let rel = Path::new(path);
     if rel.is_absolute() {
         return Err(format!("Path must be relative to the vault: {}", path));

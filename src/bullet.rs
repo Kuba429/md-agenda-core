@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
+use crate::files::resolve_vault_path;
 use crate::fs_utils::file_lines_write;
 use crate::index::line_with_id;
 use crate::task::{
@@ -371,19 +372,10 @@ pub fn bullet_add(
     text: &str,
     position: ChildPosition,
 ) -> Result<BulletRef, String> {
-    if !config.source.is_writable() {
-        return Err("the vault cannot be written to".to_string());
-    }
-    let text = text.trim();
-    if text.is_empty() {
-        return Err("The text of a bullet cannot be empty".to_string());
-    }
-    if text.contains('\n') || text.contains('\r') {
-        return Err("A bullet is added one line at a time".to_string());
-    }
+    let text = addable_text(config, text)?;
     let (filename, index) =
         bullet_line_by_uid(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
-    let Some(mut lines) = config.source.read_lines(&filename) else {
+    let Some(lines) = config.source.read_lines(&filename) else {
         return Err(format!("No such file: {}", filename));
     };
 
@@ -402,9 +394,55 @@ pub fn bullet_add(
                 .unwrap_or(end)
         }
     };
+    insert_and_answer(config, &filename, lines, at, new_line)
+}
+
+/// Puts one top-level bullet line at the end of `file` — after its last line
+/// that is not blank — for a place that is a whole file rather than a bullet.
+/// The file must exist. Answers the new bullet re-read from disk.
+pub fn bullet_append_to_file(
+    config: &AgendaConfig,
+    file: &str,
+    text: &str,
+) -> Result<BulletRef, String> {
+    let text = addable_text(config, text)?;
+    resolve_vault_path(config, file)?;
+    let Some(lines) = config.source.read_lines(file) else {
+        return Err(format!("No such file: {}", file));
+    };
+    let at = lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(0, |last| last + 1);
+    insert_and_answer(config, file, lines, at, format!("- {}", text))
+}
+
+/// The text a new bullet line may carry — one line, not empty — once the vault
+/// is known to take writes.
+fn addable_text<'a>(config: &AgendaConfig, text: &'a str) -> Result<&'a str, String> {
+    if !config.source.is_writable() {
+        return Err("the vault cannot be written to".to_string());
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("The text of a bullet cannot be empty".to_string());
+    }
+    if text.contains('\n') || text.contains('\r') {
+        return Err("A bullet is added one line at a time".to_string());
+    }
+    Ok(text)
+}
+
+fn insert_and_answer(
+    config: &AgendaConfig,
+    filename: &str,
+    mut lines: Vec<String>,
+    at: usize,
+    new_line: String,
+) -> Result<BulletRef, String> {
     lines.insert(at, new_line);
 
-    let path = config.vault_dir.join(&filename);
+    let path = config.vault_dir.join(filename);
     file_lines_write(path.to_string_lossy().as_ref(), &lines)
         .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
 

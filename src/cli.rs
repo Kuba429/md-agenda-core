@@ -1,4 +1,6 @@
-use crate::bullet::{ChildPosition, bullet_add, bullet_by_address, bullet_by_uid, bullet_set};
+use crate::bullet::{
+    ChildPosition, bullet_add, bullet_append_to_file, bullet_by_address, bullet_by_uid, bullet_set,
+};
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
 use crate::files::{
@@ -221,11 +223,14 @@ pub enum Commands {
         body: Option<String>,
     },
     /// Puts one bullet line under the bullet wearing `--uid`, as its first or
-    /// last child (`last` when not given). Answers the new bullet as `bullet`
+    /// last child (`last` when not given) — or, with `--file` instead, at the
+    /// top level after the file's last line. Answers the new bullet as `bullet`
     /// would, re-read.
     BulletAdd {
         #[arg(long)]
-        uid: String,
+        uid: Option<String>,
+        #[arg(long)]
+        file: Option<String>,
         // allow_hyphen_values: the text is user markdown.
         #[arg(long, allow_hyphen_values = true)]
         text: String,
@@ -789,7 +794,8 @@ fn handle_bullet_set(
 
 fn handle_bullet_add(
     config: &AgendaConfig,
-    uid: &str,
+    uid: Option<&str>,
+    file: Option<&str>,
     text: &str,
     position: Option<&str>,
 ) -> Value {
@@ -801,7 +807,16 @@ fn handle_bullet_add(
             return json!({"code": 400, "error": error});
         }
     };
-    match bullet_add(config, uid, text, position) {
+    let added = match (uid, file, position) {
+        (Some(uid), None, _) => bullet_add(config, uid, text, position),
+        (None, Some(file), ChildPosition::Last) => bullet_append_to_file(config, file, text),
+        (None, Some(_), ChildPosition::First) => {
+            Err("--file adds at the end; --position first needs --uid".to_string())
+        }
+        (Some(_), Some(_), _) => Err("--uid and --file name two different places".to_string()),
+        (None, None, _) => Err("Either --uid or --file is required".to_string()),
+    };
+    match added {
         Ok(bullet) => json!({"code": 200, "bullet": bullet}),
         Err(error) => json!({"code": 400, "error": error}),
     }
@@ -1078,9 +1093,16 @@ pub fn get_output() -> CliOutput {
         }
         Commands::BulletAdd {
             uid,
+            file,
             text,
             position,
-        } => handle_bullet_add(&config, uid, text, position.as_deref()),
+        } => handle_bullet_add(
+            &config,
+            uid.as_deref(),
+            file.as_deref(),
+            text,
+            position.as_deref(),
+        ),
         Commands::Search { text } => handle_search(&config, text),
         Commands::Files {} => handle_files(&config),
         Commands::FileGet { path } => handle_file_get(&config, path),

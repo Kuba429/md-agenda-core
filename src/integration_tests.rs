@@ -2999,12 +2999,14 @@ mod portals {
 #[cfg(test)]
 mod bullet_add {
     use super::scenarios::*;
-    use crate::bullet::{ChildPosition, bullet_add};
+    use crate::bullet::{ChildPosition, bullet_add, bullet_append_to_file};
     use crate::config::AgendaConfig;
 
     fn copy() -> (tempfile::TempDir, AgendaConfig) {
         let dir = tempfile::TempDir::new().unwrap();
-        std::fs::copy(vault_path("bullet-add").join("a.md"), dir.path().join("a.md")).unwrap();
+        for name in ["a.md", "b.md", "empty.md"] {
+            std::fs::copy(vault_path("bullet-add").join(name), dir.path().join(name)).unwrap();
+        }
         let config = AgendaConfig::new(dir.path().to_path_buf());
         (dir, config)
     }
@@ -3066,6 +3068,35 @@ mod bullet_add {
     #[test]
     fn a_bullet_inside_a_fence_is_not_the_end_of_the_body() {
         assert_added("k1", ChildPosition::Last, "  - new line", 21);
+    }
+
+    #[test]
+    fn a_file_gets_a_top_level_line_after_its_last_written_line() {
+        let (dir, config) = copy();
+
+        let bullet = bullet_append_to_file(&config, "b.md", "new line").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("b.md")).unwrap(),
+            "- first\n  - nested\n    ```\n- fenced, not a bullet\n    ```\n- new line\n\n"
+        );
+        assert_eq!(bullet.address, "b.md:6");
+        assert_eq!(bullet.path, "1");
+    }
+
+    #[test]
+    fn an_empty_file_gets_its_first_line_and_a_missing_one_is_refused() {
+        let (dir, config) = copy();
+
+        let bullet = bullet_append_to_file(&config, "empty.md", "new line").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("empty.md")).unwrap(),
+            "- new line\n"
+        );
+        assert_eq!(bullet.address, "empty.md:1");
+        assert!(bullet_append_to_file(&config, "nope.md", "x").is_err());
+        assert!(bullet_append_to_file(&config, "../a.md", "x").is_err());
     }
 
     #[test]
