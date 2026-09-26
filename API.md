@@ -465,6 +465,27 @@ not given is left as it was; at least one must be. Answers the bullet re-read
 from disk, in `bullet`'s shape, so what comes back is what was kept. Refused
 under `--input`.
 
+## `bullet-add` — Add one child under a bullet by its id
+
+```bash
+agenda-core bullet-add --uid 7 --text '![[id:12]]'                   # last child (the default)
+agenda-core bullet-add --uid 7 --text 'call the bank' --position first
+# {"code":200,"bullet":{"address":"notes.md:15","uid":null,"path":"3.2",
+#   "text":"![[id:12]]","body":"","task":null}}
+```
+
+How a portal is sent somewhere: one bullet line, written under the bullet
+wearing `--uid`, as its first or last child. `--text` is the new bullet's text,
+without indent or marker, and must be one non-empty line. The line takes the
+indent the bullet's children already use (the vault's `subtaskIndent` when it
+has none) and the bullet's own marker. **Last** means after the whole subtree —
+past blank lines inside it and past fenced code, whatever the code looks like —
+and before the blank line that ends it; **first** means before the first child
+bullet, after any continuation lines. No other line is touched. Answers the new
+bullet re-read from disk, in `bullet`'s shape — its `address` and `path` are
+where it landed. An unknown `--uid`, an empty or multi-line `--text` and a
+`--position` other than `first`/`last` are 400s. Refused under `--input`.
+
 ## `search` — Every line containing a text
 
 ```bash

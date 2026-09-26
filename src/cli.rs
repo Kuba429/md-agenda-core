@@ -1,4 +1,4 @@
-use crate::bullet::{bullet_by_address, bullet_by_uid, bullet_set};
+use crate::bullet::{ChildPosition, bullet_add, bullet_by_address, bullet_by_uid, bullet_set};
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
 use crate::files::{
@@ -220,6 +220,20 @@ pub enum Commands {
         #[arg(long, allow_hyphen_values = true)]
         body: Option<String>,
     },
+    /// Puts one bullet line under the bullet wearing `--uid`, as its first or
+    /// last child (`last` when not given). Answers the new bullet as `bullet`
+    /// would, re-read.
+    BulletAdd {
+        #[arg(long)]
+        uid: String,
+        // allow_hyphen_values: the text is user markdown.
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        // A plain string, not a clap enum: a value clap refuses exits 2 with
+        // empty stdout, and errors here are JSON.
+        #[arg(long)]
+        position: Option<String>,
+    },
     /// Every line containing this exact text, as `{ address, text }`. Lines in
     /// fenced code are skipped. A reverse lookup for a client that has the
     /// literal — what references this bullet — with no meaning attached here.
@@ -290,6 +304,7 @@ fn command_writes(command: &Commands) -> bool {
             | Commands::FileDelete { .. }
             | Commands::Index { .. }
             | Commands::BulletSet { .. }
+            | Commands::BulletAdd { .. }
     )
 }
 
@@ -772,6 +787,26 @@ fn handle_bullet_set(
     }
 }
 
+fn handle_bullet_add(
+    config: &AgendaConfig,
+    uid: &str,
+    text: &str,
+    position: Option<&str>,
+) -> Value {
+    let position = match position {
+        None | Some("last") => ChildPosition::Last,
+        Some("first") => ChildPosition::First,
+        Some(other) => {
+            let error = format!("--position is first or last, not {}", other);
+            return json!({"code": 400, "error": error});
+        }
+    };
+    match bullet_add(config, uid, text, position) {
+        Ok(bullet) => json!({"code": 200, "bullet": bullet}),
+        Err(error) => json!({"code": 400, "error": error}),
+    }
+}
+
 fn handle_search(config: &AgendaConfig, text: &str) -> Value {
     json!({"code": 200, "matches": search_text(config, text)})
 }
@@ -1041,6 +1076,11 @@ pub fn get_output() -> CliOutput {
         Commands::BulletSet { uid, text, body } => {
             handle_bullet_set(&config, uid, text.as_deref(), body.as_deref())
         }
+        Commands::BulletAdd {
+            uid,
+            text,
+            position,
+        } => handle_bullet_add(&config, uid, text, position.as_deref()),
         Commands::Search { text } => handle_search(&config, text),
         Commands::Files {} => handle_files(&config),
         Commands::FileGet { path } => handle_file_get(&config, path),

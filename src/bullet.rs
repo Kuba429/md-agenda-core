@@ -354,6 +354,63 @@ pub fn bullet_set(
     bullet_by_address(config, &format!("{}:{}", filename, index + 1))
 }
 
+/// Where among a bullet's children a new one goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ChildPosition {
+    First,
+    Last,
+}
+
+/// Puts one bullet line under the bullet wearing `uid`, first or last among its
+/// children — the write that sends a portal somewhere. The new line takes the
+/// indent the parent's children already use and the parent's own marker; no
+/// other line is touched. Answers the new bullet re-read from disk.
+pub fn bullet_add(
+    config: &AgendaConfig,
+    uid: &str,
+    text: &str,
+    position: ChildPosition,
+) -> Result<BulletRef, String> {
+    if !config.source.is_writable() {
+        return Err("the vault cannot be written to".to_string());
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("The text of a bullet cannot be empty".to_string());
+    }
+    if text.contains('\n') || text.contains('\r') {
+        return Err("A bullet is added one line at a time".to_string());
+    }
+    let (filename, index) =
+        bullet_line_by_uid(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
+    let Some(mut lines) = config.source.read_lines(&filename) else {
+        return Err(format!("No such file: {}", filename));
+    };
+
+    let line = &lines[index];
+    let indent = compute_line_indent(line);
+    let base = " ".repeat(child_indent(&lines, index, indent, config));
+    let new_line = format!("{}{} {}", base, marker_of(line), text);
+
+    let end = body_end(&lines, index + 1, indent);
+    let at = match position {
+        ChildPosition::Last => end,
+        ChildPosition::First => {
+            let code = code_lines(&lines);
+            (index + 1..end)
+                .find(|&i| is_node(&lines, &code, i))
+                .unwrap_or(end)
+        }
+    };
+    lines.insert(at, new_line);
+
+    let path = config.vault_dir.join(&filename);
+    file_lines_write(path.to_string_lossy().as_ref(), &lines)
+        .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
+
+    bullet_by_address(config, &format!("{}:{}", filename, at + 1))
+}
+
 /// A line of a subtree, indented under its bullet. Blank lines stay blank.
 fn indent_child_line(base: &str, line: &str) -> String {
     if line.trim().is_empty() {

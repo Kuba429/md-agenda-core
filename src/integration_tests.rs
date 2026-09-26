@@ -1322,6 +1322,23 @@ mod cli_hyphen_values {
     }
 
     #[test]
+    fn bullet_add_text_accepts_a_leading_hyphen() {
+        let args = Args::parse_from([
+            "agenda-core",
+            "bullet-add",
+            "--uid",
+            "1",
+            "--text",
+            "-5 degrees",
+        ]);
+
+        match args.command {
+            Commands::BulletAdd { text, .. } => assert_eq!(text, "-5 degrees"),
+            other => panic!("expected BulletAdd, got {:?}", other),
+        }
+    }
+
+    #[test]
     fn capture_title_accepts_a_leading_hyphen() {
         let args = Args::parse_from(["agenda-core", "capture", "--title", "-5 degrees"]);
 
@@ -2972,6 +2989,103 @@ mod portals {
         assert!(
             bullet_by_address(&config(), "nope.md:1").is_err(),
             "no such file"
+        );
+    }
+}
+
+/// `bullet-add` puts one line under a bullet named by id, first or last among
+/// its children, and touches nothing else: every case below is the original
+/// file with exactly one line inserted.
+#[cfg(test)]
+mod bullet_add {
+    use super::scenarios::*;
+    use crate::bullet::{ChildPosition, bullet_add};
+    use crate::config::AgendaConfig;
+
+    fn copy() -> (tempfile::TempDir, AgendaConfig) {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::copy(vault_path("bullet-add").join("a.md"), dir.path().join("a.md")).unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        (dir, config)
+    }
+
+    /// The scenario file with `line` inserted before its 1-based line `at`.
+    fn original_with(line: &str, at: usize) -> String {
+        let original = std::fs::read_to_string(vault_path("bullet-add").join("a.md")).unwrap();
+        let mut lines: Vec<&str> = original.lines().collect();
+        lines.insert(at - 1, line);
+        lines.join("\n") + "\n"
+    }
+
+    /// Adds under `uid` and checks the file is the original plus `expected` at
+    /// line `at`, and that the answer is the new line re-read.
+    fn assert_added(uid: &str, position: ChildPosition, expected: &str, at: usize) {
+        let (dir, config) = copy();
+
+        let bullet = bullet_add(&config, uid, "new line", position).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            original_with(expected, at)
+        );
+        assert_eq!(bullet.address, format!("a.md:{}", at));
+        assert_eq!(bullet.text, "new line");
+    }
+
+    #[test]
+    fn first_lands_before_the_first_child() {
+        assert_added("d1", ChildPosition::First, "  - new line", 2);
+    }
+
+    #[test]
+    fn last_lands_after_the_whole_deep_subtree() {
+        assert_added("d1", ChildPosition::Last, "  - new line", 6);
+    }
+
+    #[test]
+    fn a_parent_without_children_gets_one_after_its_continuation() {
+        assert_added("l1", ChildPosition::Last, "  - new line", 8);
+        assert_added("l1", ChildPosition::First, "  - new line", 8);
+    }
+
+    #[test]
+    fn the_new_line_takes_the_parents_marker() {
+        assert_added("s1", ChildPosition::Last, "  * new line", 9);
+    }
+
+    #[test]
+    fn four_space_nesting_is_kept() {
+        assert_added("f1", ChildPosition::Last, "    - new line", 11);
+    }
+
+    #[test]
+    fn a_blank_line_inside_the_body_is_content() {
+        assert_added("b1", ChildPosition::Last, "  - new line", 15);
+    }
+
+    #[test]
+    fn a_bullet_inside_a_fence_is_not_the_end_of_the_body() {
+        assert_added("k1", ChildPosition::Last, "  - new line", 21);
+    }
+
+    #[test]
+    fn an_unknown_uid_or_a_text_that_is_not_one_line_is_refused() {
+        let (dir, config) = copy();
+
+        assert!(bullet_add(&config, "zz", "x", ChildPosition::Last).is_err());
+        assert!(bullet_add(&config, "d1", "  ", ChildPosition::Last).is_err());
+        assert!(bullet_add(&config, "d1", "one\ntwo", ChildPosition::Last).is_err());
+
+        let handed_in = AgendaConfig::from_content(
+            [("a.md".to_string(), "- x @id(1)\n".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        assert!(bullet_add(&handed_in, "1", "y", ChildPosition::Last).is_err());
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            std::fs::read_to_string(vault_path("bullet-add").join("a.md")).unwrap()
         );
     }
 }
