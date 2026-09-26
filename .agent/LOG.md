@@ -29,6 +29,9 @@ holds the mechanical workflow and outranks this file for that.
   `Add::title`, `Capture::title`, `Get::title`, `Date::expr`.
 - **Deliberately *not* set on the `num_args = 1..` Vec flags** (`--property`, `--tag`): together
   they make clap swallow the *following flags* as values. `cli_hyphen_values` pins both halves.
+- **A flag with a closed set of values is a `String` checked in the handler, not a clap
+  `ValueEnum`** (`bullet-add --position`). clap refuses a value it does not know the same way it
+  refuses a hyphen: exit 2, empty stdout, before the subcommand runs.
 - **These bugs live in the declaration, so a scenario test calling `task_set_fields` cannot catch
   them.** Testing a CLI contract means parsing argv (`Args::parse_from`).
 - **clap's duplicate-short-flag check is a debug-build panic, not a compile error.** After touching
