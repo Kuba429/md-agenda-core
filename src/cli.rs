@@ -1,3 +1,4 @@
+use crate::bullet_search::search_bullets;
 use crate::bullet::{
     ChildPosition, bullet_add, bullet_append_to_file, bullet_by_address, bullet_by_uid, bullet_set,
 };
@@ -247,6 +248,16 @@ pub enum Commands {
         #[arg(long, allow_hyphen_values = true)]
         text: String,
     },
+    /// Every bullet holding every word of `--text` — its line or its continuation,
+    /// case-insensitive, letters as written — with its place in the outline: path,
+    /// trail and where the words are. Best first, at most `--limit` (50).
+    SearchBullets {
+        // allow_hyphen_values: the text is whatever the caller is looking for.
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        #[arg(long)]
+        limit: Option<usize>,
+    },
     /// Reads a written date expression ("next friday", "today+3") as a date.
     /// Touches no vault.
     Date {
@@ -475,6 +486,7 @@ fn handle_config(config: &AgendaConfig) -> Value {
         "sort": config.sort,
         "tabWidth": config.tab_width,
         "subtaskIndent": config.subtask_indent,
+        "search": { "minLength": config.search_min_length },
     })
 }
 
@@ -822,6 +834,19 @@ fn handle_bullet_add(
     }
 }
 
+fn handle_search_bullets(config: &AgendaConfig, text: &str, limit: Option<usize>) -> Value {
+    match search_bullets(config, text, limit.unwrap_or(50)) {
+        Ok(found) => json!({
+            "code": 200,
+            "query": found.query,
+            "tooShort": found.too_short,
+            "truncated": found.truncated,
+            "matches": found.matches,
+        }),
+        Err(error) => json!({"code": 500, "error": error}),
+    }
+}
+
 fn handle_search(config: &AgendaConfig, text: &str) -> Value {
     json!({"code": 200, "matches": search_text(config, text)})
 }
@@ -1104,6 +1129,7 @@ pub fn get_output() -> CliOutput {
             position.as_deref(),
         ),
         Commands::Search { text } => handle_search(&config, text),
+        Commands::SearchBullets { text, limit } => handle_search_bullets(&config, text, *limit),
         Commands::Files {} => handle_files(&config),
         Commands::FileGet { path } => handle_file_get(&config, path),
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),

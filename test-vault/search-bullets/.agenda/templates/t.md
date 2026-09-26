@@ -1,0 +1,1 @@
+- a garden bed only a template holds

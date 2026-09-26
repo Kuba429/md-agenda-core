@@ -1,4 +1,5 @@
 pub mod bullet;
+pub mod bullet_search;
 pub mod cli;
 pub mod code_block;
 pub mod config;

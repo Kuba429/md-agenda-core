@@ -33,7 +33,8 @@ default for everything it does not mention.
   "captureFile": "inbox.md",
   "sort": ["scheduled", "priority"],
   "tabWidth": 4,
-  "subtaskIndent": 2
+  "subtaskIndent": 2,
+  "search": { "minLength": 3 }
 }
 ```
 
@@ -47,6 +48,7 @@ default for everything it does not mention.
 | `tabWidth` | `4` | Indent a task body is rendered at. |
 | `sort` | `["scheduled", "priority"]` | What `get` sorts by with no `--sort` — see [Sort criteria](#sort-criteria). |
 | `subtaskIndent` | `2` | Fallback indent step for a new subtask whose parent has no child to copy. |
+| `search.minLength` | `3` | The fewest letters, over every word, a `search-bullets` query needs before anything is read. |
 
 **A file that cannot be read is an error, not a silent fallback.** An unknown key
 is refused and the real ones are named; a `doneStates` or `defaultState` naming
@@ -506,6 +508,45 @@ A literal substring search over every line of every file, in vault order. Lines
 inside fenced code are skipped. An empty text matches nothing. Core attaches no
 meaning to the text: this is the reverse lookup for a client that has the
 literal it is looking for — what references this bullet, before it is deleted.
+
+## `search-bullets` — Every bullet holding some words
+
+```bash
+agenda-core search-bullets --text "garden bed" [--limit 50]
+# {"code":200,"query":"garden bed","tooShort":false,"truncated":false,
+#  "matches":[{"address":"notes.md:3","file":"notes.md","path":"0.0.0","uid":"7",
+#    "text":"dig the garden bed before #TODO @due(2026-10-01)",
+#    "trail":[{"text":"# Projects","uid":null},{"text":"the slow **garden** plan","uid":"2"}],
+#    "task":{"id":"notes.md:3","state":"TODO"},
+#    "hits":[[8,14],[15,18]]}]}
+```
+
+What a person typing into a search box means: **every word** of `--text` occurs
+in the bullet, in any order, **case-insensitively and with the letters as
+written** — `zolw` does not find `żółw`. A `"quoted phrase"` is one word. A bullet
+is its line and its continuation lines, so `text` is both, joined with `\n`,
+without marker, indent or `@id(...)`. Fenced code is never matched, nor is the
+`@id`, nor anything under a dot-directory (templates). A line outside any bullet
+is a match of its own, with `path` `""` and an empty `trail`.
+
+- `path` is `bullet`'s: child indexes from the file's top level, 0-based.
+- `trail` is the ancestors, outermost first, each its own line and its `uid`.
+- `task` is set when the line is a task.
+- `hits` are `[start, end)` ranges into `text` in **UTF-16 units** — what a
+  browser counts in — sorted by start: every occurrence of every word.
+
+**Order:** the whole query as a phrase on the bullet's own line; the phrase on a
+continuation line; the words apart on the own line; the words apart anywhere —
+and within each, vault order. At most `--limit` (default 50) are answered;
+`truncated` says more matched.
+
+**Too short is an answer, not an error.** Below the vault's `search.minLength`
+(default 3 letters, summed over the words) the answer is `"tooShort":true` with no
+matches, and no file is read — so a client can search on every keystroke.
+
+Files are narrowed with `rg -i -F -l` on the longest word, then walked in
+parallel. Measured on 2 000 files / 200 000 lines: 20–40 ms for a selective query,
+~95 ms to walk every file, ~200 ms for a word on every line.
 
 ## `date` — Resolve a written date
 

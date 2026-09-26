@@ -1322,6 +1322,16 @@ mod cli_hyphen_values {
     }
 
     #[test]
+    fn search_bullets_text_accepts_a_leading_hyphen() {
+        let args = Args::parse_from(["agenda-core", "search-bullets", "--text", "-5 degrees"]);
+
+        match args.command {
+            Commands::SearchBullets { text, .. } => assert_eq!(text, "-5 degrees"),
+            other => panic!("expected SearchBullets, got {:?}", other),
+        }
+    }
+
+    #[test]
     fn bullet_add_text_accepts_a_leading_hyphen() {
         let args = Args::parse_from([
             "agenda-core",
@@ -3313,5 +3323,152 @@ mod hidden_templates {
             std::fs::read_to_string(dir.path().join(TEMPLATE)).unwrap(),
             std::fs::read_to_string(vault_path("hidden-templates").join(TEMPLATE)).unwrap()
         );
+    }
+}
+
+/// `search-bullets`: every word of the query in a bullet — its line and its
+/// continuation — case-insensitive, exact letters, with the bullet's place in the
+/// outline so a client can draw where it is and go there.
+#[cfg(test)]
+mod search_bullets {
+    use super::scenarios::*;
+    use crate::bullet_search::search_bullets;
+    use crate::config::AgendaConfig;
+
+    fn config() -> AgendaConfig {
+        AgendaConfig::new(vault_path("search-bullets"))
+    }
+
+    fn addresses(query: &str) -> Vec<String> {
+        search_bullets(&config(), query, 50)
+            .unwrap()
+            .matches
+            .into_iter()
+            .map(|m| m.address)
+            .collect()
+    }
+
+    #[test]
+    fn every_word_anywhere_ranked_phrase_then_first_line_then_vault_order() {
+        assert_eq!(
+            addresses("garden bed"),
+            vec![
+                "notes.md:3",
+                "notes.md:11",
+                "notes.md:12",
+                "notes.md:5",
+                "notes.md:4"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_match_carries_its_place_task_trail_and_hits() {
+        let found = search_bullets(&config(), "garden bed", 50).unwrap();
+        let first = &found.matches[0];
+
+        assert_eq!(first.file, "notes.md");
+        assert_eq!(first.path, "0.0.0");
+        assert_eq!(first.uid.as_deref(), Some("7"));
+        assert_eq!(
+            first.text,
+            "dig the garden bed before #TODO @due(2026-10-01)"
+        );
+        let task = first.task.as_ref().expect("a task line");
+        assert_eq!(task.id, "notes.md:3");
+        assert_eq!(task.state, "TODO");
+        let trail: Vec<(&str, Option<&str>)> = first
+            .trail
+            .iter()
+            .map(|step| (step.text.as_str(), step.uid.as_deref()))
+            .collect();
+        assert_eq!(
+            trail,
+            vec![("# Projects", None), ("the slow **garden** plan", Some("2"))]
+        );
+        assert_eq!(first.hits, vec![[8, 14], [15, 18]]);
+    }
+
+    #[test]
+    fn a_paragraph_outside_any_bullet_is_its_own_match() {
+        let found = search_bullets(&config(), "loose", 50).unwrap();
+
+        assert_eq!(found.matches.len(), 1);
+        let paragraph = &found.matches[0];
+        assert_eq!(paragraph.address, "notes.md:11");
+        assert_eq!(paragraph.path, "");
+        assert!(paragraph.trail.is_empty());
+        assert_eq!(paragraph.text, "A loose garden bed paragraph");
+    }
+
+    #[test]
+    fn a_continuation_line_is_part_of_its_bullet() {
+        let found = search_bullets(&config(), "compost", 50).unwrap();
+
+        assert_eq!(found.matches.len(), 1);
+        assert_eq!(found.matches[0].address, "notes.md:5");
+        assert_eq!(
+            found.matches[0].text,
+            "wrapped bullet\ncompost for the garden bed on its second line"
+        );
+        assert_eq!(found.matches[0].path, "0.1");
+    }
+
+    #[test]
+    fn code_an_id_and_a_template_are_never_found() {
+        assert!(addresses("in code").is_empty());
+        assert!(addresses("gardenbed").is_empty());
+        assert!(addresses("template holds").is_empty());
+    }
+
+    #[test]
+    fn letters_are_exact_and_offsets_are_utf16() {
+        let found = search_bullets(&config(), "żółw", 50).unwrap();
+        assert_eq!(found.matches.len(), 1);
+        assert_eq!(found.matches[0].address, "notes.md:12");
+        assert_eq!(found.matches[0].hits, vec![[0, 4]]);
+
+        let garden = search_bullets(&config(), "garden żółw", 50).unwrap();
+        assert_eq!(garden.matches[0].hits, vec![[0, 4], [5, 11]]);
+
+        assert!(addresses("zolw").is_empty());
+        assert_eq!(addresses("GARDEN BED").len(), 5);
+    }
+
+    #[test]
+    fn a_short_query_is_answered_without_searching_and_a_limit_truncates() {
+        let short = search_bullets(&config(), " ga ", 50).unwrap();
+        assert!(short.too_short);
+        assert!(short.matches.is_empty());
+
+        let limited = search_bullets(&config(), "garden bed", 2).unwrap();
+        assert_eq!(limited.matches.len(), 2);
+        assert!(limited.truncated);
+        assert!(!search_bullets(&config(), "garden bed", 50).unwrap().truncated);
+    }
+
+    #[test]
+    fn a_quoted_phrase_is_one_word() {
+        assert_eq!(addresses("\"bed of the\""), vec!["notes.md:4"]);
+        assert!(addresses("\"garden words\"").is_empty());
+    }
+
+    #[test]
+    fn handed_in_content_is_searched_the_same_way() {
+        let handed_in = AgendaConfig::from_content(
+            [(
+                "a.md".to_string(),
+                std::fs::read_to_string(vault_path("search-bullets").join("notes.md")).unwrap(),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let found: Vec<String> = search_bullets(&handed_in, "garden bed", 50)
+            .unwrap()
+            .matches
+            .into_iter()
+            .map(|m| m.address)
+            .collect();
+        assert_eq!(found, vec!["a.md:3", "a.md:11", "a.md:12", "a.md:5", "a.md:4"]);
     }
 }

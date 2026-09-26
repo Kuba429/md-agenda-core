@@ -34,6 +34,15 @@ struct ConfigFile {
     tab_width: Option<u8>,
     /// Fallback indent step for a new subtask whose parent has no child to copy.
     subtask_indent: Option<u8>,
+    /// How `search-bullets` behaves.
+    search: Option<SearchFile>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SearchFile {
+    /// The fewest letters, over every word, a query must have before it is run.
+    min_length: Option<usize>,
 }
 
 /// All knobs the library reads at runtime. Everything that used to be a magic
@@ -76,6 +85,9 @@ pub struct AgendaConfig {
     /// default. Body rendering keeps its own `tab_width`; the two are different
     /// concerns (a new sibling's step vs. how a body is laid out under its task).
     pub subtask_indent: u8,
+    /// The fewest letters a `search-bullets` query needs before anything is read —
+    /// below it the answer is `tooShort`, so early keystrokes cost nothing.
+    pub search_min_length: usize,
 }
 
 impl AgendaConfig {
@@ -112,6 +124,7 @@ impl AgendaConfig {
             sort: vec!["scheduled".to_string(), "priority".to_string()],
             tab_width: 4,
             subtask_indent: 2,
+            search_min_length: 3,
         }
     }
 
@@ -182,6 +195,9 @@ impl AgendaConfig {
         }
         if let Some(indent) = file.subtask_indent {
             self.subtask_indent = indent;
+        }
+        if let Some(min_length) = file.search.and_then(|search| search.min_length) {
+            self.search_min_length = min_length;
         }
 
         Ok(())
@@ -308,6 +324,17 @@ mod tests {
         assert_eq!(config.capture_file, "inbox.md");
         assert_eq!(config.default_state, "TODO");
         assert_eq!(config.states.len(), 9);
+    }
+
+    #[test]
+    fn the_search_minimum_is_three_unless_the_vault_says_otherwise() {
+        let (_dir, loaded) = vault(None);
+        assert_eq!(loaded.unwrap().search_min_length, 3);
+
+        let (_dir, loaded) = vault(Some(r#"{ "search": { "minLength": 5 } }"#));
+        assert_eq!(loaded.unwrap().search_min_length, 5);
+
+        assert!(error(r#"{ "search": { "minLen": 5 } }"#).contains("minLength"));
     }
 
     #[test]
