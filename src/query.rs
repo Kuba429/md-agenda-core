@@ -11,6 +11,7 @@ enum Token {
     TitlePrefix,
     StatePrefix,
     FilePrefix,
+    UidPrefix,
     And,
     Or,
     Lparen,
@@ -28,6 +29,7 @@ pub enum FilterExpr {
     Title(String),
     State(String),
     File(String),
+    Uid(String),
     And(Box<FilterExpr>, Box<FilterExpr>),
     Or(Box<FilterExpr>, Box<FilterExpr>),
     Not(Box<FilterExpr>),
@@ -50,6 +52,7 @@ const PREFIX_PROPERTY: &str = "property";
 const PREFIX_TITLE: &str = "title";
 const PREFIX_STATE: &str = "state";
 const PREFIX_FILE: &str = "file";
+const PREFIX_UID: &str = "uid";
 
 fn is_known_prefix(s: &str) -> bool {
     s == PREFIX_TAG
@@ -57,6 +60,7 @@ fn is_known_prefix(s: &str) -> bool {
         || s == PREFIX_TITLE
         || s == PREFIX_STATE
         || s == PREFIX_FILE
+        || s == PREFIX_UID
 }
 
 fn prefix_token(prefix: &str) -> Token {
@@ -66,6 +70,7 @@ fn prefix_token(prefix: &str) -> Token {
         PREFIX_TITLE => Token::TitlePrefix,
         PREFIX_STATE => Token::StatePrefix,
         PREFIX_FILE => Token::FilePrefix,
+        PREFIX_UID => Token::UidPrefix,
         _ => unreachable!(),
     }
 }
@@ -340,6 +345,11 @@ impl<'a> ParserState<'a> {
                 let path = self.expect_ident("file path")?;
                 Ok(FilterExpr::File(path))
             }
+            Some(Token::UidPrefix) => {
+                self.advance();
+                let uid = self.expect_ident("uid")?;
+                Ok(FilterExpr::Uid(uid))
+            }
             Some(tok) => Err(QueryError {
                 message: format!("unexpected token {:?}", token_name(&tok)),
                 pos: self.pos,
@@ -359,6 +369,7 @@ fn token_name(tok: &Token) -> &'static str {
         Token::TitlePrefix => "title:",
         Token::StatePrefix => "state:",
         Token::FilePrefix => "file:",
+        Token::UidPrefix => "uid:",
         Token::And => "AND",
         Token::Or => "OR",
         Token::Lparen => "(",
@@ -403,6 +414,7 @@ pub fn evaluate(expr: &FilterExpr, task: &Task) -> bool {
         FilterExpr::Title(query) => task.title.to_lowercase().contains(&query.to_lowercase()),
         FilterExpr::State(state) => task.state == *state,
         FilterExpr::File(path) => task_filename_get(&task.id) == *path,
+        FilterExpr::Uid(uid) => task.uid.as_deref() == Some(uid.as_str()),
         FilterExpr::And(left, right) => evaluate(left, task) && evaluate(right, task),
         FilterExpr::Or(left, right) => evaluate(left, task) || evaluate(right, task),
         FilterExpr::Not(inner) => !evaluate(inner, task),
@@ -447,6 +459,9 @@ pub fn analyze_query(expr: &FilterExpr) -> GrepStrategy {
             property: property_filter(key, value),
         },
         FilterExpr::Title(_) | FilterExpr::File(_) => GrepStrategy::All,
+        FilterExpr::Uid(uid) => GrepStrategy::Property {
+            property: format!("id={}", uid),
+        },
         FilterExpr::Not(inner) => match inner.as_ref() {
             FilterExpr::State(state) => GrepStrategy::ExcludeState {
                 exclude: state_set(state),

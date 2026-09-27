@@ -328,6 +328,41 @@ mod query_file {
 }
 
 #[cfg(test)]
+mod query_uid {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::query::{analyze_query, filter_tasks, parse_query};
+    use crate::repository::MarkdownTaskRepository;
+
+    fn titles(query: &str) -> Vec<String> {
+        let config = AgendaConfig::new(vault_path("query-uid"));
+        let expr = parse_query(query).unwrap();
+        let tasks = MarkdownTaskRepository::new(config)
+            .load_tasks_for_query(&analyze_query(&expr), false)
+            .unwrap();
+        let mut titles: Vec<String> =
+            filter_tasks(&expr, &tasks).into_iter().map(|task| task.title).collect();
+        titles.sort();
+        titles
+    }
+
+    #[test]
+    fn several_ids_answer_in_one_query() {
+        assert_eq!(titles("uid:1 OR uid:3"), vec!["first", "third"]);
+    }
+
+    #[test]
+    fn a_plain_bullet_wearing_an_id_is_not_a_task() {
+        assert!(titles("uid:4").is_empty());
+    }
+
+    #[test]
+    fn an_id_nothing_wears_answers_nothing() {
+        assert!(titles("uid:9").is_empty());
+    }
+}
+
+#[cfg(test)]
 mod query_grep_strategy {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
