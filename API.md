@@ -181,6 +181,7 @@ The `--query` flag accepts composable filter expressions with `AND`, `OR`, and `
 | `title:text` | Title contains "text" |
 | `state:TODO` | State is TODO |
 | `-state:DONE` | State is NOT DONE |
+| `file:notes/daily.md` | The task's line is in that file — the vault-relative path its id carries, matched whole |
 
 Use `AND`/`OR` and parentheses `()` for composition:
 

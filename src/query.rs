@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::grep::{pattern_get, pattern_get_include, pattern_get_property, pattern_get_tags};
-use crate::task::Task;
+use crate::task::{Task, task_filename_get};
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -10,6 +10,7 @@ enum Token {
     PropertyPrefix,
     TitlePrefix,
     StatePrefix,
+    FilePrefix,
     And,
     Or,
     Lparen,
@@ -26,6 +27,7 @@ pub enum FilterExpr {
     Property(String, Option<String>),
     Title(String),
     State(String),
+    File(String),
     And(Box<FilterExpr>, Box<FilterExpr>),
     Or(Box<FilterExpr>, Box<FilterExpr>),
     Not(Box<FilterExpr>),
@@ -47,9 +49,14 @@ const PREFIX_TAG: &str = "tag";
 const PREFIX_PROPERTY: &str = "property";
 const PREFIX_TITLE: &str = "title";
 const PREFIX_STATE: &str = "state";
+const PREFIX_FILE: &str = "file";
 
 fn is_known_prefix(s: &str) -> bool {
-    s == PREFIX_TAG || s == PREFIX_PROPERTY || s == PREFIX_TITLE || s == PREFIX_STATE
+    s == PREFIX_TAG
+        || s == PREFIX_PROPERTY
+        || s == PREFIX_TITLE
+        || s == PREFIX_STATE
+        || s == PREFIX_FILE
 }
 
 fn prefix_token(prefix: &str) -> Token {
@@ -58,6 +65,7 @@ fn prefix_token(prefix: &str) -> Token {
         PREFIX_PROPERTY => Token::PropertyPrefix,
         PREFIX_TITLE => Token::TitlePrefix,
         PREFIX_STATE => Token::StatePrefix,
+        PREFIX_FILE => Token::FilePrefix,
         _ => unreachable!(),
     }
 }
@@ -173,7 +181,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, QueryError> {
                     if c == '"' {
                         break;
                     }
-                    if c.is_alphanumeric() || c == '_' || c == '-' || c == ':' {
+                    if c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.' | '/') {
                         pos += 1;
                     } else {
                         break;
@@ -327,6 +335,11 @@ impl<'a> ParserState<'a> {
                 let state = self.expect_ident("state")?;
                 Ok(FilterExpr::State(state))
             }
+            Some(Token::FilePrefix) => {
+                self.advance();
+                let path = self.expect_ident("file path")?;
+                Ok(FilterExpr::File(path))
+            }
             Some(tok) => Err(QueryError {
                 message: format!("unexpected token {:?}", token_name(&tok)),
                 pos: self.pos,
@@ -345,6 +358,7 @@ fn token_name(tok: &Token) -> &'static str {
         Token::PropertyPrefix => "property:",
         Token::TitlePrefix => "title:",
         Token::StatePrefix => "state:",
+        Token::FilePrefix => "file:",
         Token::And => "AND",
         Token::Or => "OR",
         Token::Lparen => "(",
@@ -388,6 +402,7 @@ pub fn evaluate(expr: &FilterExpr, task: &Task) -> bool {
         FilterExpr::Property(key, None) => task.properties.contains_key(key),
         FilterExpr::Title(query) => task.title.to_lowercase().contains(&query.to_lowercase()),
         FilterExpr::State(state) => task.state == *state,
+        FilterExpr::File(path) => task_filename_get(&task.id) == *path,
         FilterExpr::And(left, right) => evaluate(left, task) && evaluate(right, task),
         FilterExpr::Or(left, right) => evaluate(left, task) || evaluate(right, task),
         FilterExpr::Not(inner) => !evaluate(inner, task),
@@ -431,7 +446,7 @@ pub fn analyze_query(expr: &FilterExpr) -> GrepStrategy {
         FilterExpr::Property(key, value) => GrepStrategy::Property {
             property: property_filter(key, value),
         },
-        FilterExpr::Title(_) => GrepStrategy::All,
+        FilterExpr::Title(_) | FilterExpr::File(_) => GrepStrategy::All,
         FilterExpr::Not(inner) => match inner.as_ref() {
             FilterExpr::State(state) => GrepStrategy::ExcludeState {
                 exclude: state_set(state),

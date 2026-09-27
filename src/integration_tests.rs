@@ -288,6 +288,46 @@ mod query_dsl {
 }
 
 #[cfg(test)]
+mod query_file {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::query::parse_and_filter;
+    use crate::repository::MarkdownTaskRepository;
+
+    fn titles(query: &str) -> Vec<String> {
+        let config = AgendaConfig::new(vault_path("query-file"));
+        let tasks = MarkdownTaskRepository::new(config).load_all_tasks(false).unwrap();
+        let mut titles: Vec<String> = parse_and_filter(query, &tasks)
+            .unwrap()
+            .into_iter()
+            .map(|task| task.title)
+            .collect();
+        titles.sort();
+        titles
+    }
+
+    #[test]
+    fn a_file_answers_its_own_tasks() {
+        assert_eq!(titles("file:inbox.md"), vec!["inbox_done", "inbox_task"]);
+    }
+
+    #[test]
+    fn a_file_in_a_folder_combines_with_the_rest_of_the_query() {
+        assert_eq!(titles("file:notes/daily.md AND state:TODO"), vec!["daily_task"]);
+    }
+
+    #[test]
+    fn a_negated_file_answers_everything_outside_it() {
+        assert_eq!(titles("-file:inbox.md"), vec!["daily_task", "daily_waiting"]);
+    }
+
+    #[test]
+    fn a_path_is_matched_whole() {
+        assert!(titles("file:daily.md").is_empty());
+    }
+}
+
+#[cfg(test)]
 mod query_grep_strategy {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
