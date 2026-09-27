@@ -238,8 +238,11 @@ agenda-core add --title "Buy milk" --task-id "agenda.md:5"  # as subtask
 ## `change` — Modify a task
 
 ```bash
-agenda-core change --task-id <ID> [--state <STATE>] [--property <KEY> [VALUE]]
+agenda-core change (--task-id <ID> | --uid <UID>) [--state <STATE>] [--property <KEY> [VALUE]]
 ```
+
+`--uid` names the task by its `@id(...)` wherever it is now, as `set --uid` does;
+an id nothing wears is a 404 and nothing is written.
 
 ```bash
 agenda-core change --task-id "agenda.md:5" --state "DONE"

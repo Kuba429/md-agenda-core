@@ -136,7 +136,11 @@ pub enum Commands {
     },
     Change {
         #[arg(short, long)]
-        task_id: String,
+        task_id: Option<String>,
+        /// Names the task by its durable `@id(...)` instead of its address, as
+        /// `set --uid` does.
+        #[arg(long)]
+        uid: Option<String>,
         #[arg(short, long)]
         state: Option<String>,
         #[arg(long, num_args = 1..=2)]
@@ -653,6 +657,24 @@ pub(crate) fn handle_get_filtered_tasks(
     json!(tasks)
 }
 
+/// The address a write lands on: the one given, or the one the task wearing
+/// `uid` has now. Both, or neither, is a refusal.
+fn target_address(
+    config: &AgendaConfig,
+    id: Option<&str>,
+    uid: Option<&str>,
+) -> Result<String, Value> {
+    match (id, uid) {
+        (Some(_), Some(_)) => Err(json!({"code": 400, "error": "An address and --uid both name a task; give one"})),
+        (Some(id), None) => Ok(id.to_string()),
+        (None, Some(uid)) => match task_address_by_uid(config, uid) {
+            Some(address) => Ok(address),
+            None => Err(json!({"code": 404, "error": format!("No task with id {}; nothing was written", uid)})),
+        },
+        (None, None) => Err(json!({"code": 400, "error": "Missing required argument: an address (--id, --task-id) or --uid"})),
+    }
+}
+
 pub(crate) fn handle_set(
     config: &AgendaConfig,
     id: Option<&str>,
@@ -666,25 +688,11 @@ pub(crate) fn handle_set(
         return json!({"code": 400, "error": "Cannot use --line with field arguments (--title, --state, --property, --tag, --body). They are mutually exclusive."});
     }
 
-    let resolved;
-    let id = match (id, uid) {
-        (Some(_), Some(_)) => {
-            return json!({"code": 400, "error": "--id and --uid both name a task; give one"});
-        }
-        (Some(id), None) => id,
-        (None, Some(uid)) => match task_address_by_uid(config, uid) {
-            Some(address) => {
-                resolved = address;
-                resolved.as_str()
-            }
-            None => {
-                return json!({"code": 404, "error": format!("No task with id {}; nothing was written", uid)});
-            }
-        },
-        (None, None) => {
-            return json!({"code": 400, "error": "Missing required argument: --id or --uid"});
-        }
+    let resolved = match target_address(config, id, uid) {
+        Ok(address) => address,
+        Err(refusal) => return refusal,
     };
+    let id = resolved.as_str();
 
     if let Some(line) = line {
         return match task_line_set(config, id, line) {
@@ -718,12 +726,18 @@ fn handle_add(config: &AgendaConfig, title: &str, task_id: Option<&str>) -> Valu
     }
 }
 
-fn handle_change(
+pub(crate) fn handle_change(
     config: &AgendaConfig,
-    task_id: &str,
+    task_id: Option<&str>,
+    uid: Option<&str>,
     state: Option<&str>,
     property: Option<&Vec<String>>,
 ) -> Value {
+    let resolved = match target_address(config, task_id, uid) {
+        Ok(address) => address,
+        Err(refusal) => return refusal,
+    };
+    let task_id = resolved.as_str();
     if let Some(s) = state
         && let Err(e) = task_change_state(config, task_id, s)
     {
@@ -1091,9 +1105,16 @@ pub fn get_output() -> CliOutput {
         Commands::Add { title, task_id } => handle_add(&config, title, task_id.as_deref()),
         Commands::Change {
             task_id,
+            uid,
             state,
             property,
-        } => handle_change(&config, task_id, state.as_deref(), property.as_ref()),
+        } => handle_change(
+            &config,
+            task_id.as_deref(),
+            uid.as_deref(),
+            state.as_deref(),
+            property.as_ref(),
+        ),
         Commands::Capture {
             title,
             target,

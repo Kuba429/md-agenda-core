@@ -11,3 +11,5 @@
 * refused the same way
 ### set by uid
 * `set --uid s2` writes the task wearing `@id(s2)`, wherever it is now
+### change by uid
+* `change --uid s2` edits the task wearing `@id(s2)` in place, the same way

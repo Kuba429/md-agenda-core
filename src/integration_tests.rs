@@ -3139,7 +3139,7 @@ mod bullet_add {
 #[cfg(test)]
 mod stale_address {
     use super::scenarios::*;
-    use crate::cli::handle_set;
+    use crate::cli::{handle_change, handle_set};
     use crate::config::AgendaConfig;
     use crate::task::{TaskFields, task_change_property, task_change_state, task_line_set};
 
@@ -3223,6 +3223,44 @@ mod stale_address {
         assert_eq!(response["task"]["id"], "tasks.md:3");
         assert!(after.contains("* #TODO second task @id(s2)\n    - rewritten note\n"));
         assert!(after.contains("* #TODO first task\n    - a plain bullet under it\n"));
+    }
+
+    #[test]
+    fn change_by_uid_edits_the_task_wearing_it() {
+        let original = read();
+        let config = AgendaConfig::new(vault_path("stale-address"));
+
+        let property = vec!["priority".to_string(), "1".to_string()];
+        let response = handle_change(&config, None, Some("s2"), Some("DONE"), Some(&property));
+        let after = read();
+        restore(&original);
+
+        assert_eq!(response["code"], 200, "response: {}", response);
+        assert_eq!(response["task"]["id"], "tasks.md:3");
+        assert!(after.contains("* #DONE second task @id(s2) @priority(1)\n"), "after: {}", after);
+        assert!(after.contains("* #TODO first task\n"));
+    }
+
+    #[test]
+    fn change_by_an_unknown_uid_writes_nothing() {
+        let original = read();
+        let config = AgendaConfig::new(vault_path("stale-address"));
+
+        let response = handle_change(&config, None, Some("nope"), Some("DONE"), None);
+        let after = read();
+        restore(&original);
+
+        assert_eq!(response["code"], 404, "response: {}", response);
+        assert_eq!(after, original);
+    }
+
+    #[test]
+    fn change_refuses_both_an_address_and_a_uid() {
+        let config = AgendaConfig::new(vault_path("stale-address"));
+
+        let response = handle_change(&config, Some("tasks.md:3"), Some("s2"), Some("DONE"), None);
+
+        assert_eq!(response["code"], 400, "response: {}", response);
     }
 
     #[test]
