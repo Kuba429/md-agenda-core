@@ -3597,7 +3597,7 @@ mod search_bullets {
 #[cfg(test)]
 mod get_not_a_task {
     use super::scenarios::*;
-    use crate::cli::handle_get_by_id;
+    use crate::cli::{handle_get_by_id, handle_task};
     use crate::config::AgendaConfig;
     use serde_json::Value;
 
@@ -3626,5 +3626,20 @@ mod get_not_a_task {
     fn a_missing_file_or_line_answers_null() {
         assert!(get("nowhere.md:1").is_null());
         assert!(get("notes.md:999").is_null());
+    }
+
+    #[test]
+    fn a_uid_nothing_wears_answers_null() {
+        let config = AgendaConfig::new(vault_path("get-not-a-task"));
+        let answer = handle_task(&config, None, Some("zz"));
+        assert!(answer["task"].is_null(), "{}", answer);
+        assert!(answer.get("code").is_none(), "{}", answer);
+    }
+
+    #[test]
+    fn a_task_named_two_ways_or_none_is_refused() {
+        let config = AgendaConfig::new(vault_path("get-not-a-task"));
+        assert_eq!(handle_task(&config, Some("notes.md:1"), Some("zz"))["code"], 400);
+        assert_eq!(handle_task(&config, None, None)["code"], 400);
     }
 }

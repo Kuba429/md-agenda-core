@@ -98,6 +98,10 @@ holds the mechanical workflow and outranks this file for that.
 - **`--query` is the one way to filter** (2026-09-28). `get` had five flags beside it (`--tag`,
   `--property`, `--state`, `--exclude-state`, `--title`) that neither client sent, and a second
   filter path through its own strategy — removed with the `tasks_filter_by_*` functions behind them.
+- **`get` is the list, and nothing else** (2026-09-28). It was seven commands under one name, chosen
+  by an if-else chain in which passing two silently ran the first. `task`, `children`, `parent` and
+  `query-debug` are subcommands now, so each one's flags are its own. `--next-state` and
+  `--previous-state` are gone: the cycle is the `states` list, and both clients step through it.
 - **One engine (`grep_task_lines`) behind one entry point (`tasks_grep(config, &strategy)`)**,
   taking a `LineCheck` the strategy derives: the enum passes *intention*, not behaviour. It answers
   `Vec<TaskAddress>`, not `"file:line:content"` — a round trip through a format nothing outside the

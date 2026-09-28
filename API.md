@@ -69,7 +69,7 @@ Format: `<filename>:<line>` (e.g., `agenda.md:5`, `notes.md:10`). This is an
 this task now" and cannot answer "is this the same task as that one".
 
 A task may also carry a durable **identity**, `@id(...)` in its own line, lifted
-out of `properties` into the response's `uid` field. `get --uid <id>` resolves
+out of `properties` into the response's `uid` field. `task --uid <id>` resolves
 a task by it; `bullet --uid <id>` resolves **any bullet** by it. Three things
 write one, and never a read:
 
@@ -100,28 +100,65 @@ default is:
 TODO → IN_PROGRESS → DONE → NEXT → WAIT → DELEGATED → LATER → CANCELLED →
 ARCHIVED → (cycles back)
 
+## `task` — One task
+
+```bash
+agenda-core task (--task-id <ID> | --uid <UID>)
+```
+
+Answers `{"task": …}` with the full child tree and body.
+
+| Flag | Description |
+|------|-------------|
+| `--task-id <ID>` | The task at this address. `{"task": null}` when the line there is not a task — a plain bullet, a line of code, or an address past the file. |
+| `--uid <UID>` | The task wearing this durable id, wherever it has moved to. `{"task": null}` when nothing does. |
+
+Exactly one of the two; both, or neither, is refused with a 400.
+
+## `children` — The tasks directly under a task
+
+```bash
+agenda-core children --task-id <ID> [--query <QUERY>]
+```
+
+A bare array of the direct children (no grandchildren), narrowed by `--query` when
+one is given.
+
+## `parent` — The task a task sits under
+
+```bash
+agenda-core parent --task-id <ID>
+```
+
+`{"task": …}`, or `{"task": null}` at the top of a file.
+
+## `query-debug` — How a query is read
+
+```bash
+agenda-core query-debug --query <QUERY>
+```
+
+`{"ast", "strategy", "regex"}`: the parsed expression, the grep strategy it
+picked and the regex that strategy reads files with.
+
+**There is no next-state command.** The cycle is the `states` list, in order and
+wrapping; a client steps through it itself.
+
 ## `get` — Query tasks
 
 ```bash
-agenda-core get [FLAGS]
+agenda-core get [--query <QUERY>] [FLAGS]
 ```
 
 | Flag | Description |
 |------|-------------|
-| `--task-id <ID>` | The task at this address, with its full child tree and body. Answers `{"task": null}` when the line there is not a task — a plain bullet, a line of code, or an address past the file. |
-| `--next-state <STATE>` | Next state in cycle |
-| `--previous-state <STATE>` | Previous state in cycle |
-| `--uid <UID>` | The task wearing this durable id, wherever it has moved to. Answers `null` when nothing does. |
-| `--parent-of <ID>` | Parent task of given ID |
-| `--parent <ID>` | Get direct children of a task (returns partial tasks, no grandchildren) |
 | `--sort <CRITERIA>...` | Sort by criteria, left to right — see below. Omitted, the vault's own `sort` is used. |
 | `--include-children` | Include all children of matched tasks: the full recursive subtree, deduplicated (a child is removed from the root level). Children are **not** filtered — every one comes along, whatever its state or tags. |
 | `--include-ancestors` | Walk each matched task's parent chain to the root and return a tree: ancestors become the root tasks, with the matched tasks nested in their `children` |
 | `--include-body` | Populate each task's `body` (otherwise `""` on filtered gets) |
-| `--query <QUERY>` | Complex filter expression (see below) |
-| `--query-debug <QUERY>` | Debug query: returns AST, strategy, and regex as JSON |
+| `--query <QUERY>` | Filter expression (see below) |
 
-**`--include-body`** — Filtered `get` leaves `body` empty by default (only `--task-id` returns it). This flag parses the indented lines beneath each matched task into its `body`, dedented to the shallowest one.
+**`--include-body`** — `get` leaves `body` empty by default (`task` returns it). This flag parses the indented lines beneath each matched task into its `body`, dedented to the shallowest one.
 
 ```bash
 agenda-core get                                             # all tasks
@@ -130,8 +167,6 @@ agenda-core get --query "tag:bug" --include-children        # bug tasks with ful
 agenda-core get --query "tag:bug" --include-ancestors       # bug tasks, nested under their parent chain
 agenda-core get --query "tag:bug" --include-body            # bug tasks with their body text
 agenda-core get --query "tag:foo AND property:priority=high"
-agenda-core get --parent "agenda.md:5"                      # direct children of task
-agenda-core get --parent "agenda.md:5" --query "tag:bug"    # children with tag bug
 ```
 
 **There is no `--group` flag.** Grouping is the client's: each groups its own way,
@@ -437,7 +472,7 @@ agenda-core bullet --uid nope               # {"code":200,"bullet":null}
 | `path` | its place in the file's outline, `3.1` — what `index --file <f> --path` would take, and what a client narrows onto |
 | `text` | its own line without indent and marker, plus any continuation lines under it, dedented and joined with `\n`. The `@id` stays in the text |
 | `body` | its subtree, from the first child bullet to the end of its block, dedented so a direct child sits at column 0; `""` when there is none |
-| `task` | the task on that line, resolved as `get --task-id` would, or `null` for a plain bullet |
+| `task` | the task on that line, resolved as `task --task-id` would, or `null` for a plain bullet |
 
 **A `--uid` nothing wears answers `"bullet": null` with code 200.** A source
 that no longer exists is an answer — a client draws the thing pointing at it as

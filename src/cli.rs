@@ -56,22 +56,8 @@ pub struct Args {
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
+    /// The tasks a query matches — every task, with no query.
     Get {
-        #[arg(short, long)]
-        task_id: Option<String>,
-        /// Resolves a task by its durable `@id(...)` rather than by its
-        /// `path:line` address, which changes whenever a line moves above it.
-        /// The one way to find *the same task* in a vault that has been edited.
-        #[arg(long)]
-        uid: Option<String>,
-        #[arg(long)]
-        next_state: Option<String>,
-        #[arg(long)]
-        previous_state: Option<String>,
-        #[arg(long)]
-        parent_of: Option<String>,
-        #[arg(long)]
-        parent: Option<String>,
         #[arg(long, num_args = 1..)]
         sort: Option<Vec<String>>,
         #[arg(long)]
@@ -80,10 +66,35 @@ pub enum Commands {
         include_ancestors: bool,
         #[arg(long, allow_hyphen_values = true)]
         query: Option<String>,
-        #[arg(long, allow_hyphen_values = true)]
-        query_debug: Option<String>,
         #[arg(long)]
         include_body: bool,
+    },
+    /// One task, by its address or by its durable `@id(...)`.
+    Task {
+        #[arg(short, long)]
+        task_id: Option<String>,
+        /// Resolves a task by its durable `@id(...)` rather than by its
+        /// `path:line` address, which changes whenever a line moves above it.
+        /// The one way to find *the same task* in a vault that has been edited.
+        #[arg(long)]
+        uid: Option<String>,
+    },
+    /// The tasks directly under a task, optionally narrowed by a query.
+    Children {
+        #[arg(short, long)]
+        task_id: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        query: Option<String>,
+    },
+    /// The task a task sits under.
+    Parent {
+        #[arg(short, long)]
+        task_id: Option<String>,
+    },
+    /// How a query is read: its syntax tree, the grep strategy and its regex.
+    QueryDebug {
+        #[arg(long, allow_hyphen_values = true)]
+        query: Option<String>,
     },
     Set {
         #[arg(short, long)]
@@ -376,14 +387,6 @@ pub(crate) fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
     json!({ "task": task_at(config, id) })
 }
 
-fn handle_get_next_state(config: &AgendaConfig, state: &str) -> Value {
-    serde_json::Value::String(config.state_next(state))
-}
-
-fn handle_get_previous_state(config: &AgendaConfig, state: &str) -> Value {
-    serde_json::Value::String(config.state_prev(state))
-}
-
 /// The vault's state vocabulary: every state in cycle order, and the subset that
 /// counts as done. A client reads this instead of hardcoding its own copy.
 fn handle_states(config: &AgendaConfig) -> Value {
@@ -488,10 +491,28 @@ fn task_address_by_uid(config: &AgendaConfig, wanted: &str) -> Option<String> {
 }
 
 fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
-    match task_address_by_uid(config, wanted) {
-        Some(address) => json!({ "task": task_get_by_id(config, &address) }),
-        None => json!({ "code": 404, "error": format!("No task with id {}", wanted) }),
+    let task = task_address_by_uid(config, wanted).map(|address| task_get_by_id(config, &address));
+    json!({ "task": task })
+}
+
+/// One task, named exactly one way.
+pub(crate) fn handle_task(config: &AgendaConfig, task_id: Option<&str>, uid: Option<&str>) -> Value {
+    match (task_id, uid) {
+        (Some(address), None) => handle_get_by_id(config, address),
+        (None, Some(wanted)) => handle_get_by_uid(config, wanted),
+        (Some(_), Some(_)) => {
+            json!({"code": 400, "error": "--task-id and --uid name one task two ways; give one"})
+        }
+        (None, None) => json!({"code": 400, "error": "--task-id or --uid is required"}),
     }
+}
+
+/// A flag the command cannot run without, refused as JSON rather than by clap —
+/// clap's refusal is an exit 2 with nothing on stdout.
+fn required<'a>(flag: &str, value: &'a Option<String>) -> Result<&'a str, Value> {
+    value
+        .as_deref()
+        .ok_or_else(|| json!({"code": 400, "error": format!("{} is required", flag)}))
 }
 
 fn handle_get_parent(config: &AgendaConfig, child_id: &str) -> Value {
@@ -934,44 +955,32 @@ pub fn get_output() -> CliOutput {
 
     let value = match &args.command {
         Commands::Get {
-            task_id,
-            uid,
-            next_state,
-            previous_state,
-            parent_of,
-            parent,
             sort,
             include_children,
             include_ancestors,
             query,
-            query_debug,
             include_body,
-        } => {
-            if let Some(q) = query_debug {
-                handle_query_debug(&config, q)
-            } else if let Some(wanted) = uid {
-                handle_get_by_uid(&config, wanted)
-            } else if let Some(id) = task_id {
-                handle_get_by_id(&config, id)
-            } else if let Some(ns) = next_state {
-                handle_get_next_state(&config, ns)
-            } else if let Some(ps) = previous_state {
-                handle_get_previous_state(&config, ps)
-            } else if let Some(child_id) = parent_of {
-                handle_get_parent(&config, child_id)
-            } else if let Some(parent_id) = parent {
-                handle_get_parent_children(&config, parent_id, query)
-            } else {
-                handle_get_filtered_tasks(
-                    &config,
-                    query,
-                    sort,
-                    *include_children,
-                    *include_ancestors,
-                    *include_body,
-                )
-            }
-        }
+        } => handle_get_filtered_tasks(
+            &config,
+            query,
+            sort,
+            *include_children,
+            *include_ancestors,
+            *include_body,
+        ),
+        Commands::Task { task_id, uid } => handle_task(&config, task_id.as_deref(), uid.as_deref()),
+        Commands::Children { task_id, query } => match required("--task-id", task_id) {
+            Ok(parent_id) => handle_get_parent_children(&config, parent_id, query),
+            Err(refusal) => refusal,
+        },
+        Commands::Parent { task_id } => match required("--task-id", task_id) {
+            Ok(child_id) => handle_get_parent(&config, child_id),
+            Err(refusal) => refusal,
+        },
+        Commands::QueryDebug { query } => match required("--query", query) {
+            Ok(query) => handle_query_debug(&config, query),
+            Err(refusal) => refusal,
+        },
         Commands::Set {
             id,
             uid,

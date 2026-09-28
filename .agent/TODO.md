@@ -53,17 +53,6 @@ learning goes to `LOG.md`.
       (nvim's bundled views all do, `sort = { "priority", "state", "scheduled" }`), so it is a
       visible change to make on purpose rather than as a side effect of making the default config.
 
-- #TODO `get` is seven commands under one name @effort(medium) @priority(C)
-    - `Commands::Get` carries seventeen flags, and `get_output` dispatches them through an if-else
-      chain of seven mutually exclusive branches: `--query-debug`, `--uid`, `--task-id`,
-      `--next-state`, `--previous-state`, `--parent-of`, `--parent`, then the filtered fallback.
-      Passing two is not refused — whichever comes first in the chain silently wins.
-    - `--next-state` and `--previous-state` touch no vault: they are `config.state_next`, the same
-      question `states` answers, reached through a command that takes a vault directory.
-    - As separate subcommands each one's flags would be its own and clap would refuse the
-      combinations rather than picking one. **Breaking for both clients** — needs a decision, and it
-      is cheap to defer.
-
 ## Decisions — answered
 
 | | decision |
