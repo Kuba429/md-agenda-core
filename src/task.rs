@@ -165,6 +165,18 @@ pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
     resolve_task_tree(config, task_id)
 }
 
+/// The task at `address`, or None when the line there is not one: a plain
+/// bullet, a line inside code, or an address past the file or outside the vault.
+pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
+    let file = TaskFileRef::load(config, address).ok()?;
+    let line = file.task_line();
+    let in_code = code_lines(&file.lines)[file.line_nr - 1];
+    if in_code || !is_line_bullet(line) || !has_state(config, line) {
+        return None;
+    }
+    Some(resolve_task_tree(config, address))
+}
+
 pub fn task_get_flat(config: &AgendaConfig, task_id: &str) -> Option<Task> {
     let file = TaskFileRef::load(config, task_id).ok()?;
     let mut task = Task::from_string(config, file.task_line(), task_id);

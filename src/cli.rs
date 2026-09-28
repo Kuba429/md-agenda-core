@@ -19,7 +19,7 @@ use crate::task::task_change_state;
 use crate::task::task_parent_get;
 use crate::task::tasks_sort;
 use crate::task::{
-    Task, TaskFields, task_get_by_id, task_get_direct_children, task_line_set, task_set_fields,
+    Task, TaskFields, task_at, task_get_by_id, task_get_direct_children, task_line_set, task_set_fields,
     tasks_attach_ancestors, tasks_resolve_trees,
 };
 use clap::Parser;
@@ -372,8 +372,8 @@ fn filter_by_query(tasks: Vec<Task>, query: &Option<String>) -> Result<Vec<Task>
     }
 }
 
-fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
-    json!({ "task": task_get_by_id(config, id) })
+pub(crate) fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
+    json!({ "task": task_at(config, id) })
 }
 
 fn handle_get_next_state(config: &AgendaConfig, state: &str) -> Value {

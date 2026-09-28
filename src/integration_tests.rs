@@ -3593,3 +3593,38 @@ mod search_bullets {
         assert_eq!(found, vec!["a.md:3", "a.md:11", "a.md:12", "a.md:5", "a.md:4"]);
     }
 }
+
+#[cfg(test)]
+mod get_not_a_task {
+    use super::scenarios::*;
+    use crate::cli::handle_get_by_id;
+    use crate::config::AgendaConfig;
+    use serde_json::Value;
+
+    fn get(address: &str) -> Value {
+        let config = AgendaConfig::new(vault_path("get-not-a-task"));
+        handle_get_by_id(&config, address)["task"].clone()
+    }
+
+    #[test]
+    fn a_task_is_answered() {
+        assert_eq!(get("notes.md:1")["title"], "a task");
+    }
+
+    #[test]
+    fn a_plain_bullet_answers_null() {
+        assert!(get("notes.md:2").is_null());
+        assert!(get("notes.md:3").is_null());
+    }
+
+    #[test]
+    fn a_line_in_a_code_block_answers_null() {
+        assert!(get("notes.md:6").is_null());
+    }
+
+    #[test]
+    fn a_missing_file_or_line_answers_null() {
+        assert!(get("nowhere.md:1").is_null());
+        assert!(get("notes.md:999").is_null());
+    }
+}

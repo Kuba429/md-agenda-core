@@ -108,7 +108,7 @@ agenda-core get [FLAGS]
 
 | Flag | Description |
 |------|-------------|
-| `--task-id <ID>` | Get single task by ID (with full child tree and body) |
+| `--task-id <ID>` | The task at this address, with its full child tree and body. Answers `{"task": null}` when the line there is not a task — a plain bullet, a line of code, or an address past the file. |
 | `--next-state <STATE>` | Next state in cycle |
 | `--previous-state <STATE>` | Previous state in cycle |
 | `--uid <UID>` | The task wearing this durable id, wherever it has moved to. Answers `null` when nothing does. |
