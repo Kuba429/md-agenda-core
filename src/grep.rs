@@ -324,6 +324,7 @@ mod tests {
         assert!(config.is_done_state("DONE"));
         assert!(config.is_done_state("ARCHIVED"));
         assert!(config.is_done_state("CANCELLED"));
+        assert!(config.is_done_state("DELEGATED"));
         assert!(!config.is_done_state("TODO"));
         assert!(config.is_valid_state("NEXT"));
         assert!(!config.is_valid_state("BOGUS"));

@@ -41,7 +41,7 @@ default for everything it does not mention.
 | Key | Default | What it decides |
 |-----|---------|-----------------|
 | `states` | the nine below | Every state the vault recognises, **in cycle order**. This is what makes a line a task at all. |
-| `doneStates` | `DONE`, `CANCELLED`, `ARCHIVED` | Which of `states` mean finished. Naming `states` and not this drops any default that the new vocabulary does not contain. |
+| `doneStates` | `DONE`, `DELEGATED`, `CANCELLED`, `ARCHIVED` | Which of `states` mean finished — a delegated task is off your plate. Naming `states` and not this drops any default that the new vocabulary does not contain. |
 | `defaultState` | `TODO` | The state a new task is given. |
 | `defaultFile` | `agenda.md` | Vault-relative file `add` appends top-level tasks to. |
 | `captureFile` | `capture.md` | Vault-relative file `capture` targets with no `--target`. |

@@ -118,6 +118,7 @@ impl AgendaConfig {
                 .collect(),
             done_states: vec![
                 "DONE".to_string(),
+                "DELEGATED".to_string(),
                 "CANCELLED".to_string(),
                 "ARCHIVED".to_string(),
             ],
