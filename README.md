@@ -33,7 +33,7 @@ are both written against.
 
 ```bash
 cargo build
-cargo run -- --vault-dir /abs/path/to/vault get --tag bug --exclude-state DONE
+cargo run -- --vault-dir /abs/path/to/vault get --query "tag:bug AND -state:DONE"
 cargo install --path .        # puts `agenda-core` on PATH, which is what the clients run
 ```
 

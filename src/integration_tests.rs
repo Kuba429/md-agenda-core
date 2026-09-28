@@ -632,7 +632,7 @@ mod include_children {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::{resolve_task_tree, tasks_filter_by_tag};
+    use crate::task::resolve_task_tree;
 
     fn load_all(scenario: &str) -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path(scenario));
@@ -720,7 +720,10 @@ mod include_children {
     fn filtered_only_matched_tasks_get_children() {
         let config = AgendaConfig::new(vault_path("include-children-filtered"));
         let tasks = load_all("include-children-filtered");
-        let mut matched = tasks_filter_by_tag(&tasks, "bug");
+        let mut matched: Vec<_> = tasks
+            .into_iter()
+            .filter(|t| t.tags.iter().any(|tag| tag == "bug"))
+            .collect();
         for task in &mut matched {
             *task = resolve_task_tree(&config, &task.id);
         }
@@ -742,7 +745,10 @@ mod include_children {
     fn filtered_children_include_all_states() {
         let config = AgendaConfig::new(vault_path("include-children-filtered"));
         let tasks = load_all("include-children-filtered");
-        let mut matched = tasks_filter_by_tag(&tasks, "bug");
+        let mut matched: Vec<_> = tasks
+            .into_iter()
+            .filter(|t| t.tags.iter().any(|tag| tag == "bug"))
+            .collect();
         for task in &mut matched {
             *task = resolve_task_tree(&config, &task.id);
         }
@@ -957,7 +963,7 @@ mod body_blank_lines {
 #[cfg(test)]
 mod include_ancestors {
     use super::scenarios::*;
-    use crate::cli::{TaskFilters, handle_get_filtered_tasks};
+    use crate::cli::handle_get_filtered_tasks;
     use crate::config::AgendaConfig;
     use crate::task::Task;
 
@@ -970,20 +976,22 @@ mod include_ancestors {
         include_children: bool,
     ) -> Vec<Task> {
         let config = AgendaConfig::new(vault_path(scenario));
-        let tag = tag.map(|s| s.to_string());
-        let property = property.map(|(k, v)| vec![format!("{}={}", k, v)]);
-        let title = title.map(|s| s.to_string());
-        let query = query.map(|s| s.to_string());
-        let filters = TaskFilters {
-            state: &None,
-            exclude_state: &None,
-            tag: &tag,
-            property: &property,
-            title: &title,
-            query: &query,
+        let terms: Vec<String> = [
+            title.map(|t| format!("title:\"{}\"", t)),
+            tag.map(|t| format!("tag:{}", t)),
+            property.map(|(k, v)| format!("property:{}={}", k, v)),
+            query.map(|q| format!("({})", q)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let query = if terms.is_empty() {
+            None
+        } else {
+            Some(terms.join(" AND "))
         };
         let result =
-            handle_get_filtered_tasks(&config, &filters, &None, include_children, true, false);
+            handle_get_filtered_tasks(&config, &query, &None, include_children, true, false);
         serde_json::from_value(result).unwrap()
     }
 

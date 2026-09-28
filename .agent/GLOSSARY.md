@@ -90,11 +90,6 @@ the file's lines, and a `write()` back. The single seam for touching a task's fi
 `task.rs` — the one definition of where a body stops, shared by reader and writer. A blank line
 *inside* a body is content; a blank ends it only when no deeper-indented line follows.
 
-## TaskFilters
-
-`cli.rs` — the `get` command's filter flags in one struct. `apply()` runs them in memory;
-`strategy()` picks the prefilter.
-
 ## Bullet path / BulletRef
 
 `bullet.rs` — a bullet named by its place in the outline rather than its line (`3.1` is the

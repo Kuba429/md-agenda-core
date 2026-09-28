@@ -91,10 +91,13 @@ holds the mechanical workflow and outranks this file for that.
 
 ## Query, grep and the state vocabulary
 
-- **The two-phase design means flag-based filtering needs only a *superset* grep.**
-  `TaskFilters::apply` re-checks precisely in memory, so `strategy()` may pick any single narrowing
-  strategy. **A prefilter may over-return and must never under-return** — one narrowing on its own
-  guess is how a matching task goes missing.
+- **The two-phase design means a query needs only a *superset* grep.** `filter_tasks` re-checks
+  precisely in memory, so `analyze_query` may pick any single narrowing strategy. **A prefilter may
+  over-return and must never under-return** — one narrowing on its own guess is how a matching task
+  goes missing.
+- **`--query` is the one way to filter** (2026-09-28). `get` had five flags beside it (`--tag`,
+  `--property`, `--state`, `--exclude-state`, `--title`) that neither client sent, and a second
+  filter path through its own strategy — removed with the `tasks_filter_by_*` functions behind them.
 - **One engine (`grep_task_lines`) behind one entry point (`tasks_grep(config, &strategy)`)**,
   taking a `LineCheck` the strategy derives: the enum passes *intention*, not behaviour. It answers
   `Vec<TaskAddress>`, not `"file:line:content"` — a round trip through a format nothing outside the

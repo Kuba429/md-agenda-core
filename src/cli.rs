@@ -9,7 +9,7 @@ use crate::files::{
     file_content_read_bytes, file_content_set, files_list,
 };
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
-use crate::query::{GrepStrategy, analyze_query, parse_and_filter, parse_query, strategy_regex};
+use crate::query::{GrepStrategy, analyze_query, filter_tasks, parse_and_filter, parse_query, strategy_regex};
 use crate::repository::MarkdownTaskRepository;
 use crate::search::search_text;
 use crate::task::task_add;
@@ -17,11 +17,6 @@ use crate::task::task_capture;
 use crate::task::task_change_property;
 use crate::task::task_change_state;
 use crate::task::task_parent_get;
-use crate::task::tasks_filter_by_property;
-use crate::task::tasks_filter_by_states;
-use crate::task::tasks_filter_by_states_included;
-use crate::task::tasks_filter_by_tag;
-use crate::task::tasks_filter_by_title;
 use crate::task::tasks_sort;
 use crate::task::{
     Task, TaskFields, task_get_by_id, task_get_direct_children, task_line_set, task_set_fields,
@@ -77,18 +72,8 @@ pub enum Commands {
         parent_of: Option<String>,
         #[arg(long)]
         parent: Option<String>,
-        #[arg(long)]
-        tag: Option<String>,
-        #[arg(long, num_args = 1..)]
-        property: Option<Vec<String>>,
-        #[arg(long, num_args = 1..)]
-        exclude_state: Option<Vec<String>>,
-        #[arg(long, num_args = 1..)]
-        state: Option<Vec<String>>,
         #[arg(long, num_args = 1..)]
         sort: Option<Vec<String>>,
-        #[arg(long, allow_hyphen_values = true)]
-        title: Option<String>,
         #[arg(long)]
         include_children: bool,
         #[arg(long)]
@@ -379,78 +364,11 @@ fn parse_property_args(property: &Option<Vec<String>>) -> HashMap<String, String
         .collect()
 }
 
-/// Splits the first `--property` argument into `(key, Some(value))` for
-/// `key=value`, or `(key, None)` for a bare key.
-fn parse_property_filter(property: &Option<Vec<String>>) -> Option<(&str, Option<&str>)> {
-    let first = property.as_ref()?.first()?;
-    match first.split_once('=') {
-        Some((key, value)) => Some((key, Some(value))),
-        None => Some((first.as_str(), None)),
-    }
-}
-
-/// The filter flags a `get` request can carry, bundled so handlers take one
-/// argument instead of six. `apply` runs every requested filter: flag filters
-/// first, the query DSL last.
-pub(crate) struct TaskFilters<'a> {
-    pub state: &'a Option<Vec<String>>,
-    pub exclude_state: &'a Option<Vec<String>>,
-    pub tag: &'a Option<String>,
-    pub property: &'a Option<Vec<String>>,
-    pub title: &'a Option<String>,
-    pub query: &'a Option<String>,
-}
-
-impl TaskFilters<'_> {
-    fn apply(&self, mut tasks: Vec<Task>) -> Result<Vec<Task>, String> {
-        if let Some(states) = self.exclude_state {
-            tasks = tasks_filter_by_states(&tasks, states);
-        }
-        if let Some(states) = self.state {
-            tasks = tasks_filter_by_states_included(&tasks, states);
-        }
-        if let Some(tag) = self.tag {
-            tasks = tasks_filter_by_tag(&tasks, tag);
-        }
-        if let Some((key, value)) = parse_property_filter(self.property) {
-            tasks = tasks_filter_by_property(&tasks, key, value);
-        }
-        if let Some(title) = self.title {
-            tasks = tasks_filter_by_title(&tasks, title);
-        }
-        if let Some(query) = self.query {
-            tasks = parse_and_filter(query, &tasks).map_err(|e| e.to_string())?;
-        }
-        Ok(tasks)
-    }
-
-    /// Picks the grep strategy for the flag filters (the query DSL, when
-    /// present, derives its own strategy from its parsed expression instead).
-    /// Any single flag filter is enough: the grep only has to produce a
-    /// superset of the final result — `apply` re-checks everything precisely.
-    fn strategy(&self) -> GrepStrategy {
-        if let Some(states) = self.state {
-            return GrepStrategy::IncludeState {
-                states: states.iter().cloned().collect(),
-            };
-        }
-        if let Some(tag) = self.tag {
-            return GrepStrategy::Tag { tag: tag.clone() };
-        }
-        if let Some((key, value)) = parse_property_filter(self.property) {
-            let property = match value {
-                Some(v) => format!("{}={}", key, v),
-                None => key.to_string(),
-            };
-            return GrepStrategy::Property { property };
-        }
-        GrepStrategy::ExcludeState {
-            exclude: self
-                .exclude_state
-                .as_ref()
-                .map(|s| s.iter().cloned().collect())
-                .unwrap_or_default(),
-        }
+/// The tasks `query` accepts, or all of them when there is no query.
+fn filter_by_query(tasks: Vec<Task>, query: &Option<String>) -> Result<Vec<Task>, String> {
+    match query {
+        Some(query) => parse_and_filter(query, &tasks).map_err(|e| e.to_string()),
+        None => Ok(tasks),
     }
 }
 
@@ -583,10 +501,10 @@ fn handle_get_parent(config: &AgendaConfig, child_id: &str) -> Value {
 fn handle_get_parent_children(
     config: &AgendaConfig,
     parent_id: &str,
-    filters: &TaskFilters,
+    query: &Option<String>,
 ) -> Value {
     let tasks = task_get_direct_children(config, parent_id);
-    match filters.apply(tasks) {
+    match filter_by_query(tasks, query) {
         Ok(tasks) => json!(tasks),
         Err(e) => json!({"code": 400, "error": e}),
     }
@@ -614,7 +532,7 @@ fn handle_query_debug(config: &AgendaConfig, query: &str) -> Value {
 
 pub(crate) fn handle_get_filtered_tasks(
     config: &AgendaConfig,
-    filters: &TaskFilters,
+    query: &Option<String>,
     sort: &Option<Vec<String>>,
     include_children: bool,
     include_ancestors: bool,
@@ -623,7 +541,7 @@ pub(crate) fn handle_get_filtered_tasks(
     let repo = MarkdownTaskRepository::new(config.clone());
 
     // Parse the query up front so a bad query fails before any file IO.
-    let query_expr = match filters.query.as_ref().map(|q| parse_query(q)) {
+    let query_expr = match query.as_ref().map(|q| parse_query(q)) {
         Some(Ok(expr)) => Some(expr),
         Some(Err(e)) => return json!({"code": 400, "error": e.to_string()}),
         None => None,
@@ -631,7 +549,7 @@ pub(crate) fn handle_get_filtered_tasks(
 
     let strategy = match &query_expr {
         Some(expr) => analyze_query(expr),
-        None => filters.strategy(),
+        None => GrepStrategy::All,
     };
 
     let mut tasks = repo
@@ -641,10 +559,9 @@ pub(crate) fn handle_get_filtered_tasks(
 
     sort_or_default(config, &mut tasks, sort);
 
-    let mut tasks = match filters.apply(tasks) {
-        Ok(tasks) => tasks,
-        Err(e) => return json!({"code": 400, "error": e}),
-    };
+    if let Some(expr) = &query_expr {
+        tasks = filter_tasks(expr, &tasks);
+    }
 
     if include_children {
         tasks = tasks_resolve_trees(config, tasks);
@@ -1023,27 +940,13 @@ pub fn get_output() -> CliOutput {
             previous_state,
             parent_of,
             parent,
-            tag,
-            property,
-            exclude_state,
-            state,
             sort,
-            title,
             include_children,
             include_ancestors,
             query,
             query_debug,
             include_body,
         } => {
-            let filters = TaskFilters {
-                state,
-                exclude_state,
-                tag,
-                property,
-                title,
-                query,
-            };
-
             if let Some(q) = query_debug {
                 handle_query_debug(&config, q)
             } else if let Some(wanted) = uid {
@@ -1057,11 +960,11 @@ pub fn get_output() -> CliOutput {
             } else if let Some(child_id) = parent_of {
                 handle_get_parent(&config, child_id)
             } else if let Some(parent_id) = parent {
-                handle_get_parent_children(&config, parent_id, &filters)
+                handle_get_parent_children(&config, parent_id, query)
             } else {
                 handle_get_filtered_tasks(
                     &config,
-                    &filters,
+                    query,
                     sort,
                     *include_children,
                     *include_ancestors,

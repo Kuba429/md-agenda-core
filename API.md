@@ -114,11 +114,6 @@ agenda-core get [FLAGS]
 | `--uid <UID>` | The task wearing this durable id, wherever it has moved to. Answers `null` when nothing does. |
 | `--parent-of <ID>` | Parent task of given ID |
 | `--parent <ID>` | Get direct children of a task (returns partial tasks, no grandchildren) |
-| `--tag <TAG>` | Filter by tag |
-| `--property <KEY[=VALUE]>` | Filter by property (optionally with value) |
-| `--title <TEXT>` | Filter by title (case-insensitive substring match) |
-| `--state <STATE>...` | Include only these states |
-| `--exclude-state <STATE>...` | Exclude these states |
 | `--sort <CRITERIA>...` | Sort by criteria, left to right — see below. Omitted, the vault's own `sort` is used. |
 | `--include-children` | Include all children of matched tasks: the full recursive subtree, deduplicated (a child is removed from the root level). Children are **not** filtered — every one comes along, whatever its state or tags. |
 | `--include-ancestors` | Walk each matched task's parent chain to the root and return a tree: ancestors become the root tasks, with the matched tasks nested in their `children` |
@@ -129,19 +124,14 @@ agenda-core get [FLAGS]
 **`--include-body`** — Filtered `get` leaves `body` empty by default (only `--task-id` returns it). This flag parses the indented lines beneath each matched task into its `body`, dedented to the shallowest one.
 
 ```bash
-agenda-core get                                    # all tasks
-agenda-core get --tag bug                          # filtered by tag
-agenda-core get --property scheduled=2024-01-15    # filtered by property
-agenda-core get --title "meeting"                  # filtered by title
-agenda-core get --exclude-state DONE               # exclude done tasks
-agenda-core get --state TODO --tag urgent          # combine filters
-agenda-core get --title "review" --tag urgent      # combine filters
-agenda-core get --tag bug --include-children       # bug tasks with full subtrees
-agenda-core get --tag bug --include-ancestors      # bug tasks, nested under their parent chain
-agenda-core get --tag bug --include-body           # bug tasks with their body text
-agenda-core get --query "tag:foo AND property:priority=high"  # complex query
-agenda-core get --parent "agenda.md:5"                        # direct children of task
-agenda-core get --parent "agenda.md:5" --tag bug             # children with tag bug
+agenda-core get                                             # all tasks
+agenda-core get --query "tag:bug"                           # filtered by tag
+agenda-core get --query "tag:bug" --include-children        # bug tasks with full subtrees
+agenda-core get --query "tag:bug" --include-ancestors       # bug tasks, nested under their parent chain
+agenda-core get --query "tag:bug" --include-body            # bug tasks with their body text
+agenda-core get --query "tag:foo AND property:priority=high"
+agenda-core get --parent "agenda.md:5"                      # direct children of task
+agenda-core get --parent "agenda.md:5" --query "tag:bug"    # children with tag bug
 ```
 
 **There is no `--group` flag.** Grouping is the client's: each groups its own way,
@@ -193,7 +183,7 @@ agenda-core get --query "(tag:foo OR tag:bar) AND -state:DONE"
 agenda-core get --query "tag:foo AND property:bar=baz AND -tag:foo_bar"
 ```
 
-When `--query` is used, tasks are loaded without default state exclusions (DONE/CANCELLED are included). Combine with existing flags for additional AND filtering.
+`--query` is the only way `get` filters. Nothing is excluded by default: a done task is in the answer unless the query says `-state:DONE`.
 
 #### Building a query from a filter
 

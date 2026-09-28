@@ -175,7 +175,7 @@ fn group_matches_by_file(rg_stdout: &str) -> HashMap<String, Vec<(usize, String)
 /// The in-memory side is one scan for every caller rather than a per-strategy
 /// reimplementation, and that is safe for a documented reason: `GrepStrategy` is
 /// only a *superset prefilter* (see `query.rs`) — correctness lives in
-/// `TaskFilters::apply` and `parse_and_filter`, which are pure and already run
+/// `filter_tasks`, which is pure and already runs
 /// on whatever this returns. A prefilter that returns too much is slow; one that
 /// returns too little is wrong, and matching the pattern per line cannot.
 fn candidate_matches(
@@ -265,8 +265,8 @@ fn grep_task_lines(
 /// (`line_check_for`) — so there is nothing left for a caller to pair up, and
 /// nothing left to pair up differently in two places.
 ///
-/// Remember what the answer is for: a **superset**. `TaskFilters::apply` and
-/// `evaluate` re-check every task precisely, so returning too much is slow and
+/// Remember what the answer is for: a **superset**. `evaluate` re-checks every
+/// task precisely, so returning too much is slow and
 /// returning too little is wrong.
 pub fn tasks_grep(
     config: &AgendaConfig,
