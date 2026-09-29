@@ -3689,3 +3689,65 @@ mod links_scenario {
         );
     }
 }
+
+#[cfg(test)]
+mod backlinks_scenario {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::links::{backlinks, resolve_link};
+
+    #[test]
+    fn every_bullet_linking_to_a_file_with_its_trail_and_subtree() {
+        let found = backlinks(&AgendaConfig::new(vault_path("backlinks")), "notes/target.md");
+
+        let summary: Vec<(&str, &str, &str, Vec<&str>)> = found
+            .iter()
+            .map(|each| {
+                (
+                    each.bullet.address.as_str(),
+                    each.bullet.path.as_str(),
+                    each.bullet.text.as_str(),
+                    each.trail.iter().map(|step| step.text.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "index.md:10",
+                    "0.0.0",
+                    "see [[target]] soon #TODO",
+                    vec!["projects", "reading list"],
+                ),
+                (
+                    "index.md:15",
+                    "2",
+                    "[the target](notes/target.md) as a markdown link",
+                    vec![],
+                ),
+            ]
+        );
+        assert_eq!(
+            found[0].bullet.body,
+            "- a child that also says [[target]]\n- another child"
+        );
+        assert!(found[0].bullet.task.is_some());
+    }
+
+    #[test]
+    fn a_written_link_resolves_from_the_file_it_is_in() {
+        let config = AgendaConfig::new(vault_path("backlinks"));
+
+        let wiki = resolve_link(&config, "index.md", "[[target|the one]]").unwrap();
+        assert_eq!((wiki.to.as_str(), wiki.resolved), ("notes/target.md", true));
+
+        let relative = resolve_link(&config, "notes/target.md", "[x](../other.md)").unwrap();
+        assert_eq!((relative.to.as_str(), relative.resolved), ("other.md", true));
+
+        let missing = resolve_link(&config, "index.md", "[[Not Yet]]").unwrap();
+        assert_eq!((missing.to.as_str(), missing.resolved), ("Not Yet.md", false));
+
+        assert!(resolve_link(&config, "index.md", "[web](https://example.com)").is_none());
+    }
+}

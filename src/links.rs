@@ -7,9 +7,11 @@
 //! ending in that name. A portal (`![[id:7]]`) names a bullet, not a file, so
 //! anything with a scheme — `https:`, `mailto:`, `id:` — is not a link here.
 
+use crate::bullet::{BulletRef, bullet_text, is_node, parent_bullet_line, resolve as bullet_at};
+use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
-use crate::task::TAG_RE;
+use crate::task::{TAG_RE, Task, body_end, compute_line_indent};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
@@ -42,6 +44,16 @@ pub struct Link {
 pub struct VaultLinks {
     pub notes: Vec<Note>,
     pub links: Vec<Link>,
+}
+
+/// A bullet in another file that links to the one asked about: the bullet with
+/// its subtree, and the ancestors it sits under, outermost first.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Backlink {
+    pub file: String,
+    #[serde(flatten)]
+    pub bullet: BulletRef,
+    pub trail: Vec<TrailStep>,
 }
 
 enum Target<'a> {
@@ -84,6 +96,68 @@ pub fn vault_links(config: &AgendaConfig) -> VaultLinks {
         notes,
         links: links.into_iter().collect(),
     }
+}
+
+/// Where one link, as written in `from`, lands — `[[name|alias]]` or
+/// `[label](path)`. `None` for what is not a link to a file: a web address, a
+/// portal, text that is not a link at all.
+pub fn resolve_link(config: &AgendaConfig, from: &str, written: &str) -> Option<Link> {
+    let files = config.source.list_files();
+    let target = targets(written).into_iter().next()?;
+    resolve(config, &files, from, target)
+}
+
+/// Every bullet outside `target` that links to it.
+///
+/// A bullet under one already answered is not answered again: it is in that
+/// bullet's body, and drawing it twice would show one line as two references.
+pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
+    let files = config.source.list_files();
+    let mut found = Vec::new();
+
+    for file in files.iter().filter(|file| *file != target) {
+        let lines = config.source.read_lines(file).unwrap_or_default();
+        let code = code_lines(&lines);
+        let mut index = 0;
+        while index < lines.len() {
+            if !is_node(&lines, &code, index) {
+                index += 1;
+                continue;
+            }
+            let bullet = bullet_at(config, file, &lines, index);
+            let prose = INLINE_CODE_RE.replace_all(&bullet.text, " ");
+            let links_here = targets(&prose)
+                .into_iter()
+                .filter_map(|each| resolve(config, &files, file, each))
+                .any(|link| link.to == target);
+            if !links_here {
+                index += 1;
+                continue;
+            }
+            found.push(Backlink {
+                file: file.clone(),
+                trail: trail_of(config, &lines, &code, index),
+                bullet,
+            });
+            index = body_end(&lines, index + 1, compute_line_indent(&lines[index]));
+        }
+    }
+    found
+}
+
+fn trail_of(config: &AgendaConfig, lines: &[String], code: &[bool], index: usize) -> Vec<TrailStep> {
+    let mut trail = Vec::new();
+    let mut at = index;
+    while let Some(parent) = parent_bullet_line(lines, code, at) {
+        let line = &lines[parent];
+        trail.push(TrailStep {
+            text: without_id(&bullet_text(line)),
+            uid: Task::from_string(config, line, "").uid,
+        });
+        at = parent;
+    }
+    trail.reverse();
+    trail
 }
 
 fn targets(line: &str) -> Vec<Target<'_>> {

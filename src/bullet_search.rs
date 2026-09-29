@@ -357,7 +357,7 @@ fn search_file(
     search.found
 }
 
-fn without_id(text: &str) -> String {
+pub(crate) fn without_id(text: &str) -> String {
     if !text.contains("@id(") {
         return text.trim_end().to_string();
     }

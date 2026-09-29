@@ -8,7 +8,7 @@ use crate::files::{
     file_content_delete, file_content_ensure, file_content_get, file_content_put_bytes,
     file_content_read_bytes, file_content_set, files_list,
 };
-use crate::links::vault_links;
+use crate::links::{backlinks, resolve_link, vault_links};
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::query::{GrepStrategy, analyze_query, filter_tasks, parse_and_filter, parse_query, strategy_regex};
 use crate::repository::MarkdownTaskRepository;
@@ -163,6 +163,21 @@ pub enum Commands {
     Files {},
     /// Every note with its tags, and every link from one file to another.
     Links {},
+    /// Every bullet in another file that links to this one, with its ancestors
+    /// and its subtree.
+    Backlinks {
+        #[arg(long)]
+        path: String,
+    },
+    /// Where one link, as written in a file, lands.
+    ResolveLink {
+        /// The file the link is written in.
+        #[arg(long)]
+        from: String,
+        /// The link as written: `[[name]]` or `[label](path)`.
+        #[arg(long, allow_hyphen_values = true)]
+        link: String,
+    },
     /// Reads a whole vault file, verbatim.
     FileGet {
         #[arg(long)]
@@ -1073,6 +1088,13 @@ pub fn get_output() -> CliOutput {
         Commands::SearchBullets { text, limit } => handle_search_bullets(&config, text, *limit),
         Commands::Files {} => handle_files(&config),
         Commands::Links {} => handle_links(&config),
+        Commands::Backlinks { path } => {
+            json!({"code": 200, "path": path, "backlinks": backlinks(&config, path)})
+        }
+        Commands::ResolveLink { from, link } => match resolve_link(&config, from, link) {
+            Some(found) => json!({"code": 200, "to": found.to, "resolved": found.resolved}),
+            None => json!({"code": 400, "error": format!("Not a link to a file: {}", link)}),
+        },
         Commands::FileGet { path } => handle_file_get(&config, path),
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),
         Commands::FileSet { path, content } => handle_file_set(&config, path, content.as_deref()),

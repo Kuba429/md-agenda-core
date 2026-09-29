@@ -678,6 +678,35 @@ agenda-core links
 - **A note's `tags` are its tags, not its states** — `#TODO` is what a task is,
   not what the note is about — and a link's `#heading` is an anchor, not a tag.
 
+## `backlinks` — Every bullet linking to a file
+
+```bash
+agenda-core backlinks --path notes/target.md
+# {"code":200,"path":"notes/target.md","backlinks":[
+#   {"file":"index.md","address":"index.md:10","uid":null,"path":"0.0.0",
+#    "text":"see [[target]] soon #TODO","body":"- a child\n- another child",
+#    "task":{…},"trail":[{"text":"projects","uid":null},{"text":"reading list","uid":null}]}]}
+```
+
+Each answer is a bullet in **another** file whose own text (its line and its
+continuation lines) holds a link that `links` would resolve to `--path`, in
+`bullet`'s shape plus `file` and `trail` — `search-bullets`' ancestors,
+outermost first. **A bullet inside one already answered is not answered again**:
+it is in that bullet's `body`. Fenced and inline code never count; a file
+linking to itself is not a reference. Vault order.
+
+## `resolve-link` — Where one written link lands
+
+```bash
+agenda-core resolve-link --from index.md --link '[[target|alias]]'   # {"code":200,"to":"notes/target.md","resolved":true}
+agenda-core resolve-link --from notes/a.md --link '[x](../b.md)'      # {"code":200,"to":"b.md","resolved":true}
+agenda-core resolve-link --from index.md --link '[[Not Yet]]'         # {"code":200,"to":"Not Yet.md","resolved":false}
+```
+
+The rule `links` reads a vault with, asked of one link: what a client calls when
+a link is pressed. `--from` is the file the link is written in. A link that names
+no file — a web address, a portal, text that is not a link — is a 400.
+
 ## Error handling
 
 All errors are returned as JSON to stdout — nothing is written to stderr and the process never exits with a non-zero code or panic.

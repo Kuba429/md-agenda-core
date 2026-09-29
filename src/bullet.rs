@@ -87,7 +87,7 @@ pub(crate) fn bullet_text(line: &str) -> String {
         .to_string()
 }
 
-fn resolve(config: &AgendaConfig, filename: &str, lines: &[String], index: usize) -> BulletRef {
+pub(crate) fn resolve(config: &AgendaConfig, filename: &str, lines: &[String], index: usize) -> BulletRef {
     let address = format!("{}:{}", filename, index + 1);
     let line = &lines[index];
     let (text, body) = split_text_and_body(lines, index);
@@ -159,7 +159,7 @@ pub fn bullet_line_by_uid(config: &AgendaConfig, uid: &str) -> Option<(String, u
 }
 
 /// Whether line `i` is a node of the outline: a bullet, and not inside a fence.
-fn is_node(lines: &[String], code: &[bool], i: usize) -> bool {
+pub(crate) fn is_node(lines: &[String], code: &[bool], i: usize) -> bool {
     !code[i] && is_line_bullet(&lines[i])
 }
 
@@ -218,7 +218,7 @@ pub fn walk_path(lines: &[String], start: Option<usize>, path: &[usize]) -> Opti
 }
 
 /// The bullet one level out from the one at `index`, or `None` at the top.
-fn parent_bullet_line(lines: &[String], code: &[bool], index: usize) -> Option<usize> {
+pub(crate) fn parent_bullet_line(lines: &[String], code: &[bool], index: usize) -> Option<usize> {
     let indent = compute_line_indent(&lines[index]);
     (0..index)
         .rev()
