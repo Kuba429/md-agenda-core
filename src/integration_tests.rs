@@ -3733,6 +3733,8 @@ mod backlinks_scenario {
             "- a child that also says [[target]]\n- another child"
         );
         assert!(found[0].bullet.task.is_some());
+        let trail_paths: Vec<&str> = found[0].trail.iter().map(|step| step.path.as_str()).collect();
+        assert_eq!(trail_paths, vec!["0", "0.0"]);
     }
 
     #[test]

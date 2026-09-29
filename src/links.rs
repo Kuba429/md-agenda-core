@@ -7,7 +7,7 @@
 //! ending in that name. A portal (`![[id:7]]`) names a bullet, not a file, so
 //! anything with a scheme — `https:`, `mailto:`, `id:` — is not a link here.
 
-use crate::bullet::{BulletRef, bullet_text, is_node, parent_bullet_line, resolve as bullet_at};
+use crate::bullet::{BulletRef, bullet_path, bullet_text, is_node, parent_bullet_line, resolve as bullet_at};
 use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
@@ -153,6 +153,7 @@ fn trail_of(config: &AgendaConfig, lines: &[String], code: &[bool], index: usize
         trail.push(TrailStep {
             text: without_id(&bullet_text(line)),
             uid: Task::from_string(config, line, "").uid,
+            path: bullet_path(lines, parent),
         });
         at = parent;
     }

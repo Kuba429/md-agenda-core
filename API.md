@@ -560,7 +560,7 @@ without marker, indent or `@id(...)`. Fenced code is never matched, nor is the
 is a match of its own, with `path` `""` and an empty `trail`.
 
 - `path` is `bullet`'s: child indexes from the file's top level, 0-based.
-- `trail` is the ancestors, outermost first, each its own line and its `uid`.
+- `trail` is the ancestors, outermost first, each its own line, its `uid` and its `path` — where a client goes when a step is pressed.
 - `task` is set when the line is a task.
 - `hits` are `[start, end)` ranges into `text` in **UTF-16 units** — what a
   browser counts in — sorted by start: every occurrence of every word.
@@ -685,7 +685,7 @@ agenda-core backlinks --path notes/target.md
 # {"code":200,"path":"notes/target.md","backlinks":[
 #   {"file":"index.md","address":"index.md:10","uid":null,"path":"0.0.0",
 #    "text":"see [[target]] soon #TODO","body":"- a child\n- another child",
-#    "task":{…},"trail":[{"text":"projects","uid":null},{"text":"reading list","uid":null}]}]}
+#    "task":{…},"trail":[{"text":"projects","uid":null,"path":"0"},{"text":"reading list","uid":null,"path":"0.0"}]}]}
 ```
 
 Each answer is a bullet in **another** file whose own text (its line and its

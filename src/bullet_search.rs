@@ -19,6 +19,7 @@ use rayon::prelude::*;
 use regex::Regex;
 use serde::Serialize;
 
+use crate::bullet::bullet_path;
 use crate::bullet::bullet_text;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
@@ -32,6 +33,9 @@ pub struct TrailStep {
     /// The ancestor's own line as `bullet` reports it, without its `@id`.
     pub text: String,
     pub uid: Option<String>,
+    /// Its place in the file's outline, `bullet`'s `path` — where a client goes
+    /// when the step is pressed.
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -462,6 +466,7 @@ fn to_match(config: &AgendaConfig, found: Found) -> BulletMatch {
         .map(|&index| TrailStep {
             text: without_id(&bullet_text(&lines[index])),
             uid: Task::from_string(config, &lines[index], "").uid,
+            path: bullet_path(&lines, index),
         })
         .collect();
 
