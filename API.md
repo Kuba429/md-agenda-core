@@ -647,6 +647,37 @@ A file **normalises on write**: LF endings, a trailing newline, and `U+FFFD` for
 bytes that are not valid UTF-8. What is guaranteed is what matters — the number
 of lines and their order never change, so a line is never lost.
 
+## `links` — How the notes point at each other
+
+Every markdown file with the tags written in it, and every link from one file to
+another — what a graph of the vault is drawn from.
+
+```bash
+agenda-core links
+# {"code":200,
+#  "notes":[{"path":"c.md","tags":[]},{"path":"index.md","tags":["project"]},{"path":"notes/b.md","tags":["reading"]}],
+#  "links":[{"from":"index.md","to":"Missing Note.md","resolved":false},
+#           {"from":"index.md","to":"img/pic.png","resolved":true},
+#           {"from":"index.md","to":"notes/b.md","resolved":true}]}
+```
+
+- **Both syntaxes, read the way Obsidian reads them.** `[label](path.md)` and
+  `![alt](pic.png)` are relative to the file they are in (a leading `/` is the
+  vault root; `%20` is decoded). `[[name]]`, `[[name|alias]]`, `[[name#heading]]`
+  and `![[name]]` are a path from the vault root, then beside the file, then the
+  shortest path in the vault ending in that name. A name with no extension is a
+  note (`.md`).
+- **`to` is a vault-relative path whether or not anything is there.**
+  `resolved: false` is a link to a page not written yet; two notes linking to
+  the same missing page name the same `to`. A resolved `to` may be any file — an
+  image is an attachment, not a note, and is not in `notes`.
+- **Not links:** anything with a scheme (`https:`, `mailto:`, and `id:` — a
+  portal names a bullet, not a file), a link out of the vault, a file linking to
+  itself, and anything inside a fence or inline code. A pair is listed once
+  however many times it is written.
+- **A note's `tags` are its tags, not its states** — `#TODO` is what a task is,
+  not what the note is about — and a link's `#heading` is an anchor, not a tag.
+
 ## Error handling
 
 All errors are returned as JSON to stdout — nothing is written to stderr and the process never exits with a non-zero code or panic.

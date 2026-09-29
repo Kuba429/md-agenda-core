@@ -3643,3 +3643,49 @@ mod get_not_a_task {
         assert_eq!(handle_task(&config, None, None)["code"], 400);
     }
 }
+
+#[cfg(test)]
+mod links_scenario {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::links::{Link, vault_links};
+
+    fn link(from: &str, to: &str, resolved: bool) -> Link {
+        Link {
+            from: from.to_string(),
+            to: to.to_string(),
+            resolved,
+        }
+    }
+
+    #[test]
+    fn every_note_its_tags_and_every_link_between_files() {
+        let found = vault_links(&AgendaConfig::new(vault_path("links")));
+
+        let notes: Vec<(&str, Vec<&str>)> = found
+            .notes
+            .iter()
+            .map(|note| (note.path.as_str(), note.tags.iter().map(String::as_str).collect()))
+            .collect();
+        assert_eq!(
+            notes,
+            vec![
+                ("c.md", vec![]),
+                ("d.md", vec![]),
+                ("index.md", vec!["project"]),
+                ("notes/b.md", vec!["reading"]),
+            ]
+        );
+        assert_eq!(
+            found.links,
+            vec![
+                link("index.md", "Missing Note.md", false),
+                link("index.md", "c.md", true),
+                link("index.md", "img/pic.png", true),
+                link("index.md", "notes/b.md", true),
+                link("notes/b.md", "c.md", true),
+                link("notes/b.md", "index.md", true),
+            ]
+        );
+    }
+}

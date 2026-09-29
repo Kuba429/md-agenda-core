@@ -64,6 +64,15 @@ impl VaultSource {
         }
     }
 
+    /// Whether a file of any kind is there — an image a note links to as well
+    /// as a note.
+    pub fn contains(&self, relative: &str) -> bool {
+        match self {
+            VaultSource::Dir(dir) => dir.join(relative).is_file(),
+            VaultSource::Memory(files) => files.contains_key(relative),
+        }
+    }
+
     /// Every markdown file, as sorted vault-relative paths.
     ///
     /// A `Memory` source lists exactly what it was handed, including paths that

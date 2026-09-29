@@ -1,0 +1,3 @@
+- back to [the index](../index.md) #reading
+- the heading of [[c#Some Heading]]
+- itself: [me](b.md)

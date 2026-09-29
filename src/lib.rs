@@ -9,6 +9,7 @@ pub mod fs_utils;
 pub mod grep;
 pub mod index;
 pub mod integration_tests;
+pub mod links;
 pub mod query;
 pub mod repository;
 pub mod search;

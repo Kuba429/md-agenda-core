@@ -8,6 +8,7 @@ use crate::files::{
     file_content_delete, file_content_ensure, file_content_get, file_content_put_bytes,
     file_content_read_bytes, file_content_set, files_list,
 };
+use crate::links::vault_links;
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::query::{GrepStrategy, analyze_query, filter_tasks, parse_and_filter, parse_query, strategy_regex};
 use crate::repository::MarkdownTaskRepository;
@@ -160,6 +161,8 @@ pub enum Commands {
     },
     /// Lists every markdown file in the vault, as vault-relative paths.
     Files {},
+    /// Every note with its tags, and every link from one file to another.
+    Links {},
     /// Reads a whole vault file, verbatim.
     FileGet {
         #[arg(long)]
@@ -807,6 +810,11 @@ fn handle_files(config: &AgendaConfig) -> Value {
     json!({"code": 200, "files": files_list(config)})
 }
 
+fn handle_links(config: &AgendaConfig) -> Value {
+    let found = vault_links(config);
+    json!({"code": 200, "notes": found.notes, "links": found.links})
+}
+
 fn handle_file_get(config: &AgendaConfig, path: &str) -> Value {
     match file_content_get(config, path) {
         Ok(content) => json!({"code": 200, "path": path, "content": content}),
@@ -1064,6 +1072,7 @@ pub fn get_output() -> CliOutput {
         Commands::Search { text } => handle_search(&config, text),
         Commands::SearchBullets { text, limit } => handle_search_bullets(&config, text, *limit),
         Commands::Files {} => handle_files(&config),
+        Commands::Links {} => handle_links(&config),
         Commands::FileGet { path } => handle_file_get(&config, path),
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),
         Commands::FileSet { path, content } => handle_file_set(&config, path, content.as_deref()),
