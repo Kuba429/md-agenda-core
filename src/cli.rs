@@ -9,7 +9,7 @@ use crate::files::{
     file_content_read_bytes, file_content_set, files_list,
 };
 use crate::file_move::file_move;
-use crate::links::{backlinks, file_references, resolve_link, vault_links};
+use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::query::{GrepStrategy, analyze_query, filter_tasks, parse_and_filter, parse_query, strategy_regex};
 use crate::repository::MarkdownTaskRepository;
@@ -164,11 +164,14 @@ pub enum Commands {
     Files {},
     /// Every note with its tags, and every link from one file to another.
     Links {},
-    /// Every bullet in another file that links to this one, with its ancestors
-    /// and its subtree.
+    /// Every bullet in another file that links to this one — or, with `--uid`,
+    /// every bullet elsewhere pointing at that bullet — with its ancestors and
+    /// its subtree.
     Backlinks {
+        #[arg(long, required_unless_present = "uid", conflicts_with = "uid")]
+        path: Option<String>,
         #[arg(long)]
-        path: String,
+        uid: Option<String>,
     },
     /// Where one link, as written in a file, lands.
     ResolveLink {
@@ -1107,9 +1110,13 @@ pub fn get_output() -> CliOutput {
         Commands::SearchBullets { text, limit } => handle_search_bullets(&config, text, *limit),
         Commands::Files {} => handle_files(&config),
         Commands::Links {} => handle_links(&config),
-        Commands::Backlinks { path } => {
+        Commands::Backlinks { path: Some(path), .. } => {
             json!({"code": 200, "path": path, "backlinks": backlinks(&config, path)})
         }
+        Commands::Backlinks { uid: Some(uid), .. } => {
+            json!({"code": 200, "uid": uid, "backlinks": bullet_backlinks(&config, uid)})
+        }
+        Commands::Backlinks { .. } => json!({"code": 400, "error": "backlinks needs --path or --uid"}),
         Commands::ResolveLink { from, link } => match resolve_link(&config, from, link) {
             Some(found) => json!({"code": 200, "to": found.to, "resolved": found.resolved}),
             None => json!({"code": 400, "error": format!("Not a link to a file: {}", link)}),

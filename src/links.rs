@@ -7,7 +7,10 @@
 //! ending in that name. A portal (`![[id:7]]`) names a bullet, not a file, so
 //! anything with a scheme — `https:`, `mailto:`, `id:` — is not a link here.
 
-use crate::bullet::{BulletRef, bullet_path, bullet_text, is_node, parent_bullet_line, resolve as bullet_at};
+use crate::bullet::{
+    BulletRef, bullet_line_by_uid, bullet_path, bullet_text, is_node, parent_bullet_line,
+    resolve as bullet_at,
+};
 use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
@@ -48,14 +51,16 @@ pub struct VaultLinks {
     pub links: Vec<Link>,
 }
 
-/// A bullet in another file that links to the one asked about: the bullet with
-/// its subtree, and the ancestors it sits under, outermost first.
+/// A bullet pointing at the file or bullet asked about: the bullet with its
+/// subtree, and the ancestors it sits under, outermost first. `portal` when
+/// the bullet is nothing but an embed of the bullet asked about.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Backlink {
     pub file: String,
     #[serde(flatten)]
     pub bullet: BulletRef,
     pub trail: Vec<TrailStep>,
+    pub portal: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -163,14 +168,54 @@ pub fn resolve_link(config: &AgendaConfig, from: &str, written: &str) -> Option<
 }
 
 /// Every bullet outside `target` that links to it.
+pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
+    let lookup = Lookup::of(config);
+    let files: Vec<&String> = lookup.files().iter().filter(|file| *file != target).collect();
+    referring_bullets(config, &files, |file, _, prose| {
+        targets(prose)
+            .into_iter()
+            .filter_map(|each| resolve(&lookup, file, each))
+            .any(|link| link.to == target)
+    })
+}
+
+/// Every bullet outside bullet `uid`'s own subtree whose text holds
+/// `[[id:uid]]` — a link, the older inline `![[id:uid]]`, or a portal.
+pub fn bullet_backlinks(config: &AgendaConfig, uid: &str) -> Vec<Backlink> {
+    let needle = format!("[[id:{uid}]]");
+    let portal = format!("!{needle}");
+    let source = bullet_line_by_uid(config, uid).and_then(|(file, index)| {
+        let lines = config.source.read_lines(&file)?;
+        let end = body_end(&lines, index + 1, compute_line_indent(&lines[index]));
+        Some((file, index..end))
+    });
+    let files = config.source.list_files();
+    let files: Vec<&String> = files.iter().collect();
+
+    let mut found = referring_bullets(config, &files, |file, index, prose| {
+        let inside_source = source
+            .as_ref()
+            .is_some_and(|(at, lines)| at == file && lines.contains(&index));
+        !inside_source && prose.contains(&needle)
+    });
+    for each in &mut found {
+        each.portal = each.bullet.text.trim() == portal;
+    }
+    found
+}
+
+/// The bullets in `files` that `refers` answers yes for, asked with the file,
+/// the line and the bullet's own text outside inline code.
 ///
 /// A bullet under one already answered is not answered again: it is in that
 /// bullet's body, and drawing it twice would show one line as two references.
-pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
-    let lookup = Lookup::of(config);
+fn referring_bullets(
+    config: &AgendaConfig,
+    files: &[&String],
+    refers: impl Fn(&str, usize, &str) -> bool,
+) -> Vec<Backlink> {
     let mut found = Vec::new();
-
-    for file in lookup.files().iter().filter(|file| *file != target) {
+    for file in files {
         let lines = config.source.read_lines(file).unwrap_or_default();
         let code = code_lines(&lines);
         let mut index = 0;
@@ -181,18 +226,15 @@ pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
             }
             let bullet = bullet_at(config, file, &lines, index);
             let prose = INLINE_CODE_RE.replace_all(&bullet.text, " ");
-            let links_here = targets(&prose)
-                .into_iter()
-                .filter_map(|each| resolve(&lookup, file, each))
-                .any(|link| link.to == target);
-            if !links_here {
+            if !refers(file, index, &prose) {
                 index += 1;
                 continue;
             }
             found.push(Backlink {
-                file: file.clone(),
+                file: file.to_string(),
                 trail: trail_of(config, &lines, &code, index),
                 bullet,
+                portal: false,
             });
             index = body_end(&lines, index + 1, compute_line_indent(&lines[index]));
         }

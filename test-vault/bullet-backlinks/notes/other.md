@@ -1,0 +1,7 @@
+- projects
+  - read [[id:7]] later #TODO
+    - a child that also says [[id:7]]
+  - ![[id:7]]
+- the old way: see ![[id:7]] inline
+- `[[id:7]]` inside code does not count
+- [[id:70]] is another bullet

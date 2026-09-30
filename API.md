@@ -679,7 +679,7 @@ agenda-core links
 - **A note's `tags` are its tags, not its states** — `#TODO` is what a task is,
   not what the note is about — and a link's `#heading` is an anchor, not a tag.
 
-## `backlinks` — Every bullet linking to a file
+## `backlinks` — Every bullet linking to a file, or to a bullet
 
 ```bash
 agenda-core backlinks --path notes/target.md
@@ -694,7 +694,25 @@ continuation lines) holds a link that `links` would resolve to `--path`, in
 `bullet`'s shape plus `file` and `trail` — `search-bullets`' ancestors,
 outermost first. **A bullet inside one already answered is not answered again**:
 it is in that bullet's `body`. Fenced and inline code never count; a file
-linking to itself is not a reference. Vault order.
+linking to itself is not a reference. Vault order. `portal` is always `false`
+here.
+
+### `--uid` — every bullet pointing at a bullet
+
+```bash
+agenda-core backlinks --uid 7
+# {"code":200,"uid":"7","backlinks":[
+#   {"file":"notes/other.md","address":"notes/other.md:2","path":"0.0","text":"read [[id:7]] later #TODO",
+#    …,"trail":[{"text":"projects","uid":null,"path":"0"}],"portal":false},
+#   {"file":"notes/other.md","address":"notes/other.md:4","path":"0.1","text":"![[id:7]]",…,"portal":true}]}
+```
+
+The same shape, answering every bullet whose own text holds `[[id:7]]` — a
+link to the bullet, the older inline `![[id:7]]`, or a **portal**, a bullet
+that is exactly `![[id:7]]` (`portal: true`). Any file counts, the source's own
+included; only the source's own subtree does not. `[[id:70]]` is another bullet.
+A source that no longer exists is still pointed at: its references are
+answered all the same. `--path` and `--uid` are exclusive, one required.
 
 ## `file-move` — Rename or move a file, and its links with it
 

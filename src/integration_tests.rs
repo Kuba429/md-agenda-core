@@ -3755,6 +3755,52 @@ mod backlinks_scenario {
 }
 
 #[cfg(test)]
+mod bullet_backlinks_scenario {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::links::bullet_backlinks;
+
+    #[test]
+    fn every_bullet_pointing_at_a_bullet_outside_its_subtree() {
+        let found = bullet_backlinks(&AgendaConfig::new(vault_path("bullet-backlinks")), "7");
+
+        let summary: Vec<(&str, &str, &str, bool, Vec<&str>)> = found
+            .iter()
+            .map(|each| {
+                (
+                    each.bullet.address.as_str(),
+                    each.bullet.path.as_str(),
+                    each.bullet.text.as_str(),
+                    each.portal,
+                    each.trail.iter().map(|step| step.text.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("notes/other.md:2", "0.0", "read [[id:7]] later #TODO", false, vec!["projects"]),
+                ("notes/other.md:4", "0.1", "![[id:7]]", true, vec!["projects"]),
+                ("notes/other.md:5", "1", "the old way: see ![[id:7]] inline", false, vec![]),
+                ("source.md:12", "1", "a sibling linking [[id:7]] here", false, vec![]),
+            ]
+        );
+        assert_eq!(found[0].bullet.body, "- a child that also says [[id:7]]");
+    }
+
+    #[test]
+    fn an_id_is_matched_whole_and_a_missing_source_is_still_pointed_at() {
+        let config = AgendaConfig::new(vault_path("bullet-backlinks"));
+        let addresses: Vec<String> = bullet_backlinks(&config, "70")
+            .into_iter()
+            .map(|each| each.bullet.address)
+            .collect();
+        assert_eq!(addresses, vec!["notes/other.md:7"]);
+        assert!(bullet_backlinks(&config, "8").is_empty());
+    }
+}
+
+#[cfg(test)]
 mod file_move_scenario {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
