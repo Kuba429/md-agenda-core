@@ -3753,3 +3753,185 @@ mod backlinks_scenario {
         assert!(resolve_link(&config, "index.md", "[web](https://example.com)").is_none());
     }
 }
+
+#[cfg(test)]
+mod file_move_scenario {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::file_move::file_move;
+    use std::path::Path;
+    use tempfile::TempDir;
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            match entry.path().is_dir() {
+                true => copy_dir(&entry.path(), &target),
+                false => {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+    }
+
+    fn copy() -> (TempDir, AgendaConfig) {
+        let dir = TempDir::new().unwrap();
+        copy_dir(&vault_path("file-move"), dir.path());
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        (dir, config)
+    }
+
+    fn read(dir: &TempDir, path: &str) -> String {
+        std::fs::read_to_string(dir.path().join(path)).unwrap()
+    }
+
+    fn bullets(dir: &TempDir, path: &str) -> Vec<String> {
+        read(dir, path)
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn moving_a_file_rewrites_every_link_that_landed_on_it() {
+        let (dir, config) = copy();
+
+        let edits = file_move(&config, "notes/plan.md", "archive/2026/plan-old.md", false).unwrap();
+
+        assert!(!dir.path().join("notes/plan.md").exists());
+        assert_eq!(
+            bullets(&dir, "index.md"),
+            vec![
+                "- see [[plan-old]], [[plan-old|the plan]] and [[plan-old#goals]]",
+                "- embedded ![[plan-old]] and [plan](archive/2026/plan-old.md#goals) and [bare](archive/2026/plan-old)",
+                "- `[[plan]]` in code stays, [[topic]] is a topic, ![[id:3]] is a portal",
+            ]
+        );
+        assert!(read(&dir, "index.md").contains("```\n[[plan]]\n```"));
+        assert_eq!(
+            read(&dir, "archive/2026/plan-old.md"),
+            "- the plan links out to [index](../../index.md) and [[topic]] and [[plan-old|itself]]\n\
+             - and [a sibling](../../notes/sibling.md)\n"
+        );
+        assert_eq!(
+            read(&dir, "notes/sibling.md"),
+            "- a sibling linking [back](../archive/2026/plan-old.md)\n"
+        );
+
+        let files: Vec<(&str, usize)> = edits.iter().map(|e| (e.file.as_str(), e.line)).collect();
+        assert_eq!(files.len(), 10);
+        assert!(files.contains(&("archive/2026/plan-old.md", 2)));
+        let first = &edits[0];
+        assert_eq!(
+            (first.file.as_str(), first.line, first.from.as_str(), first.to.as_str()),
+            ("index.md", 7, "[[plan]]", "[[plan-old]]")
+        );
+    }
+
+    #[test]
+    fn a_name_taken_by_the_move_keeps_every_other_link_pointing_where_it_did() {
+        let (dir, config) = copy();
+
+        file_move(&config, "topic.md", "plan.md", false).unwrap();
+
+        assert_eq!(
+            bullets(&dir, "index.md"),
+            vec![
+                "- see [[notes/plan]], [[notes/plan|the plan]] and [[notes/plan#goals]]",
+                "- embedded ![[notes/plan]] and [plan](notes/plan.md#goals) and [bare](notes/plan)",
+                "- `[[plan]]` in code stays, [[plan]] is a topic, ![[id:3]] is a portal",
+            ]
+        );
+        assert_eq!(
+            read(&dir, "notes/plan.md"),
+            "- the plan links out to [index](../index.md) and [[plan]] and [[notes/plan|itself]]\n\
+             - and [a sibling](sibling.md)\n"
+        );
+    }
+
+    #[test]
+    fn a_dry_run_answers_the_edits_and_writes_nothing() {
+        let (dir, config) = copy();
+        let before = read(&dir, "index.md");
+
+        let edits = file_move(&config, "notes/plan.md", "archive/plan.md", true).unwrap();
+
+        assert_eq!(edits.len(), 5);
+        assert!(dir.path().join("notes/plan.md").exists());
+        assert!(!dir.path().join("archive").exists());
+        assert_eq!(read(&dir, "index.md"), before);
+    }
+
+    #[test]
+    fn a_move_onto_a_file_out_of_the_vault_or_of_a_folder_is_refused() {
+        let (dir, config) = copy();
+
+        assert!(file_move(&config, "notes/plan.md", "topic.md", false).is_err());
+        assert!(file_move(&config, "notes/plan.md", "../outside.md", false).is_err());
+        assert!(file_move(&config, "notes", "elsewhere", false).is_err());
+        assert!(file_move(&config, "missing.md", "found.md", false).is_err());
+        assert!(file_move(&config, "topic.md", "topic.md", false).is_err());
+        assert_eq!(read(&dir, "topic.md"), "- a topic\n");
+    }
+
+    #[test]
+    fn only_the_links_change_and_every_other_byte_is_kept() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.md"), "x").unwrap();
+        std::fs::write(dir.path().join("b.md"), "---\ntitle: b\n---\r\n- see [[a]]  \r\n\tno newline").unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        file_move(&config, "a.md", "c.md", false).unwrap();
+
+        assert_eq!(
+            read(&dir, "b.md"),
+            "---\ntitle: b\n---\r\n- see [[c]]  \r\n\tno newline"
+        );
+        assert_eq!(read(&dir, "c.md"), "x");
+    }
+}
+
+#[cfg(test)]
+mod file_references_scenario {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::links::file_references;
+
+    #[test]
+    fn what_deleting_a_file_would_break() {
+        let found = file_references(&AgendaConfig::new(vault_path("file-references")), "target.md");
+
+        let files: Vec<(&str, Vec<&str>)> = found
+            .files
+            .iter()
+            .map(|each| {
+                (
+                    each.file.as_str(),
+                    each.bullets.iter().map(|b| b.bullet.text.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            files,
+            vec![("index.md", vec!["a bullet linking [the target](target.md)"])]
+        );
+
+        let portals: Vec<(&str, &str, Vec<&str>)> = found
+            .portals
+            .iter()
+            .map(|each| {
+                (
+                    each.uid.as_str(),
+                    each.text.as_str(),
+                    each.references.iter().map(|r| r.address.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            portals,
+            vec![("7", "the first bullet", vec!["index.md:12", "other.md:1"])]
+        );
+    }
+}

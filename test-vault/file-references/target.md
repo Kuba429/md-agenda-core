@@ -1,0 +1,3 @@
+- the first bullet @id(7)
+- a second bullet nobody points at @id(8)
+- its own portal ![[id:8]] does not count

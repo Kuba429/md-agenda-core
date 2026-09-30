@@ -69,6 +69,13 @@ holds the mechanical workflow and outranks this file for that.
   `file-set`, `file-put`, `file-bytes` — with no listing, no walking, no notion of a folder or a
   file kind.
 
+- **`file-move` is core's although file management is not** (2026-09-30): what a rename must
+  rewrite is where links land, and that rule is `links.rs`. It moves one file and refuses a
+  folder. A link is rewritten when the vault *after* the move (`Lookup::after_move`) would land
+  it elsewhere than it landed before, which catches the moved file's own relative links and a
+  `[[name]]` whose shortest match the new name takes over with one comparison — and only when
+  some way of writing it lands where it did.
+
 ## Identity
 
 - **Two writers of an id, differing in what each may assume.** `index_vault` renumbers from the

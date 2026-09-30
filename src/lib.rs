@@ -4,6 +4,7 @@ pub mod cli;
 pub mod code_block;
 pub mod config;
 pub mod date;
+pub mod file_move;
 pub mod files;
 pub mod fs_utils;
 pub mod grep;

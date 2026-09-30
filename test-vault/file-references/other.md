@@ -1,0 +1,1 @@
+- an inline mention ![[id:7]] of the first bullet

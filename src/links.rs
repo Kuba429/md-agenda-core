@@ -14,8 +14,10 @@ use crate::config::AgendaConfig;
 use crate::task::{TAG_RE, Task, body_end, compute_line_indent};
 use once_cell::sync::Lazy;
 use regex::Regex;
+use crate::search::{TextMatch, search_text};
 use serde::Serialize;
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 static MARKDOWN_LINK_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"!?\[([^\]]*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)"#).unwrap()
@@ -56,17 +58,71 @@ pub struct Backlink {
     pub trail: Vec<TrailStep>,
 }
 
+#[derive(Clone, Copy)]
 enum Target<'a> {
     Markdown(&'a str),
     Wiki(&'a str),
 }
 
+/// What a link is resolved against: the vault's notes, and whether a path
+/// holds a file. A move is asked about before it happens, so a lookup can also
+/// answer for the vault as it will be once `from` is at `to`.
+pub(crate) struct Lookup<'a> {
+    config: &'a AgendaConfig,
+    files: Vec<String>,
+    moved: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> Lookup<'a> {
+    pub(crate) fn of(config: &'a AgendaConfig) -> Self {
+        Lookup {
+            config,
+            files: config.source.list_files(),
+            moved: None,
+        }
+    }
+
+    pub(crate) fn after_move(config: &'a AgendaConfig, from: &'a str, to: &'a str) -> Self {
+        let mut files: Vec<String> = config
+            .source
+            .list_files()
+            .into_iter()
+            .filter(|file| file != from)
+            .collect();
+        if to.ends_with(".md") {
+            files.push(to.to_string());
+            files.sort();
+        }
+        Lookup {
+            config,
+            files,
+            moved: Some((from, to)),
+        }
+    }
+
+    pub(crate) fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        if let Some((from, to)) = self.moved {
+            if path == to {
+                return true;
+            }
+            if path == from {
+                return false;
+            }
+        }
+        self.files.iter().any(|file| file == path) || self.config.source.contains(path)
+    }
+}
+
 pub fn vault_links(config: &AgendaConfig) -> VaultLinks {
-    let files = config.source.list_files();
+    let lookup = Lookup::of(config);
     let mut notes = Vec::new();
     let mut links = BTreeSet::new();
 
-    for path in &files {
+    for path in lookup.files() {
         let lines = config.source.read_lines(path).unwrap_or_default();
         let in_code = code_lines(&lines);
         let mut tags = BTreeSet::new();
@@ -77,7 +133,7 @@ pub fn vault_links(config: &AgendaConfig) -> VaultLinks {
             }
             let prose = INLINE_CODE_RE.replace_all(line, " ");
             for target in targets(&prose) {
-                if let Some(link) = resolve(config, &files, path, target)
+                if let Some(link) = resolve(&lookup, path, target)
                     && link.to != *path
                 {
                     links.insert(link);
@@ -102,9 +158,8 @@ pub fn vault_links(config: &AgendaConfig) -> VaultLinks {
 /// `[label](path)`. `None` for what is not a link to a file: a web address, a
 /// portal, text that is not a link at all.
 pub fn resolve_link(config: &AgendaConfig, from: &str, written: &str) -> Option<Link> {
-    let files = config.source.list_files();
     let target = targets(written).into_iter().next()?;
-    resolve(config, &files, from, target)
+    resolve(&Lookup::of(config), from, target)
 }
 
 /// Every bullet outside `target` that links to it.
@@ -112,10 +167,10 @@ pub fn resolve_link(config: &AgendaConfig, from: &str, written: &str) -> Option<
 /// A bullet under one already answered is not answered again: it is in that
 /// bullet's body, and drawing it twice would show one line as two references.
 pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
-    let files = config.source.list_files();
+    let lookup = Lookup::of(config);
     let mut found = Vec::new();
 
-    for file in files.iter().filter(|file| *file != target) {
+    for file in lookup.files().iter().filter(|file| *file != target) {
         let lines = config.source.read_lines(file).unwrap_or_default();
         let code = code_lines(&lines);
         let mut index = 0;
@@ -128,7 +183,7 @@ pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
             let prose = INLINE_CODE_RE.replace_all(&bullet.text, " ");
             let links_here = targets(&prose)
                 .into_iter()
-                .filter_map(|each| resolve(config, &files, file, each))
+                .filter_map(|each| resolve(&lookup, file, each))
                 .any(|link| link.to == target);
             if !links_here {
                 index += 1;
@@ -143,6 +198,235 @@ pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
         }
     }
     found
+}
+
+/// One file linking to the file asked about, and the bullets in it that do —
+/// none when the link is in prose.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct LinkingFile {
+    pub file: String,
+    pub bullets: Vec<Backlink>,
+}
+
+/// A bullet in the file asked about that other files show, and every line
+/// elsewhere that does: a portal (`![[id:7]]`) or a reference inside a sentence.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ReferencedBullet {
+    pub uid: String,
+    pub text: String,
+    pub references: Vec<TextMatch>,
+}
+
+/// Everything elsewhere in the vault that points into `path`: what deleting it
+/// would break.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct FileReferences {
+    pub path: String,
+    pub files: Vec<LinkingFile>,
+    pub portals: Vec<ReferencedBullet>,
+}
+
+pub fn file_references(config: &AgendaConfig, path: &str) -> FileReferences {
+    let mut bullets = backlinks(config, path);
+    let files = vault_links(config)
+        .links
+        .into_iter()
+        .filter(|link| link.to == path)
+        .map(|link| LinkingFile {
+            bullets: bullets.extract_if(.., |b| b.file == link.from).collect(),
+            file: link.from,
+        })
+        .collect();
+
+    let lines = config.source.read_lines(path).unwrap_or_default();
+    let code = code_lines(&lines);
+    let portals = (0..lines.len())
+        .filter(|&index| is_node(&lines, &code, index))
+        .filter_map(|index| {
+            let uid = Task::from_string(config, &lines[index], "").uid?;
+            let references: Vec<TextMatch> = search_text(config, &format!("[[id:{uid}]]"))
+                .into_iter()
+                .filter(|found| !found.address.starts_with(&format!("{path}:")))
+                .collect();
+            match references.is_empty() {
+                true => None,
+                false => Some(ReferencedBullet {
+                    uid,
+                    text: without_id(&bullet_text(&lines[index])),
+                    references,
+                }),
+            }
+        })
+        .collect();
+
+    FileReferences {
+        path: path.to_string(),
+        files,
+        portals,
+    }
+}
+
+/// One link as written on a line. `name` is the part naming the file — a
+/// wikilink's name before any `|alias` or `#heading`, a markdown link's
+/// destination — and `whole` the link itself, both byte ranges into the line.
+pub(crate) struct WrittenLink<'a> {
+    pub(crate) whole: Range<usize>,
+    pub(crate) name: Range<usize>,
+    target: Target<'a>,
+}
+
+impl WrittenLink<'_> {
+    pub(crate) fn resolve(&self, lookup: &Lookup, from: &str) -> Option<Link> {
+        resolve(lookup, from, self.target)
+    }
+}
+
+/// Every link on a line of prose, with where it sits. Inline code is not
+/// prose: it is blanked out before reading, byte for byte, so the ranges still
+/// index the line as written.
+pub(crate) fn written_links(line: &str) -> Vec<WrittenLink<'_>> {
+    let mut prose = line.to_string();
+    for code in INLINE_CODE_RE.find_iter(line) {
+        prose.replace_range(code.range(), &" ".repeat(code.len()));
+    }
+
+    let mut found: Vec<WrittenLink> = Vec::new();
+    for captures in WIKILINK_RE.captures_iter(&prose) {
+        let (Some(whole), Some(inner)) = (captures.get(0), captures.get(1)) else {
+            continue;
+        };
+        let written = &line[inner.range()];
+        let before_suffix = written.split(['|', '#']).next().unwrap_or("");
+        let leading = before_suffix.len() - before_suffix.trim_start().len();
+        let start = inner.start() + leading;
+        found.push(WrittenLink {
+            whole: whole.range(),
+            name: start..start + before_suffix.trim().len(),
+            target: Target::Wiki(written),
+        });
+    }
+    for captures in MARKDOWN_LINK_RE.captures_iter(&prose) {
+        let (Some(whole), Some(destination)) = (captures.get(0), captures.get(2)) else {
+            continue;
+        };
+        let overlaps_a_wikilink = found
+            .iter()
+            .any(|wiki| wiki.whole.start < whole.end() && whole.start() < wiki.whole.end);
+        if overlaps_a_wikilink {
+            continue;
+        }
+        found.push(WrittenLink {
+            whole: whole.range(),
+            name: destination.range(),
+            target: Target::Markdown(&line[destination.range()]),
+        });
+    }
+    found.sort_by_key(|link| link.whole.start);
+    found
+}
+
+/// How `link`'s name should read, written in `from` in the vault `lookup`
+/// describes, to land on `target` — in the link's own style: the shortest
+/// wikilink name that still lands there, a markdown path relative to `from`
+/// (or to the root, if it was), `.md` left off if it was. `None` when no way
+/// of writing it lands there.
+pub(crate) fn rewritten(
+    lookup: &Lookup,
+    from: &str,
+    line: &str,
+    link: &WrittenLink,
+    target: &str,
+) -> Option<String> {
+    let written = &line[link.name.clone()];
+    match link.target {
+        Target::Wiki(_) => {
+            let alias_and_heading = &line[link.name.end..link.whole.end - "]]".len()];
+            wiki_name_for(lookup, from, written, alias_and_heading, target)
+        }
+        Target::Markdown(_) => markdown_destination_for(lookup, from, written, target),
+    }
+}
+
+fn wiki_name_for(
+    lookup: &Lookup,
+    from: &str,
+    written: &str,
+    suffix: &str,
+    target: &str,
+) -> Option<String> {
+    let keeps_extension = has_extension(written.trim_start_matches('/'));
+    let parts: Vec<&str> = target.split('/').collect();
+    for taken in 1..=parts.len() {
+        let path = parts[parts.len() - taken..].join("/");
+        let mut forms = Vec::new();
+        if !keeps_extension && let Some(bare) = path.strip_suffix(".md") {
+            forms.push(bare.to_string());
+        }
+        forms.push(path);
+        for name in forms {
+            let lands = resolve_wikilink(lookup, from, &format!("{name}{suffix}"));
+            if lands.as_deref() == Some(target) {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+fn markdown_destination_for(
+    lookup: &Lookup,
+    from: &str,
+    written: &str,
+    target: &str,
+) -> Option<String> {
+    let bracketed = written.starts_with('<');
+    let inner = written.trim_start_matches('<').trim_end_matches('>');
+    let path_end = inner.find(['#', '?']).unwrap_or(inner.len());
+    let (path, anchor) = inner.split_at(path_end);
+
+    let located = match path.starts_with('/') {
+        true => format!("/{target}"),
+        false => relative_path(parent_dir(from), target),
+    };
+    let mut forms = Vec::new();
+    if !has_extension(path) && let Some(bare) = located.strip_suffix(".md") {
+        forms.push(bare.to_string());
+    }
+    forms.push(located);
+
+    for form in forms {
+        let destination = match bracketed {
+            true => format!("<{form}{anchor}>"),
+            false => format!("{}{anchor}", percent_encode(&form)),
+        };
+        if resolve_markdown(lookup, from, &destination).as_deref() == Some(target) {
+            return Some(destination);
+        }
+    }
+    None
+}
+
+/// `target` as written from a file in `base`, both vault-relative.
+fn relative_path(base: &str, target: &str) -> String {
+    let base: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
+    let target: Vec<&str> = target.split('/').collect();
+    let shared = base
+        .iter()
+        .zip(&target)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut parts = vec![".."; base.len() - shared];
+    parts.extend(&target[shared..]);
+    parts.join("/")
+}
+
+/// What a markdown destination cannot hold bare: a space or a parenthesis ends
+/// it, and a `%` would be read as an escape.
+fn percent_encode(path: &str) -> String {
+    path.replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('(', "%28")
+        .replace(')', "%29")
 }
 
 fn trail_of(config: &AgendaConfig, lines: &[String], code: &[bool], index: usize) -> Vec<TrailStep> {
@@ -189,12 +473,12 @@ fn line_tags(config: &AgendaConfig, prose: &str) -> Vec<String> {
         .collect()
 }
 
-fn resolve(config: &AgendaConfig, files: &[String], from: &str, target: Target) -> Option<Link> {
+fn resolve(lookup: &Lookup, from: &str, target: Target) -> Option<Link> {
     let to = match target {
-        Target::Wiki(inner) => resolve_wikilink(config, files, from, inner)?,
-        Target::Markdown(raw) => resolve_markdown(config, files, from, raw)?,
+        Target::Wiki(inner) => resolve_wikilink(lookup, from, inner)?,
+        Target::Markdown(raw) => resolve_markdown(lookup, from, raw)?,
     };
-    let resolved = exists(config, files, &to);
+    let resolved = lookup.exists(&to);
     Some(Link {
         from: from.to_string(),
         to,
@@ -202,12 +486,7 @@ fn resolve(config: &AgendaConfig, files: &[String], from: &str, target: Target) 
     })
 }
 
-fn resolve_wikilink(
-    config: &AgendaConfig,
-    files: &[String],
-    from: &str,
-    inner: &str,
-) -> Option<String> {
+fn resolve_wikilink(lookup: &Lookup, from: &str, inner: &str) -> Option<String> {
     let name = inner.split(['|', '#']).next().unwrap_or("").trim();
     if name.is_empty() || SCHEME_RE.is_match(name) {
         return None;
@@ -215,16 +494,17 @@ fn resolve_wikilink(
     let name = with_note_extension(name.trim_start_matches('/'));
 
     let from_root = normalize("", &name)?;
-    if exists(config, files, &from_root) {
+    if lookup.exists(&from_root) {
         return Some(from_root);
     }
     if let Some(beside) = normalize(parent_dir(from), &name)
-        && exists(config, files, &beside)
+        && lookup.exists(&beside)
     {
         return Some(beside);
     }
     let suffix = format!("/{name}");
-    let shortest = files
+    let shortest = lookup
+        .files
         .iter()
         .filter(|file| file.ends_with(&suffix))
         .min_by_key(|file| (file.len(), file.as_str()));
@@ -234,12 +514,7 @@ fn resolve_wikilink(
     }
 }
 
-fn resolve_markdown(
-    config: &AgendaConfig,
-    files: &[String],
-    from: &str,
-    raw: &str,
-) -> Option<String> {
+fn resolve_markdown(lookup: &Lookup, from: &str, raw: &str) -> Option<String> {
     let unbracketed = raw.trim_start_matches('<').trim_end_matches('>');
     if SCHEME_RE.is_match(unbracketed) {
         return None;
@@ -255,14 +530,10 @@ fn resolve_markdown(
         None => parent_dir(from),
     };
     let exact = normalize(base, decoded.trim_start_matches('/'))?;
-    if exists(config, files, &exact) || has_extension(&exact) {
+    if lookup.exists(&exact) || has_extension(&exact) {
         return Some(exact);
     }
     Some(with_note_extension(&exact))
-}
-
-fn exists(config: &AgendaConfig, files: &[String], path: &str) -> bool {
-    files.iter().any(|file| file == path) || config.source.contains(path)
 }
 
 fn parent_dir(path: &str) -> &str {
@@ -339,6 +610,30 @@ mod tests {
         assert_eq!(normalize("notes", "../index.md"), Some("index.md".to_string()));
         assert_eq!(normalize("a/b", "./c.md"), Some("a/b/c.md".to_string()));
         assert_eq!(normalize("", "../outside.md"), None);
+    }
+
+    #[test]
+    fn a_relative_path_climbs_only_out_of_what_is_not_shared() {
+        assert_eq!(relative_path("", "notes/a.md"), "notes/a.md");
+        assert_eq!(relative_path("notes", "notes/a.md"), "a.md");
+        assert_eq!(relative_path("notes/deep", "archive/a.md"), "../../archive/a.md");
+    }
+
+    #[test]
+    fn a_written_path_escapes_what_would_end_or_decode_it() {
+        let path = "My Notes (old) 100%.md";
+        assert_eq!(percent_encode(path), "My%20Notes%20%28old%29%20100%25.md");
+        assert_eq!(percent_decode(&percent_encode(path)), path);
+    }
+
+    #[test]
+    fn inline_code_hides_a_link_but_keeps_the_offsets_of_the_rest() {
+        let line = "`[[a]]` then [[b|x]] and [c](c.md#h)";
+        let spans: Vec<&str> = written_links(line)
+            .iter()
+            .map(|link| &line[link.name.clone()])
+            .collect();
+        assert_eq!(spans, vec!["b", "c.md#h"]);
     }
 
     #[test]

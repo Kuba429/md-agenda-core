@@ -8,7 +8,8 @@ use crate::files::{
     file_content_delete, file_content_ensure, file_content_get, file_content_put_bytes,
     file_content_read_bytes, file_content_set, files_list,
 };
-use crate::links::{backlinks, resolve_link, vault_links};
+use crate::file_move::file_move;
+use crate::links::{backlinks, file_references, resolve_link, vault_links};
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::query::{GrepStrategy, analyze_query, filter_tasks, parse_and_filter, parse_query, strategy_regex};
 use crate::repository::MarkdownTaskRepository;
@@ -207,6 +208,23 @@ pub enum Commands {
         #[arg(long)]
         path: String,
     },
+    /// Moves one vault file and rewrites every link that landed on it. A
+    /// folder, a missing file and a taken `--to` are refused.
+    FileMove {
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        /// Answer the link edits without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// What deleting a file would break: the files and bullets linking to it,
+    /// and the lines elsewhere showing one of its bullets.
+    FileReferences {
+        #[arg(long)]
+        path: String,
+    },
     /// Replaces a whole vault file's content (creating it when missing).
     /// `--content` omitted writes an empty file.
     FileSet {
@@ -336,6 +354,7 @@ fn command_writes(command: &Commands) -> bool {
             | Commands::FilePut { .. }
             | Commands::FileSet { .. }
             | Commands::FileDelete { .. }
+            | Commands::FileMove { .. }
             | Commands::Index { .. }
             | Commands::BulletSet { .. }
             | Commands::BulletAdd { .. }
@@ -1099,6 +1118,16 @@ pub fn get_output() -> CliOutput {
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),
         Commands::FileSet { path, content } => handle_file_set(&config, path, content.as_deref()),
         Commands::FileDelete { path } => handle_file_delete(&config, path),
+        Commands::FileMove { from, to, dry_run } => {
+            match file_move(&config, from, to, *dry_run) {
+                Ok(edits) => json!({"code": 200, "from": from, "to": to, "dryRun": dry_run, "edits": edits}),
+                Err(e) => json!({"code": 400, "error": e}),
+            }
+        }
+        Commands::FileReferences { path } => {
+            let found = file_references(&config, path);
+            json!({"code": 200, "path": found.path, "files": found.files, "portals": found.portals})
+        }
         // Handled above, before this JSON dispatch, because their output is not
         // a `Value`.
         Commands::FilePut { .. } | Commands::FileBytes { .. } => unreachable!(),

@@ -629,6 +629,7 @@ agenda-core file-ensure --path notes.md               # same, but creates it emp
 agenda-core file-set --path notes.md --content "- x"  # replaces the whole file, creating it and its parents
 agenda-core file-set --path notes.md                  # no --content: an empty file
 agenda-core file-delete --path notes.md               # removes it; a directory or a missing file is a 400
+agenda-core file-move --from a.md --to b.md           # renames it and rewrites the links to it — see `file-move`
 ```
 
 Two more are **binary-safe**, for content that cannot travel as an argument:
@@ -694,6 +695,63 @@ continuation lines) holds a link that `links` would resolve to `--path`, in
 outermost first. **A bullet inside one already answered is not answered again**:
 it is in that bullet's `body`. Fenced and inline code never count; a file
 linking to itself is not a reference. Vault order.
+
+## `file-move` — Rename or move a file, and its links with it
+
+```bash
+agenda-core file-move --from notes/plan.md --to archive/plan-old.md --dry-run
+# {"code":200,"from":"notes/plan.md","to":"archive/plan-old.md","dryRun":true,"edits":[
+#   {"file":"index.md","line":7,"from":"[[plan|the plan]]","to":"[[plan-old|the plan]]"},
+#   {"file":"index.md","line":8,"from":"[x](notes/plan.md#goals)","to":"[x](archive/plan-old.md#goals)"},
+#   {"file":"archive/plan-old.md","line":2,"from":"[a sibling](sibling.md)","to":"[a sibling](../notes/sibling.md)"}]}
+```
+
+Moves the file (any file, an image as well as a note), creating the parent
+directories, and rewrites **every link in the vault that should still land where
+it did** — read with `links`' rule:
+
+- each link that landed on `--from`, in any file, the moved one included;
+- the moved file's own relative links, whose base moved with it;
+- a `[[name]]` anywhere whose match the new name would take over — moving a file
+  to `plan.md` at the root would otherwise make every `[[plan]]` that meant
+  `notes/plan.md` mean the moved file.
+
+A link keeps its alias, heading, title, `!` and way of being written: a wikilink
+gets the shortest name that still lands there (a path when the name alone would
+not), a markdown link a path relative to its file (or to the root, if it was
+written with a leading `/`), `.md` left off if it was left off, and spaces and
+parentheses percent-encoded outside `<…>`. A link no way of writing can keep —
+a `[[name]]` to a page not written yet that another file now answers — is left
+as it is. Fenced and inline code are never touched, nor are `id:` references,
+which name bullets. Every other byte of every file is kept, line endings
+included.
+
+`edits` names the file where the line is **after** the move, lines 1-based,
+and `from`/`to` as the whole link. `--dry-run` answers them and writes
+nothing — what a client asks before "Rename and update 7 links in 4 files?".
+
+Refused with a 400: a folder (a folder is not moved in one call), a missing
+`--from`, a `--to` that exists, and a path leaving the vault. The new file is
+written before any link points at it and the old one is removed last, so a
+failure part-way leaves the content in both places, never in neither.
+
+## `file-references` — What deleting a file would break
+
+```bash
+agenda-core file-references --path target.md
+# {"code":200,"path":"target.md",
+#  "files":[{"file":"index.md","bullets":[{…a backlinks answer…}]}],
+#  "portals":[{"uid":"7","text":"the first bullet",
+#              "references":[{"address":"index.md:12","text":"  - ![[id:7]]"}]}]}
+```
+
+- `files`: every other file with a link landing on `--path` (`links`), and under
+  each the bullets in it that link (`backlinks`' shape) — none when the link is
+  in prose.
+- `portals`: every bullet in `--path` wearing an `@id` that a line elsewhere
+  shows — a portal `![[id:7]]` or a reference inside a sentence — with those
+  lines (`search`'s shape). A reference inside `--path` itself is not listed:
+  it goes with the file.
 
 ## `resolve-link` — Where one written link lands
 

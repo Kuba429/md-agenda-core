@@ -1,0 +1,2 @@
+- the plan links out to [index](../index.md) and [[topic]] and [[plan|itself]]
+- and [a sibling](sibling.md)
