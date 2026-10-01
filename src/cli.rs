@@ -1,17 +1,19 @@
-use crate::bullet_search::search_bullets;
 use crate::bullet::{
     ChildPosition, bullet_add, bullet_append_to_file, bullet_by_address, bullet_by_uid, bullet_set,
 };
+use crate::bullet_search::search_bullets;
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
+use crate::file_move::file_move;
 use crate::files::{
     file_content_delete, file_content_ensure, file_content_get, file_content_put_bytes,
     file_content_read_bytes, file_content_set, files_list,
 };
-use crate::file_move::file_move;
-use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
-use crate::query::{GrepStrategy, analyze_query, filter_tasks, parse_and_filter, parse_query, strategy_regex};
+use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
+use crate::query::{
+    GrepStrategy, analyze_query, filter_tasks, parse_and_filter, parse_query, strategy_regex,
+};
 use crate::repository::MarkdownTaskRepository;
 use crate::search::search_text;
 use crate::task::task_add;
@@ -21,8 +23,8 @@ use crate::task::task_change_state;
 use crate::task::task_parent_get;
 use crate::task::tasks_sort;
 use crate::task::{
-    Task, TaskFields, task_at, task_get_by_id, task_get_direct_children, task_line_set, task_set_fields,
-    tasks_attach_ancestors, tasks_resolve_trees,
+    Task, TaskFields, task_at, task_get_by_id, task_get_direct_children, task_line_set,
+    task_set_fields, tasks_attach_ancestors, tasks_resolve_trees,
 };
 use clap::Parser;
 use clap::Subcommand;
@@ -536,7 +538,11 @@ fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
 }
 
 /// One task, named exactly one way.
-pub(crate) fn handle_task(config: &AgendaConfig, task_id: Option<&str>, uid: Option<&str>) -> Value {
+pub(crate) fn handle_task(
+    config: &AgendaConfig,
+    task_id: Option<&str>,
+    uid: Option<&str>,
+) -> Value {
     match (task_id, uid) {
         (Some(address), None) => handle_get_by_id(config, address),
         (None, Some(wanted)) => handle_get_by_uid(config, wanted),
@@ -643,13 +649,19 @@ fn target_address(
     uid: Option<&str>,
 ) -> Result<String, Value> {
     match (id, uid) {
-        (Some(_), Some(_)) => Err(json!({"code": 400, "error": "An address and --uid both name a task; give one"})),
+        (Some(_), Some(_)) => {
+            Err(json!({"code": 400, "error": "An address and --uid both name a task; give one"}))
+        }
         (Some(id), None) => Ok(id.to_string()),
         (None, Some(uid)) => match task_address_by_uid(config, uid) {
             Some(address) => Ok(address),
-            None => Err(json!({"code": 404, "error": format!("No task with id {}; nothing was written", uid)})),
+            None => Err(
+                json!({"code": 404, "error": format!("No task with id {}; nothing was written", uid)}),
+            ),
         },
-        (None, None) => Err(json!({"code": 400, "error": "Missing required argument: an address (--id, --task-id) or --uid"})),
+        (None, None) => Err(
+            json!({"code": 400, "error": "Missing required argument: an address (--id, --task-id) or --uid"}),
+        ),
     }
 }
 
@@ -1110,13 +1122,17 @@ pub fn get_output() -> CliOutput {
         Commands::SearchBullets { text, limit } => handle_search_bullets(&config, text, *limit),
         Commands::Files {} => handle_files(&config),
         Commands::Links {} => handle_links(&config),
-        Commands::Backlinks { path: Some(path), .. } => {
+        Commands::Backlinks {
+            path: Some(path), ..
+        } => {
             json!({"code": 200, "path": path, "backlinks": backlinks(&config, path)})
         }
         Commands::Backlinks { uid: Some(uid), .. } => {
             json!({"code": 200, "uid": uid, "backlinks": bullet_backlinks(&config, uid)})
         }
-        Commands::Backlinks { .. } => json!({"code": 400, "error": "backlinks needs --path or --uid"}),
+        Commands::Backlinks { .. } => {
+            json!({"code": 400, "error": "backlinks needs --path or --uid"})
+        }
         Commands::ResolveLink { from, link } => match resolve_link(&config, from, link) {
             Some(found) => json!({"code": 200, "to": found.to, "resolved": found.resolved}),
             None => json!({"code": 400, "error": format!("Not a link to a file: {}", link)}),
@@ -1125,12 +1141,12 @@ pub fn get_output() -> CliOutput {
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),
         Commands::FileSet { path, content } => handle_file_set(&config, path, content.as_deref()),
         Commands::FileDelete { path } => handle_file_delete(&config, path),
-        Commands::FileMove { from, to, dry_run } => {
-            match file_move(&config, from, to, *dry_run) {
-                Ok(edits) => json!({"code": 200, "from": from, "to": to, "dryRun": dry_run, "edits": edits}),
-                Err(e) => json!({"code": 400, "error": e}),
+        Commands::FileMove { from, to, dry_run } => match file_move(&config, from, to, *dry_run) {
+            Ok(edits) => {
+                json!({"code": 200, "from": from, "to": to, "dryRun": dry_run, "edits": edits})
             }
-        }
+            Err(e) => json!({"code": 400, "error": e}),
+        },
         Commands::FileReferences { path } => {
             let found = file_references(&config, path);
             json!({"code": 200, "path": found.path, "files": found.files, "portals": found.portals})

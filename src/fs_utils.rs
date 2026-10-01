@@ -20,6 +20,10 @@
 //!
 //! What is guaranteed is the thing that matters: the **number of lines and their
 //! order never change** across a read/write cycle. A line is never lost.
+//!
+//! **A write replaces the file whole or not at all** (`write_atomic`): the bytes go
+//! to a temporary file beside it, are flushed to disk, and are renamed over it. A
+//! crash or a full disk mid-write leaves the old file, never a truncated one.
 
 use std::fs::{self, File};
 use std::io::Result;
@@ -72,11 +76,46 @@ pub(crate) fn split_lines_lossy(bytes: &[u8]) -> Vec<String> {
 /// Writes lines back to a file, one per line with a trailing newline.
 /// The single write-side counterpart of `file_lines_get`.
 pub fn file_lines_write(filename: &str, lines: &[String]) -> Result<()> {
-    let mut file = File::create(filename)?;
+    let mut data = String::new();
     for line in lines {
-        writeln!(file, "{}", line)?;
+        data.push_str(line);
+        data.push('\n');
     }
-    Ok(())
+    write_atomic(Path::new(filename), data.as_bytes())
+}
+
+/// Replaces `path` with `bytes` whole or not at all: written to a temporary file
+/// in the same directory, flushed, then renamed over it. A symlink is followed, so
+/// the file it points at is replaced rather than the link, and an existing file's
+/// permissions are kept.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let target = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => fs::canonicalize(path)?,
+        _ => path.to_path_buf(),
+    };
+    let dir = match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => Path::new(".").to_path_buf(),
+    };
+    let name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temporary = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+
+    let written = (|| {
+        let mut file = File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        if let Ok(meta) = fs::metadata(&target) {
+            fs::set_permissions(&temporary, meta.permissions())?;
+        }
+        fs::rename(&temporary, &target)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
 }
 
 fn bullet_indent_level(line: &str) -> usize {
@@ -144,6 +183,46 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::NamedTempFile;
+
+    #[test]
+    fn test_write_atomic_replaces_and_leaves_no_temporary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note.md");
+        fs::write(&path, "old\n").unwrap();
+
+        write_atomic(&path, b"new\n").unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("note.md")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_write_atomic_keeps_permissions_and_follows_a_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.md");
+        let link = dir.path().join("link.md");
+        fs::write(&real, "old\n").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        write_atomic(&link, b"new\n").unwrap();
+
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new\n");
+        let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
 
     /// A line the reader cannot decode must not vanish.
     ///

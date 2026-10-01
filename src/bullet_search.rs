@@ -11,8 +11,8 @@
 //! every match cost nothing beyond the one pass over the file.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::process::Command;
+use std::sync::Arc;
 
 use once_cell::sync::Lazy;
 use rayon::prelude::*;
@@ -244,7 +244,10 @@ impl FileSearch<'_> {
             return;
         };
         let (ancestors, path) = if unit.bullet {
-            let ancestors = stack[..stack.len() - 1].iter().map(|open| open.line).collect();
+            let ancestors = stack[..stack.len() - 1]
+                .iter()
+                .map(|open| open.line)
+                .collect();
             let path = stack
                 .iter()
                 .map(|open| open.step.to_string())
@@ -271,12 +274,7 @@ impl FileSearch<'_> {
 /// One pass over the file, as `bullet.rs` walks it: a node's parent is the
 /// nearest earlier bullet with a smaller indent; a deeper non-bullet line right
 /// after a bullet is its continuation; any other line is a unit of its own.
-fn search_file(
-    config: &AgendaConfig,
-    file: &str,
-    needles: &[String],
-    phrase: &str,
-) -> Vec<Found> {
+fn search_file(config: &AgendaConfig, file: &str, needles: &[String], phrase: &str) -> Vec<Found> {
     let Some(lines) = config.source.read_lines(file) else {
         return Vec::new();
     };
@@ -375,7 +373,11 @@ pub(crate) fn without_id(text: &str) -> String {
 /// and `str` search does the work. Anything else is folded a char at a time,
 /// each lowered char remembering the original it came from, so a letter whose
 /// lowercase is longer cannot shift a hit.
-fn find_hits(text: &str, needles: &[String], phrase: &str) -> Option<(Vec<[usize; 2]>, Option<usize>)> {
+fn find_hits(
+    text: &str,
+    needles: &[String],
+    phrase: &str,
+) -> Option<(Vec<[usize; 2]>, Option<usize>)> {
     if text.is_ascii() {
         let lower = text.to_ascii_lowercase();
         let mut hits = Vec::new();
@@ -508,7 +510,13 @@ mod tests {
         }
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        for query in ["garden bed", "orchard fence", "compost", "orchard zzz", "the"] {
+        for query in [
+            "garden bed",
+            "orchard fence",
+            "compost",
+            "orchard zzz",
+            "the",
+        ] {
             let started = std::time::Instant::now();
             let found = search_bullets(&config, query, 50).unwrap();
             println!(

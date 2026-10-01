@@ -296,7 +296,9 @@ mod query_file {
 
     fn titles(query: &str) -> Vec<String> {
         let config = AgendaConfig::new(vault_path("query-file"));
-        let tasks = MarkdownTaskRepository::new(config).load_all_tasks(false).unwrap();
+        let tasks = MarkdownTaskRepository::new(config)
+            .load_all_tasks(false)
+            .unwrap();
         let mut titles: Vec<String> = parse_and_filter(query, &tasks)
             .unwrap()
             .into_iter()
@@ -313,12 +315,18 @@ mod query_file {
 
     #[test]
     fn a_file_in_a_folder_combines_with_the_rest_of_the_query() {
-        assert_eq!(titles("file:notes/daily.md AND state:TODO"), vec!["daily_task"]);
+        assert_eq!(
+            titles("file:notes/daily.md AND state:TODO"),
+            vec!["daily_task"]
+        );
     }
 
     #[test]
     fn a_negated_file_answers_everything_outside_it() {
-        assert_eq!(titles("-file:inbox.md"), vec!["daily_task", "daily_waiting"]);
+        assert_eq!(
+            titles("-file:inbox.md"),
+            vec!["daily_task", "daily_waiting"]
+        );
     }
 
     #[test]
@@ -340,8 +348,10 @@ mod query_uid {
         let tasks = MarkdownTaskRepository::new(config)
             .load_tasks_for_query(&analyze_query(&expr), false)
             .unwrap();
-        let mut titles: Vec<String> =
-            filter_tasks(&expr, &tasks).into_iter().map(|task| task.title).collect();
+        let mut titles: Vec<String> = filter_tasks(&expr, &tasks)
+            .into_iter()
+            .map(|task| task.title)
+            .collect();
         titles.sort();
         titles
     }
@@ -3320,7 +3330,11 @@ mod stale_address {
 
         assert_eq!(response["code"], 200, "response: {}", response);
         assert_eq!(response["task"]["id"], "tasks.md:3");
-        assert!(after.contains("* #DONE second task @id(s2) @priority(1)\n"), "after: {}", after);
+        assert!(
+            after.contains("* #DONE second task @id(s2) @priority(1)\n"),
+            "after: {}",
+            after
+        );
         assert!(after.contains("* #TODO first task\n"));
     }
 
@@ -3505,7 +3519,10 @@ mod search_bullets {
             .collect();
         assert_eq!(
             trail,
-            vec![("# Projects", None), ("the slow **garden** plan", Some("2"))]
+            vec![
+                ("# Projects", None),
+                ("the slow **garden** plan", Some("2"))
+            ]
         );
         assert_eq!(first.hits, vec![[8, 14], [15, 18]]);
     }
@@ -3565,7 +3582,11 @@ mod search_bullets {
         let limited = search_bullets(&config(), "garden bed", 2).unwrap();
         assert_eq!(limited.matches.len(), 2);
         assert!(limited.truncated);
-        assert!(!search_bullets(&config(), "garden bed", 50).unwrap().truncated);
+        assert!(
+            !search_bullets(&config(), "garden bed", 50)
+                .unwrap()
+                .truncated
+        );
     }
 
     #[test]
@@ -3590,7 +3611,10 @@ mod search_bullets {
             .into_iter()
             .map(|m| m.address)
             .collect();
-        assert_eq!(found, vec!["a.md:3", "a.md:11", "a.md:12", "a.md:5", "a.md:4"]);
+        assert_eq!(
+            found,
+            vec!["a.md:3", "a.md:11", "a.md:12", "a.md:5", "a.md:4"]
+        );
     }
 }
 
@@ -3639,7 +3663,10 @@ mod get_not_a_task {
     #[test]
     fn a_task_named_two_ways_or_none_is_refused() {
         let config = AgendaConfig::new(vault_path("get-not-a-task"));
-        assert_eq!(handle_task(&config, Some("notes.md:1"), Some("zz"))["code"], 400);
+        assert_eq!(
+            handle_task(&config, Some("notes.md:1"), Some("zz"))["code"],
+            400
+        );
         assert_eq!(handle_task(&config, None, None)["code"], 400);
     }
 }
@@ -3665,7 +3692,12 @@ mod links_scenario {
         let notes: Vec<(&str, Vec<&str>)> = found
             .notes
             .iter()
-            .map(|note| (note.path.as_str(), note.tags.iter().map(String::as_str).collect()))
+            .map(|note| {
+                (
+                    note.path.as_str(),
+                    note.tags.iter().map(String::as_str).collect(),
+                )
+            })
             .collect();
         assert_eq!(
             notes,
@@ -3698,7 +3730,10 @@ mod backlinks_scenario {
 
     #[test]
     fn every_bullet_linking_to_a_file_with_its_trail_and_subtree() {
-        let found = backlinks(&AgendaConfig::new(vault_path("backlinks")), "notes/target.md");
+        let found = backlinks(
+            &AgendaConfig::new(vault_path("backlinks")),
+            "notes/target.md",
+        );
 
         let summary: Vec<(&str, &str, &str, Vec<&str>)> = found
             .iter()
@@ -3733,7 +3768,11 @@ mod backlinks_scenario {
             "- a child that also says [[target]]\n- another child"
         );
         assert!(found[0].bullet.task.is_some());
-        let trail_paths: Vec<&str> = found[0].trail.iter().map(|step| step.path.as_str()).collect();
+        let trail_paths: Vec<&str> = found[0]
+            .trail
+            .iter()
+            .map(|step| step.path.as_str())
+            .collect();
         assert_eq!(trail_paths, vec!["0", "0.0"]);
     }
 
@@ -3745,10 +3784,16 @@ mod backlinks_scenario {
         assert_eq!((wiki.to.as_str(), wiki.resolved), ("notes/target.md", true));
 
         let relative = resolve_link(&config, "notes/target.md", "[x](../other.md)").unwrap();
-        assert_eq!((relative.to.as_str(), relative.resolved), ("other.md", true));
+        assert_eq!(
+            (relative.to.as_str(), relative.resolved),
+            ("other.md", true)
+        );
 
         let missing = resolve_link(&config, "index.md", "[[Not Yet]]").unwrap();
-        assert_eq!((missing.to.as_str(), missing.resolved), ("Not Yet.md", false));
+        assert_eq!(
+            (missing.to.as_str(), missing.resolved),
+            ("Not Yet.md", false)
+        );
 
         assert!(resolve_link(&config, "index.md", "[web](https://example.com)").is_none());
     }
@@ -3779,10 +3824,34 @@ mod bullet_backlinks_scenario {
         assert_eq!(
             summary,
             vec![
-                ("notes/other.md:2", "0.0", "read [[id:7]] later #TODO", false, vec!["projects"]),
-                ("notes/other.md:4", "0.1", "![[id:7]]", true, vec!["projects"]),
-                ("notes/other.md:5", "1", "the old way: see ![[id:7]] inline", false, vec![]),
-                ("source.md:12", "1", "a sibling linking [[id:7]] here", false, vec![]),
+                (
+                    "notes/other.md:2",
+                    "0.0",
+                    "read [[id:7]] later #TODO",
+                    false,
+                    vec!["projects"]
+                ),
+                (
+                    "notes/other.md:4",
+                    "0.1",
+                    "![[id:7]]",
+                    true,
+                    vec!["projects"]
+                ),
+                (
+                    "notes/other.md:5",
+                    "1",
+                    "the old way: see ![[id:7]] inline",
+                    false,
+                    vec![]
+                ),
+                (
+                    "source.md:12",
+                    "1",
+                    "a sibling linking [[id:7]] here",
+                    false,
+                    vec![]
+                ),
             ]
         );
         assert_eq!(found[0].bullet.body, "- a child that also says [[id:7]]");
@@ -3871,7 +3940,12 @@ mod file_move_scenario {
         assert!(files.contains(&("archive/2026/plan-old.md", 2)));
         let first = &edits[0];
         assert_eq!(
-            (first.file.as_str(), first.line, first.from.as_str(), first.to.as_str()),
+            (
+                first.file.as_str(),
+                first.line,
+                first.from.as_str(),
+                first.to.as_str()
+            ),
             ("index.md", 7, "[[plan]]", "[[plan-old]]")
         );
     }
@@ -3926,7 +4000,11 @@ mod file_move_scenario {
     fn only_the_links_change_and_every_other_byte_is_kept() {
         let dir = TempDir::new().unwrap();
         std::fs::write(dir.path().join("a.md"), "x").unwrap();
-        std::fs::write(dir.path().join("b.md"), "---\ntitle: b\n---\r\n- see [[a]]  \r\n\tno newline").unwrap();
+        std::fs::write(
+            dir.path().join("b.md"),
+            "---\ntitle: b\n---\r\n- see [[a]]  \r\n\tno newline",
+        )
+        .unwrap();
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         file_move(&config, "a.md", "c.md", false).unwrap();
@@ -3947,7 +4025,10 @@ mod file_references_scenario {
 
     #[test]
     fn what_deleting_a_file_would_break() {
-        let found = file_references(&AgendaConfig::new(vault_path("file-references")), "target.md");
+        let found = file_references(
+            &AgendaConfig::new(vault_path("file-references")),
+            "target.md",
+        );
 
         let files: Vec<(&str, Vec<&str>)> = found
             .files
@@ -3955,7 +4036,10 @@ mod file_references_scenario {
             .map(|each| {
                 (
                     each.file.as_str(),
-                    each.bullets.iter().map(|b| b.bullet.text.as_str()).collect(),
+                    each.bullets
+                        .iter()
+                        .map(|b| b.bullet.text.as_str())
+                        .collect(),
                 )
             })
             .collect();

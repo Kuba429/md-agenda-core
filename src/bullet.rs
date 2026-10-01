@@ -87,7 +87,12 @@ pub(crate) fn bullet_text(line: &str) -> String {
         .to_string()
 }
 
-pub(crate) fn resolve(config: &AgendaConfig, filename: &str, lines: &[String], index: usize) -> BulletRef {
+pub(crate) fn resolve(
+    config: &AgendaConfig,
+    filename: &str,
+    lines: &[String],
+    index: usize,
+) -> BulletRef {
     let address = format!("{}:{}", filename, index + 1);
     let line = &lines[index];
     let (text, body) = split_text_and_body(lines, index);

@@ -1,4 +1,5 @@
 use crate::config::AgendaConfig;
+use crate::fs_utils::write_atomic;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -64,7 +65,7 @@ pub fn file_content_put_bytes(
     if let Some(parent) = full.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {}", path, e))?;
     }
-    fs::write(&full, bytes).map_err(|e| format!("Cannot write {}: {}", path, e))
+    write_atomic(&full, bytes).map_err(|e| format!("Cannot write {}: {}", path, e))
 }
 
 /// Reads a vault file's raw bytes, verbatim — the binary-safe counterpart of
@@ -97,5 +98,5 @@ pub fn file_content_set(config: &AgendaConfig, path: &str, content: &str) -> Res
     if !data.is_empty() && !data.ends_with('\n') {
         data.push('\n');
     }
-    fs::write(&full, data).map_err(|e| format!("Cannot write {}: {}", path, e))
+    write_atomic(&full, data.as_bytes()).map_err(|e| format!("Cannot write {}: {}", path, e))
 }

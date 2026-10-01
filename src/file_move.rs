@@ -6,6 +6,7 @@
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::files::resolve_vault_path;
+use crate::fs_utils::write_atomic;
 use crate::links::{Lookup, rewritten, written_links};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -83,7 +84,7 @@ pub fn file_move(
     for file in planned.iter().filter(|file| file.file != from) {
         let full = config.vault_dir.join(&file.file);
         let content = fs::read(&full).map_err(|e| format!("Cannot read {}: {e}", file.file))?;
-        fs::write(&full, applied(&content, &file.lines))
+        write_atomic(&full, &applied(&content, &file.lines))
             .map_err(|e| format!("Cannot write {}: {e}", file.file))?;
     }
 

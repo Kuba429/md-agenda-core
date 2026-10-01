@@ -14,10 +14,10 @@ use crate::bullet::{
 use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
+use crate::search::{TextMatch, search_text};
 use crate::task::{TAG_RE, Task, body_end, compute_line_indent};
 use once_cell::sync::Lazy;
 use regex::Regex;
-use crate::search::{TextMatch, search_text};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -170,7 +170,11 @@ pub fn resolve_link(config: &AgendaConfig, from: &str, written: &str) -> Option<
 /// Every bullet outside `target` that links to it.
 pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
     let lookup = Lookup::of(config);
-    let files: Vec<&String> = lookup.files().iter().filter(|file| *file != target).collect();
+    let files: Vec<&String> = lookup
+        .files()
+        .iter()
+        .filter(|file| *file != target)
+        .collect();
     referring_bullets(config, &files, |file, _, prose| {
         targets(prose)
             .into_iter()
@@ -431,7 +435,9 @@ fn markdown_destination_for(
         false => relative_path(parent_dir(from), target),
     };
     let mut forms = Vec::new();
-    if !has_extension(path) && let Some(bare) = located.strip_suffix(".md") {
+    if !has_extension(path)
+        && let Some(bare) = located.strip_suffix(".md")
+    {
         forms.push(bare.to_string());
     }
     forms.push(located);
@@ -452,11 +458,7 @@ fn markdown_destination_for(
 fn relative_path(base: &str, target: &str) -> String {
     let base: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
     let target: Vec<&str> = target.split('/').collect();
-    let shared = base
-        .iter()
-        .zip(&target)
-        .take_while(|(a, b)| a == b)
-        .count();
+    let shared = base.iter().zip(&target).take_while(|(a, b)| a == b).count();
     let mut parts = vec![".."; base.len() - shared];
     parts.extend(&target[shared..]);
     parts.join("/")
@@ -471,7 +473,12 @@ fn percent_encode(path: &str) -> String {
         .replace(')', "%29")
 }
 
-fn trail_of(config: &AgendaConfig, lines: &[String], code: &[bool], index: usize) -> Vec<TrailStep> {
+fn trail_of(
+    config: &AgendaConfig,
+    lines: &[String],
+    code: &[bool],
+    index: usize,
+) -> Vec<TrailStep> {
     let mut trail = Vec::new();
     let mut at = index;
     while let Some(parent) = parent_bullet_line(lines, code, at) {
@@ -640,7 +647,9 @@ fn percent_decode(text: &str) -> String {
 }
 
 fn hex_value(digit: u8) -> Option<u8> {
-    char::from(digit).to_digit(16).and_then(|value| u8::try_from(value).ok())
+    char::from(digit)
+        .to_digit(16)
+        .and_then(|value| u8::try_from(value).ok())
 }
 
 #[cfg(test)]
@@ -649,7 +658,10 @@ mod tests {
 
     #[test]
     fn normalize_walks_dots_and_refuses_leaving_the_vault() {
-        assert_eq!(normalize("notes", "../index.md"), Some("index.md".to_string()));
+        assert_eq!(
+            normalize("notes", "../index.md"),
+            Some("index.md".to_string())
+        );
         assert_eq!(normalize("a/b", "./c.md"), Some("a/b/c.md".to_string()));
         assert_eq!(normalize("", "../outside.md"), None);
     }
@@ -658,7 +670,10 @@ mod tests {
     fn a_relative_path_climbs_only_out_of_what_is_not_shared() {
         assert_eq!(relative_path("", "notes/a.md"), "notes/a.md");
         assert_eq!(relative_path("notes", "notes/a.md"), "a.md");
-        assert_eq!(relative_path("notes/deep", "archive/a.md"), "../../archive/a.md");
+        assert_eq!(
+            relative_path("notes/deep", "archive/a.md"),
+            "../../archive/a.md"
+        );
     }
 
     #[test]
