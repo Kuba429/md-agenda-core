@@ -4064,4 +4064,21 @@ mod file_references_scenario {
             vec![("7", "the first bullet", vec!["index.md:12", "other.md:1"])]
         );
     }
+
+    /// One pass for every id answers what a search per id would.
+    #[test]
+    fn one_pass_finds_what_a_search_per_id_does() {
+        use crate::search::{search_bullet_links, search_text};
+        let config = AgendaConfig::new(vault_path("file-references"));
+        let uids = ["7".to_string(), "absent".to_string()]
+            .into_iter()
+            .collect();
+        let found = search_bullet_links(&config, &uids);
+
+        assert_eq!(
+            found.get("7").cloned().unwrap_or_default(),
+            search_text(&config, "[[id:7]]")
+        );
+        assert!(!found.contains_key("absent"));
+    }
 }

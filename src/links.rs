@@ -14,7 +14,7 @@ use crate::bullet::{
 use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
-use crate::search::{TextMatch, search_text};
+use crate::search::{TextMatch, search_bullet_links};
 use crate::task::{TAG_RE, Task, body_end, compute_line_indent};
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -286,13 +286,22 @@ pub fn file_references(config: &AgendaConfig, path: &str) -> FileReferences {
 
     let lines = config.source.read_lines(path).unwrap_or_default();
     let code = code_lines(&lines);
-    let portals = (0..lines.len())
+    let identified: Vec<(usize, String)> = (0..lines.len())
         .filter(|&index| is_node(&lines, &code, index))
-        .filter_map(|index| {
-            let uid = Task::from_string(config, &lines[index], "").uid?;
-            let references: Vec<TextMatch> = search_text(config, &format!("[[id:{uid}]]"))
+        .filter_map(|index| Some((index, Task::from_string(config, &lines[index], "").uid?)))
+        .collect();
+    let uids = identified.iter().map(|(_, uid)| uid.clone()).collect();
+    let referring = search_bullet_links(config, &uids);
+    let own = format!("{path}:");
+    let portals = identified
+        .into_iter()
+        .filter_map(|(index, uid)| {
+            let references: Vec<TextMatch> = referring
+                .get(&uid)
+                .cloned()
+                .unwrap_or_default()
                 .into_iter()
-                .filter(|found| !found.address.starts_with(&format!("{path}:")))
+                .filter(|found| !found.address.starts_with(&own))
                 .collect();
             match references.is_empty() {
                 true => None,
