@@ -118,33 +118,6 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     written
 }
 
-fn bullet_indent_level(line: &str) -> usize {
-    line.chars().take_while(|c| *c == ' ').count()
-}
-
-pub fn bullet_parent_get(lines: &Vec<String>, line_number: usize) -> Option<usize> {
-    if line_number == 0 || line_number > lines.len() {
-        return None;
-    }
-
-    let current_line_index = line_number - 1;
-    let current_indent = bullet_indent_level(&lines[current_line_index]);
-
-    for i in (0..current_line_index).rev() {
-        let candidate_line = &lines[i];
-        let candidate_indent = bullet_indent_level(candidate_line);
-
-        if candidate_indent < current_indent {
-            let trimmed = candidate_line.trim_start();
-            if trimmed.starts_with("* ") || trimmed.starts_with("- ") || trimmed.starts_with("+ ") {
-                return Some(i + 1);
-            }
-        }
-    }
-
-    None
-}
-
 pub fn file_line_insert(
     filename: &str,
     line_number: Option<usize>,
@@ -274,22 +247,6 @@ mod tests {
                 String::from_utf8_lossy(bytes)
             );
         }
-    }
-
-    #[test]
-    fn test_bullet_indent_level() {
-        assert_eq!(bullet_indent_level("  - item"), 2);
-        assert_eq!(bullet_indent_level("    * item"), 4);
-        assert_eq!(bullet_indent_level("- item"), 0);
-        assert_eq!(bullet_indent_level("no bullet"), 0);
-    }
-
-    #[test]
-    fn test_bullet_parent_get_no_parent() {
-        let lines = vec!["* First".to_string(), "* Second".to_string()];
-
-        // Same-level siblings don't match (indent not less)
-        assert_eq!(bullet_parent_get(&lines, 2), None);
     }
 
     #[test]
