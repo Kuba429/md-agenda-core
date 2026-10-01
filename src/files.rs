@@ -1,5 +1,6 @@
 use crate::config::AgendaConfig;
 use crate::fs_utils::write_atomic;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -84,6 +85,42 @@ pub fn file_content_delete(config: &AgendaConfig, path: &str) -> Result<(), Stri
         return Err(format!("{} is a directory, not a file", path));
     }
     fs::remove_file(&full).map_err(|e| format!("Cannot delete {}: {}", path, e))
+}
+
+/// What `file-get` answers as `sha256`, and `file-set --expect-sha256` compares:
+/// the hash of the content as read, lowercase hex.
+pub fn content_sha256(content: &str) -> String {
+    Sha256::digest(content.as_bytes())
+        .iter()
+        .map(|byte| format!("{:02x}", byte))
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Swap {
+    Written,
+    MovedOn,
+}
+
+/// `file_content_set`, but only over the content the caller read: a file whose
+/// hash is no longer `expected` — or that is gone — is left as it is, so a
+/// read–splice–write cannot overwrite a write that landed in between.
+pub fn file_content_swap(
+    config: &AgendaConfig,
+    path: &str,
+    content: &str,
+    expected: &str,
+) -> Result<Swap, String> {
+    resolve_vault_path(config, path)?;
+    let unchanged = config
+        .source
+        .read_string(path)
+        .is_some_and(|current| content_sha256(&current) == expected);
+    if !unchanged {
+        return Ok(Swap::MovedOn);
+    }
+    file_content_set(config, path, content)?;
+    Ok(Swap::Written)
 }
 
 /// Replaces the file's content wholesale, creating the file (and parent

@@ -6,8 +6,9 @@ use crate::config::AgendaConfig;
 use crate::date::resolve_date;
 use crate::file_move::file_move;
 use crate::files::{
-    file_content_delete, file_content_ensure, file_content_get, file_content_put_bytes,
-    file_content_read_bytes, file_content_set, files_list,
+    Swap, content_sha256, file_content_delete, file_content_ensure, file_content_get,
+    file_content_put_bytes, file_content_read_bytes, file_content_set, file_content_swap,
+    files_list,
 };
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
@@ -239,6 +240,10 @@ pub enum Commands {
         // with the "- " bullet.
         #[arg(long, allow_hyphen_values = true)]
         content: Option<String>,
+        /// Write only over the content whose `sha256` `file-get` answered; a file
+        /// that changed since, or is gone, is left alone and answers 409.
+        #[arg(long)]
+        expect_sha256: Option<String>,
     },
     /// Resolves one bullet — task or not — by its durable id or its address:
     /// where it is, its text, its subtree, and the task on it if it is one.
@@ -866,21 +871,38 @@ fn handle_links(config: &AgendaConfig) -> Value {
 
 fn handle_file_get(config: &AgendaConfig, path: &str) -> Value {
     match file_content_get(config, path) {
-        Ok(content) => json!({"code": 200, "path": path, "content": content}),
+        Ok(content) => file_content_answer(path, content),
         Err(e) => json!({"code": 400, "error": e}),
     }
+}
+
+fn file_content_answer(path: &str, content: String) -> Value {
+    json!({"code": 200, "path": path, "sha256": content_sha256(&content), "content": content})
 }
 
 fn handle_file_ensure(config: &AgendaConfig, path: &str) -> Value {
     match file_content_ensure(config, path) {
-        Ok(content) => json!({"code": 200, "path": path, "content": content}),
+        Ok(content) => file_content_answer(path, content),
         Err(e) => json!({"code": 400, "error": e}),
     }
 }
 
-fn handle_file_set(config: &AgendaConfig, path: &str, content: Option<&str>) -> Value {
-    match file_content_set(config, path, content.unwrap_or("")) {
-        Ok(()) => json!({"code": 200, "message": "file written", "path": path}),
+pub(crate) fn handle_file_set(
+    config: &AgendaConfig,
+    path: &str,
+    content: Option<&str>,
+    expect_sha256: Option<&str>,
+) -> Value {
+    let content = content.unwrap_or("");
+    let outcome = match expect_sha256 {
+        Some(expected) => file_content_swap(config, path, content, expected),
+        None => file_content_set(config, path, content).map(|()| Swap::Written),
+    };
+    match outcome {
+        Ok(Swap::Written) => json!({"code": 200, "message": "file written", "path": path}),
+        Ok(Swap::MovedOn) => {
+            json!({"code": 409, "error": format!("{} changed since it was read", path)})
+        }
         Err(e) => json!({"code": 400, "error": e}),
     }
 }
@@ -1139,7 +1161,11 @@ pub fn get_output() -> CliOutput {
         },
         Commands::FileGet { path } => handle_file_get(&config, path),
         Commands::FileEnsure { path } => handle_file_ensure(&config, path),
-        Commands::FileSet { path, content } => handle_file_set(&config, path, content.as_deref()),
+        Commands::FileSet {
+            path,
+            content,
+            expect_sha256,
+        } => handle_file_set(&config, path, content.as_deref(), expect_sha256.as_deref()),
         Commands::FileDelete { path } => handle_file_delete(&config, path),
         Commands::FileMove { from, to, dry_run } => match file_move(&config, from, to, *dry_run) {
             Ok(edits) => {

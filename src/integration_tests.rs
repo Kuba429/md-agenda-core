@@ -1479,8 +1479,9 @@ mod files_crud {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::files::{
-        file_content_delete, file_content_ensure, file_content_get, file_content_put_bytes,
-        file_content_read_bytes, file_content_set, files_list,
+        Swap, content_sha256, file_content_delete, file_content_ensure, file_content_get,
+        file_content_put_bytes, file_content_read_bytes, file_content_set, file_content_swap,
+        files_list,
     };
 
     #[test]
@@ -1516,6 +1517,77 @@ mod files_crud {
         // A missing trailing newline is added; nothing else changes.
         assert_eq!(content, "- a #TODO\n  - b\n");
         assert_eq!(files_list(&config), vec!["new/file.md"]);
+    }
+
+    #[test]
+    fn content_sha256_is_lowercase_hex_of_the_utf8_bytes() {
+        assert_eq!(
+            content_sha256(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            content_sha256("- x\n"),
+            "606744feec146aa136c89410a2848750f762ec981736c7c06c8f15ec96fdb6fa"
+        );
+    }
+
+    #[test]
+    fn file_swap_writes_when_the_file_is_as_it_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        file_content_set(&config, "a.md", "- one").unwrap();
+        let read = content_sha256(&file_content_get(&config, "a.md").unwrap());
+
+        let outcome = file_content_swap(&config, "a.md", "- two", &read).unwrap();
+
+        assert_eq!(outcome, Swap::Written);
+        assert_eq!(file_content_get(&config, "a.md").unwrap(), "- two\n");
+    }
+
+    #[test]
+    fn file_swap_refuses_when_the_file_moved_on_and_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        file_content_set(&config, "a.md", "- one").unwrap();
+        let read = content_sha256(&file_content_get(&config, "a.md").unwrap());
+        file_content_set(&config, "a.md", "- one\n- written meanwhile").unwrap();
+
+        let outcome = file_content_swap(&config, "a.md", "- two", &read).unwrap();
+
+        assert_eq!(outcome, Swap::MovedOn);
+        assert_eq!(
+            file_content_get(&config, "a.md").unwrap(),
+            "- one\n- written meanwhile\n"
+        );
+    }
+
+    #[test]
+    fn file_swap_on_a_missing_file_is_moved_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let outcome = file_content_swap(&config, "gone.md", "- x", &content_sha256("")).unwrap();
+
+        assert_eq!(outcome, Swap::MovedOn);
+        assert!(!dir.path().join("gone.md").exists());
+    }
+
+    #[test]
+    fn file_set_with_a_stale_expect_sha256_answers_409() {
+        use crate::cli::handle_file_set;
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        file_content_set(&config, "a.md", "- one").unwrap();
+        let stale = content_sha256("- something else\n");
+        let fresh = content_sha256("- one\n");
+
+        let refused = handle_file_set(&config, "a.md", Some("- two"), Some(&stale));
+        assert_eq!(refused["code"], 409);
+        assert_eq!(file_content_get(&config, "a.md").unwrap(), "- one\n");
+
+        let written = handle_file_set(&config, "a.md", Some("- two"), Some(&fresh));
+        assert_eq!(written["code"], 200);
+        assert_eq!(file_content_get(&config, "a.md").unwrap(), "- two\n");
     }
 
     #[test]

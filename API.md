@@ -624,10 +624,11 @@ Paths are vault-relative (`sub/notes.md`); absolute paths and `..` are refused.
 
 ```bash
 agenda-core files                                     # {"code":200,"files":["a.md","sub/b.md"]} — sorted, .md only
-agenda-core file-get --path notes.md                  # {"code":200,"path":"notes.md","content":"..."} — verbatim
+agenda-core file-get --path notes.md                  # {"code":200,"path":"notes.md","sha256":"…","content":"..."} — verbatim
 agenda-core file-ensure --path notes.md               # same, but creates it empty when missing
 agenda-core file-set --path notes.md --content "- x"  # replaces the whole file, creating it and its parents
 agenda-core file-set --path notes.md                  # no --content: an empty file
+agenda-core file-set --path notes.md --content "- x" --expect-sha256 <sha256>   # only over what was read; else 409
 agenda-core file-delete --path notes.md               # removes it; a directory or a missing file is a 400
 agenda-core file-move --from a.md --to b.md           # renames it and rewrites the links to it — see `file-move`
 ```
@@ -643,6 +644,13 @@ other directory whose name starts with a dot. That is what lets a client keep
 text there that must never be found as tasks (the web client's templates live in
 `.agenda/templates/`); `file-get`/`file-set`/`file-delete` still reach such a
 path when it is named.
+
+**A splice of a file you do not hold is compare-and-swap.** `file-get` and
+`file-ensure` answer `sha256`, the lowercase hex SHA-256 of `content` as UTF-8.
+Hand it back as `file-set --expect-sha256`: when the file changed since — or is
+gone — nothing is written and the answer is
+`{"code":409,"error":"notes.md changed since it was read"}`. Read again and
+splice again. Without the flag `file-set` overwrites whatever is there.
 
 A file **normalises on write**: LF endings, a trailing newline, and `U+FFFD` for
 bytes that are not valid UTF-8. What is guaranteed is what matters — the number
@@ -865,5 +873,6 @@ Mutations return a `code` field:
 
 - `200` on success, with command-specific fields (e.g., `"message"`, `"task"`, `"taskId"`, `"newLine"`)
 - `400` on failure, e.g.: `{"code": 400, "error": "Invalid state: XYZ"}`
+- `409` when `file-set --expect-sha256` finds the file changed since it was read
 
 All errors — I/O failures included — use this JSON format. No panics, no stderr-only messages, no non-zero exit codes.
