@@ -13,9 +13,9 @@ use crate::files::{
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
 use crate::query::{
-    GrepStrategy, analyze_query, filter_tasks, parse_and_filter, parse_query, strategy_regex,
+    GrepStrategy, QueryContext, analyze_query, filter_tasks_in, parse_query, strategy_regex,
 };
-use crate::repository::MarkdownTaskRepository;
+use crate::repository::{MarkdownTaskRepository, task_address_by_uid};
 use crate::search::search_text;
 use crate::task::task_add;
 use crate::task::task_capture;
@@ -423,11 +423,17 @@ fn parse_property_args(property: &Option<Vec<String>>) -> HashMap<String, String
 }
 
 /// The tasks `query` accepts, or all of them when there is no query.
-fn filter_by_query(tasks: Vec<Task>, query: &Option<String>) -> Result<Vec<Task>, String> {
-    match query {
-        Some(query) => parse_and_filter(query, &tasks).map_err(|e| e.to_string()),
-        None => Ok(tasks),
-    }
+fn filter_by_query(
+    config: &AgendaConfig,
+    tasks: Vec<Task>,
+    query: &Option<String>,
+) -> Result<Vec<Task>, String> {
+    let Some(query) = query else {
+        return Ok(tasks);
+    };
+    let expr = parse_query(query).map_err(|e| e.to_string())?;
+    let context = QueryContext::resolve(config, &expr);
+    Ok(filter_tasks_in(&expr, &tasks, &context))
 }
 
 pub(crate) fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
@@ -523,20 +529,6 @@ fn index_target(
     Ok(Some(IndexTarget { root, path }))
 }
 
-/// The task wearing this durable id, resolved like `get --task-id` once found.
-///
-/// A whole-vault scan, deliberately: a `@id(...)` can be anywhere, and the point
-/// of asking by id rather than by address is that the caller does *not* know
-/// where the task is any more.
-fn task_address_by_uid(config: &AgendaConfig, wanted: &str) -> Option<String> {
-    MarkdownTaskRepository::new(config.clone())
-        .load_all_tasks(false)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|task| task.uid.as_deref() == Some(wanted))
-        .map(|task| task.id)
-}
-
 fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
     let task = task_address_by_uid(config, wanted).map(|address| task_get_by_id(config, &address));
     json!({ "task": task })
@@ -576,7 +568,7 @@ fn handle_get_parent_children(
     query: &Option<String>,
 ) -> Value {
     let tasks = task_get_direct_children(config, parent_id);
-    match filter_by_query(tasks, query) {
+    match filter_by_query(config, tasks, query) {
         Ok(tasks) => json!(tasks),
         Err(e) => json!({"code": 400, "error": e}),
     }
@@ -632,7 +624,7 @@ pub(crate) fn handle_get_filtered_tasks(
     sort_or_default(config, &mut tasks, sort);
 
     if let Some(expr) = &query_expr {
-        tasks = filter_tasks(expr, &tasks);
+        tasks = filter_tasks_in(expr, &tasks, &QueryContext::resolve(config, expr));
     }
 
     if include_children {

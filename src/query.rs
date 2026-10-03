@@ -1,7 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use crate::config::AgendaConfig;
 use crate::grep::{pattern_get, pattern_get_include, pattern_get_property, pattern_get_tags};
-use crate::task::{Task, task_filename_get};
+use crate::repository::task_address_by_uid;
+use crate::task::{Task, task_filename_get, task_get_direct_children};
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -12,6 +14,7 @@ enum Token {
     StatePrefix,
     FilePrefix,
     UidPrefix,
+    ParentPrefix,
     And,
     Or,
     Lparen,
@@ -30,6 +33,7 @@ pub enum FilterExpr {
     State(String),
     File(String),
     Uid(String),
+    Parent(String),
     And(Box<FilterExpr>, Box<FilterExpr>),
     Or(Box<FilterExpr>, Box<FilterExpr>),
     Not(Box<FilterExpr>),
@@ -53,6 +57,7 @@ const PREFIX_TITLE: &str = "title";
 const PREFIX_STATE: &str = "state";
 const PREFIX_FILE: &str = "file";
 const PREFIX_UID: &str = "uid";
+const PREFIX_PARENT: &str = "parent";
 
 fn is_known_prefix(s: &str) -> bool {
     s == PREFIX_TAG
@@ -61,6 +66,7 @@ fn is_known_prefix(s: &str) -> bool {
         || s == PREFIX_STATE
         || s == PREFIX_FILE
         || s == PREFIX_UID
+        || s == PREFIX_PARENT
 }
 
 fn prefix_token(prefix: &str) -> Token {
@@ -71,6 +77,7 @@ fn prefix_token(prefix: &str) -> Token {
         PREFIX_STATE => Token::StatePrefix,
         PREFIX_FILE => Token::FilePrefix,
         PREFIX_UID => Token::UidPrefix,
+        PREFIX_PARENT => Token::ParentPrefix,
         _ => unreachable!(),
     }
 }
@@ -350,6 +357,11 @@ impl<'a> ParserState<'a> {
                 let uid = self.expect_ident("uid")?;
                 Ok(FilterExpr::Uid(uid))
             }
+            Some(Token::ParentPrefix) => {
+                self.advance();
+                let uid = self.expect_ident("parent id")?;
+                Ok(FilterExpr::Parent(uid))
+            }
             Some(tok) => Err(QueryError {
                 message: format!("unexpected token {:?}", token_name(&tok)),
                 pos: self.pos,
@@ -370,6 +382,7 @@ fn token_name(tok: &Token) -> &'static str {
         Token::StatePrefix => "state:",
         Token::FilePrefix => "file:",
         Token::UidPrefix => "uid:",
+        Token::ParentPrefix => "parent:",
         Token::And => "AND",
         Token::Or => "OR",
         Token::Lparen => "(",
@@ -396,7 +409,57 @@ pub fn parse_query(input: &str) -> Result<FilterExpr, QueryError> {
     parser.parse_expr()
 }
 
+/// What a query needs from the vault beyond the task in hand: `parent:` asks
+/// where a task sits, which its own line cannot answer. Resolved once per query,
+/// before any task is evaluated, so `evaluate` stays a pure check of one task.
+#[derive(Debug, Default)]
+pub struct QueryContext {
+    children: HashMap<String, HashSet<String>>,
+}
+
+impl QueryContext {
+    pub fn resolve(config: &AgendaConfig, expr: &FilterExpr) -> Self {
+        let mut context = QueryContext::default();
+        context.collect(config, expr);
+        context
+    }
+
+    fn collect(&mut self, config: &AgendaConfig, expr: &FilterExpr) {
+        match expr {
+            FilterExpr::Parent(uid) => {
+                if self.children.contains_key(uid) {
+                    return;
+                }
+                let addresses = task_address_by_uid(config, uid)
+                    .map(|address| task_get_direct_children(config, &address))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|child| child.id)
+                    .collect();
+                self.children.insert(uid.clone(), addresses);
+            }
+            FilterExpr::And(left, right) | FilterExpr::Or(left, right) => {
+                self.collect(config, left);
+                self.collect(config, right);
+            }
+            FilterExpr::Not(inner) => self.collect(config, inner),
+            _ => {}
+        }
+    }
+
+    fn is_child_of(&self, uid: &str, task: &Task) -> bool {
+        self.children
+            .get(uid)
+            .is_some_and(|addresses| addresses.contains(&task.id))
+    }
+}
+
+/// Evaluates with no vault behind it: a `parent:` term matches nothing.
 pub fn evaluate(expr: &FilterExpr, task: &Task) -> bool {
+    evaluate_in(expr, task, &QueryContext::default())
+}
+
+pub fn evaluate_in(expr: &FilterExpr, task: &Task, context: &QueryContext) -> bool {
     match expr {
         FilterExpr::Tag(value) => task.tags.contains(value),
         FilterExpr::Property(key, Some(value)) => task
@@ -415,16 +478,25 @@ pub fn evaluate(expr: &FilterExpr, task: &Task) -> bool {
         FilterExpr::State(state) => task.state == *state,
         FilterExpr::File(path) => task_filename_get(&task.id) == *path,
         FilterExpr::Uid(uid) => task.uid.as_deref() == Some(uid.as_str()),
-        FilterExpr::And(left, right) => evaluate(left, task) && evaluate(right, task),
-        FilterExpr::Or(left, right) => evaluate(left, task) || evaluate(right, task),
-        FilterExpr::Not(inner) => !evaluate(inner, task),
+        FilterExpr::Parent(uid) => context.is_child_of(uid, task),
+        FilterExpr::And(left, right) => {
+            evaluate_in(left, task, context) && evaluate_in(right, task, context)
+        }
+        FilterExpr::Or(left, right) => {
+            evaluate_in(left, task, context) || evaluate_in(right, task, context)
+        }
+        FilterExpr::Not(inner) => !evaluate_in(inner, task, context),
     }
 }
 
 pub fn filter_tasks(expr: &FilterExpr, tasks: &[Task]) -> Vec<Task> {
+    filter_tasks_in(expr, tasks, &QueryContext::default())
+}
+
+pub fn filter_tasks_in(expr: &FilterExpr, tasks: &[Task], context: &QueryContext) -> Vec<Task> {
     tasks
         .iter()
-        .filter(|t| evaluate(expr, t))
+        .filter(|t| evaluate_in(expr, t, context))
         .cloned()
         .collect()
 }
@@ -458,7 +530,7 @@ pub fn analyze_query(expr: &FilterExpr) -> GrepStrategy {
         FilterExpr::Property(key, value) => GrepStrategy::Property {
             property: property_filter(key, value),
         },
-        FilterExpr::Title(_) | FilterExpr::File(_) => GrepStrategy::All,
+        FilterExpr::Title(_) | FilterExpr::File(_) | FilterExpr::Parent(_) => GrepStrategy::All,
         FilterExpr::Uid(uid) => GrepStrategy::Property {
             property: format!("id={}", uid),
         },
@@ -584,6 +656,17 @@ pub fn strategy_regex(strategy: &GrepStrategy, all_states: &[String]) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_parse_parent() {
+        assert_eq!(
+            super::parse_query("parent:12 OR tag:x").unwrap(),
+            super::FilterExpr::Or(
+                Box::new(super::FilterExpr::Parent("12".to_string())),
+                Box::new(super::FilterExpr::Tag("x".to_string())),
+            )
+        );
+    }
+
     use super::*;
     use std::collections::HashSet;
 

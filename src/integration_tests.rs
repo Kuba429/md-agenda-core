@@ -373,6 +373,57 @@ mod query_uid {
 }
 
 #[cfg(test)]
+mod query_parent {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::query::{QueryContext, analyze_query, filter_tasks_in, parse_query};
+    use crate::repository::MarkdownTaskRepository;
+
+    fn titles(query: &str) -> Vec<String> {
+        let config = AgendaConfig::new(vault_path("query-parent"));
+        let expr = parse_query(query).unwrap();
+        let context = QueryContext::resolve(&config, &expr);
+        let tasks = MarkdownTaskRepository::new(config)
+            .load_tasks_for_query(&analyze_query(&expr), false)
+            .unwrap();
+        let mut titles: Vec<String> = filter_tasks_in(&expr, &tasks, &context)
+            .into_iter()
+            .map(|task| task.title)
+            .collect();
+        titles.sort();
+        titles
+    }
+
+    #[test]
+    fn answers_only_direct_children() {
+        assert_eq!(titles("parent:1"), vec!["plant", "weed"]);
+    }
+
+    #[test]
+    fn sits_inside_an_or() {
+        assert_eq!(
+            titles("parent:1 OR tag:garden"),
+            vec!["paint", "plant", "weed"]
+        );
+    }
+
+    #[test]
+    fn narrows_with_and() {
+        assert_eq!(titles("parent:1 AND -state:DONE"), vec!["weed"]);
+    }
+
+    #[test]
+    fn negates() {
+        assert!(titles("-parent:1 AND state:DONE").is_empty());
+    }
+
+    #[test]
+    fn an_id_nothing_wears_answers_nothing() {
+        assert!(titles("parent:9").is_empty());
+    }
+}
+
+#[cfg(test)]
 mod query_grep_strategy {
     use super::scenarios::*;
     use crate::config::AgendaConfig;

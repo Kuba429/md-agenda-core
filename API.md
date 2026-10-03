@@ -208,6 +208,7 @@ The `--query` flag accepts composable filter expressions with `AND`, `OR`, and `
 | `-state:DONE` | State is NOT DONE |
 | `uid:7` | The task wearing `@id(7)`. `uid:7 OR uid:a` is how many tasks are fetched by id in one request |
 | `file:notes/daily.md` | The task's line is in that file — the vault-relative path its id carries, matched whole |
+| `parent:7` | The tasks directly under the task wearing `@id(7)` — not grandchildren, the same set `children` answers. A term like any other: `parent:7 OR tag:garden`, `-parent:7`. By `@id` only, since a query is stored and an address moves |
 
 Use `AND`/`OR` and parentheses `()` for composition:
 

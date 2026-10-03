@@ -86,3 +86,17 @@ impl TaskRepository for MarkdownTaskRepository {
         self.load_all_tasks(false)
     }
 }
+
+/// The task wearing this durable id, resolved like `get --task-id` once found.
+///
+/// A whole-vault scan, deliberately: a `@id(...)` can be anywhere, and the point
+/// of asking by id rather than by address is that the caller does *not* know
+/// where the task is any more.
+pub fn task_address_by_uid(config: &AgendaConfig, wanted: &str) -> Option<String> {
+    MarkdownTaskRepository::new(config.clone())
+        .load_all_tasks(false)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|task| task.uid.as_deref() == Some(wanted))
+        .map(|task| task.id)
+}
