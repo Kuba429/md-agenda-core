@@ -22,12 +22,6 @@ learning goes to `LOG.md`.
 
 ## Planned
 
-- #TODO `dir-move --from <dir> --to <dir>`: move or rename a folder and rewrite every link into
-  it @effort(medium) @priority(B)
-    - The web sidebar (2026-10-04) moves files by drag and rename through `file-move`; a folder
-      is refused today. It wants the same dry run `file-move` has, so the confirmation can list
-      the edits. Afterwards: `dir-delete` for an empty folder only.
-
 - #TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
     - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
       `task_filename_get`/`task_line_get`. It is an *address*, not an identity: inserting a line

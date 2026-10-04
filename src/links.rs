@@ -71,11 +71,11 @@ enum Target<'a> {
 
 /// What a link is resolved against: the vault's notes, and whether a path
 /// holds a file. A move is asked about before it happens, so a lookup can also
-/// answer for the vault as it will be once `from` is at `to`.
+/// answer for the vault as it will be once each `from` is at its `to`.
 pub(crate) struct Lookup<'a> {
     config: &'a AgendaConfig,
     files: Vec<String>,
-    moved: Option<(&'a str, &'a str)>,
+    moved: &'a [(String, String)],
 }
 
 impl<'a> Lookup<'a> {
@@ -83,25 +83,28 @@ impl<'a> Lookup<'a> {
         Lookup {
             config,
             files: config.source.list_files(),
-            moved: None,
+            moved: &[],
         }
     }
 
-    pub(crate) fn after_move(config: &'a AgendaConfig, from: &'a str, to: &'a str) -> Self {
+    pub(crate) fn after_moves(config: &'a AgendaConfig, moved: &'a [(String, String)]) -> Self {
         let mut files: Vec<String> = config
             .source
             .list_files()
             .into_iter()
-            .filter(|file| file != from)
+            .filter(|file| !moved.iter().any(|(from, _)| from == file))
             .collect();
-        if to.ends_with(".md") {
-            files.push(to.to_string());
-            files.sort();
-        }
+        files.extend(
+            moved
+                .iter()
+                .filter(|(_, to)| to.ends_with(".md"))
+                .map(|(_, to)| to.clone()),
+        );
+        files.sort();
         Lookup {
             config,
             files,
-            moved: Some((from, to)),
+            moved,
         }
     }
 
@@ -110,13 +113,11 @@ impl<'a> Lookup<'a> {
     }
 
     fn exists(&self, path: &str) -> bool {
-        if let Some((from, to)) = self.moved {
-            if path == to {
-                return true;
-            }
-            if path == from {
-                return false;
-            }
+        if self.moved.iter().any(|(_, to)| to == path) {
+            return true;
+        }
+        if self.moved.iter().any(|(from, _)| from == path) {
+            return false;
         }
         self.files.iter().any(|file| file == path) || self.config.source.contains(path)
     }

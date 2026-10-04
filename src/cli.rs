@@ -4,7 +4,7 @@ use crate::bullet::{
 use crate::bullet_search::search_bullets;
 use crate::config::AgendaConfig;
 use crate::date::resolve_date;
-use crate::file_move::file_move;
+use crate::file_move::{dir_move, file_move};
 use crate::files::{
     Swap, content_sha256, file_content_delete, file_content_ensure, file_content_get,
     file_content_put_bytes, file_content_read_bytes, file_content_set, file_content_swap,
@@ -225,6 +225,18 @@ pub enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Moves one vault folder, everything in it, and rewrites every link that
+    /// landed on a file in it. A file, a missing folder, a taken `--to` and a
+    /// `--to` inside `--from` are refused.
+    DirMove {
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        /// Answer the link edits without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// What deleting a file would break: the files and bullets linking to it,
     /// and the lines elsewhere showing one of its bullets.
     FileReferences {
@@ -365,6 +377,7 @@ fn command_writes(command: &Commands) -> bool {
             | Commands::FileSet { .. }
             | Commands::FileDelete { .. }
             | Commands::FileMove { .. }
+            | Commands::DirMove { .. }
             | Commands::Index { .. }
             | Commands::BulletSet { .. }
             | Commands::BulletAdd { .. }
@@ -1160,6 +1173,12 @@ pub fn get_output() -> CliOutput {
         } => handle_file_set(&config, path, content.as_deref(), expect_sha256.as_deref()),
         Commands::FileDelete { path } => handle_file_delete(&config, path),
         Commands::FileMove { from, to, dry_run } => match file_move(&config, from, to, *dry_run) {
+            Ok(edits) => {
+                json!({"code": 200, "from": from, "to": to, "dryRun": dry_run, "edits": edits})
+            }
+            Err(e) => json!({"code": 400, "error": e}),
+        },
+        Commands::DirMove { from, to, dry_run } => match dir_move(&config, from, to, *dry_run) {
             Ok(edits) => {
                 json!({"code": 200, "from": from, "to": to, "dryRun": dry_run, "edits": edits})
             }

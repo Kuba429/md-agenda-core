@@ -3996,7 +3996,7 @@ mod bullet_backlinks_scenario {
 mod file_move_scenario {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::file_move::file_move;
+    use crate::file_move::{dir_move, file_move};
     use std::path::Path;
     use tempfile::TempDir;
 
@@ -4092,6 +4092,56 @@ mod file_move_scenario {
             "- the plan links out to [index](../index.md) and [[plan]] and [[notes/plan|itself]]\n\
              - and [a sibling](sibling.md)\n"
         );
+    }
+
+    #[test]
+    fn moving_a_folder_moves_everything_in_it_and_the_links_into_it() {
+        let (dir, config) = copy();
+        std::fs::write(dir.path().join("notes/photo.png"), [0u8, 159, 146]).unwrap();
+
+        let edits = dir_move(&config, "notes", "archive/notes", false).unwrap();
+
+        assert!(!dir.path().join("notes").exists());
+        assert_eq!(
+            std::fs::read(dir.path().join("archive/notes/photo.png")).unwrap(),
+            vec![0u8, 159, 146]
+        );
+        assert_eq!(
+            bullets(&dir, "index.md"),
+            vec![
+                "- see [[plan]], [[plan|the plan]] and [[notes/plan#goals]]",
+                "- embedded ![[plan]] and [plan](archive/notes/plan.md#goals) and [bare](archive/notes/plan)",
+                "- `[[plan]]` in code stays, [[topic]] is a topic, ![[id:3]] is a portal",
+            ]
+        );
+        assert_eq!(
+            read(&dir, "archive/notes/plan.md"),
+            "- the plan links out to [index](../../index.md) and [[topic]] and [[plan|itself]]\n\
+             - and [a sibling](sibling.md)\n"
+        );
+        assert_eq!(
+            read(&dir, "archive/notes/sibling.md"),
+            "- a sibling linking [back](plan.md)\n"
+        );
+        assert!(edits.iter().all(|edit| !edit.file.starts_with("notes/")));
+    }
+
+    #[test]
+    fn a_folder_dry_run_writes_nothing_and_a_bad_folder_move_is_refused() {
+        let (dir, config) = copy();
+        let before = read(&dir, "index.md");
+
+        let edits = dir_move(&config, "notes", "archive/notes", true).unwrap();
+        assert!(!edits.is_empty());
+        assert!(dir.path().join("notes/plan.md").exists());
+        assert_eq!(read(&dir, "index.md"), before);
+
+        assert!(dir_move(&config, "notes", "notes/inner", false).is_err());
+        assert!(dir_move(&config, "notes", "topic.md", false).is_err());
+        assert!(dir_move(&config, "topic.md", "elsewhere", false).is_err());
+        assert!(dir_move(&config, "missing", "elsewhere", false).is_err());
+        assert!(dir_move(&config, "notes", "../outside", false).is_err());
+        assert!(dir.path().join("notes/plan.md").exists());
     }
 
     #[test]

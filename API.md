@@ -757,10 +757,29 @@ included.
 and `from`/`to` as the whole link. `--dry-run` answers them and writes
 nothing — what a client asks before "Rename and update 7 links in 4 files?".
 
-Refused with a 400: a folder (a folder is not moved in one call), a missing
+Refused with a 400: a folder (`dir-move` moves one), a missing
 `--from`, a `--to` that exists, and a path leaving the vault. The new file is
 written before any link points at it and the old one is removed last, so a
 failure part-way leaves the content in both places, never in neither.
+
+## `dir-move` — Move or rename a folder, and the links into it
+
+```bash
+agenda-core dir-move --from notes --to archive/notes --dry-run
+# {"code":200,"from":"notes","to":"archive/notes","dryRun":true,"edits":[
+#   {"file":"index.md","line":8,"from":"[plan](notes/plan.md#goals)","to":"[plan](archive/notes/plan.md#goals)"},
+#   {"file":"archive/notes/plan.md","line":1,"from":"[index](../index.md)","to":"[index](../../index.md)"}]}
+```
+
+`file-move` for every file in the folder at once: every file of every kind and
+every folder under it moves, and the links are rewritten by the same rule, as if
+each file had been moved to its place under `--to` — links between two files
+that moved together are left alone, since they still land. `edits` has the same
+shape. The folder is renamed in one step before any link is rewritten, so a
+failure part-way leaves links stale, never content lost.
+
+Refused with a 400: a file, a missing `--from`, a `--to` that exists, a `--to`
+inside `--from`, and a path leaving the vault.
 
 ## `file-references` — What deleting a file would break
 

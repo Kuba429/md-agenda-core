@@ -65,10 +65,11 @@ pub fn file_move(
         return Err(format!("{to} already exists"));
     }
 
-    let planned = plan(config, &from, &to);
+    let moves = [(from.clone(), to.clone())];
+    let planned = plan(config, &moves);
     let edits = planned
         .iter()
-        .flat_map(|file| described(config, &from, &to, file))
+        .flat_map(|file| described(config, &moves, file))
         .collect();
     if dry_run {
         return Ok(edits);
@@ -92,13 +93,89 @@ pub fn file_move(
     Ok(edits)
 }
 
-fn plan(config: &AgendaConfig, from: &str, to: &str) -> Vec<FileEdits> {
+/// Moves the folder `from` to `to` — every file in it, of every kind, and every
+/// folder under it — and rewrites the links the way `file_move` does, as one
+/// move of each file in it. The folder is renamed in one step before any link
+/// is rewritten, so a failure part-way leaves links stale, never content lost.
+pub fn dir_move(
+    config: &AgendaConfig,
+    from: &str,
+    to: &str,
+    dry_run: bool,
+) -> Result<Vec<LinkEdit>, String> {
+    let from_full = resolve_vault_path(config, from)?;
+    let to_full = resolve_vault_path(config, to)?;
+    let from = clean(from);
+    let to = clean(to);
+    if !from_full.is_dir() || from.is_empty() {
+        return Err(format!("No folder at {from}"));
+    }
+    if to.is_empty() || from == to || to_full.exists() {
+        return Err(format!("{to} already exists"));
+    }
+    if to.starts_with(&format!("{from}/")) {
+        return Err(format!("{from} cannot move inside itself"));
+    }
+
+    let moves: Vec<(String, String)> = files_under(&from_full, &from)
+        .into_iter()
+        .map(|file| {
+            let moved = format!("{to}{}", &file[from.len()..]);
+            (file, moved)
+        })
+        .collect();
+    let planned = plan(config, &moves);
+    let edits = planned
+        .iter()
+        .flat_map(|file| described(config, &moves, file))
+        .collect();
+    if dry_run {
+        return Ok(edits);
+    }
+
+    if let Some(parent) = to_full.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Cannot make {to}: {e}"))?;
+    }
+    fs::rename(&from_full, &to_full).map_err(|e| format!("Cannot move {from}: {e}"))?;
+
+    for file in &planned {
+        let lives_at = where_it_lives(&file.file, &moves);
+        let full = config.vault_dir.join(lives_at);
+        let content = fs::read(&full).map_err(|e| format!("Cannot read {lives_at}: {e}"))?;
+        write_atomic(&full, &applied(&content, &file.lines))
+            .map_err(|e| format!("Cannot write {lives_at}: {e}"))?;
+    }
+    Ok(edits)
+}
+
+/// Every file under `dir`, as vault paths starting with `prefix`; links are
+/// not followed, the way the vault is walked everywhere else.
+fn files_under(dir: &Path, prefix: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = format!("{prefix}/{}", entry.file_name().to_string_lossy());
+        if kind.is_dir() {
+            found.extend(files_under(&entry.path(), &path));
+        } else if kind.is_file() {
+            found.push(path);
+        }
+    }
+    found
+}
+
+fn plan(config: &AgendaConfig, moves: &[(String, String)]) -> Vec<FileEdits> {
     let before = Lookup::of(config);
-    let after = Lookup::after_move(config, from, to);
+    let after = Lookup::after_moves(config, moves);
     let mut planned = Vec::new();
 
     for file in before.files() {
-        let lives_at = where_it_lives(file, from, to);
+        let lives_at = where_it_lives(file, moves);
         let lines = config.source.read_lines(file).unwrap_or_default();
         let code = code_lines(&lines);
         let mut edits = BTreeMap::new();
@@ -112,9 +189,9 @@ fn plan(config: &AgendaConfig, from: &str, to: &str) -> Vec<FileEdits> {
                 let Some(landed) = link.resolve(&before, file) else {
                     continue;
                 };
-                let wanted = match landed.to == from {
-                    true => to.to_string(),
-                    false => landed.to,
+                let wanted = match moves.iter().find(|(from, _)| *from == landed.to) {
+                    Some((_, to)) => to.clone(),
+                    None => landed.to,
                 };
                 let lands = link.resolve(&after, lives_at).map(|now| now.to);
                 if lands.as_deref() == Some(wanted.as_str()) {
@@ -142,14 +219,15 @@ fn plan(config: &AgendaConfig, from: &str, to: &str) -> Vec<FileEdits> {
     planned
 }
 
-fn where_it_lives<'a>(file: &'a str, from: &str, to: &'a str) -> &'a str {
-    match file == from {
-        true => to,
-        false => file,
+/// Where `file` is once the moves are made.
+fn where_it_lives<'a>(file: &'a str, moves: &'a [(String, String)]) -> &'a str {
+    match moves.iter().find(|(from, _)| from == file) {
+        Some((_, to)) => to,
+        None => file,
     }
 }
 
-fn described(config: &AgendaConfig, from: &str, to: &str, file: &FileEdits) -> Vec<LinkEdit> {
+fn described(config: &AgendaConfig, moves: &[(String, String)], file: &FileEdits) -> Vec<LinkEdit> {
     let lines = config.source.read_lines(&file.file).unwrap_or_default();
     let mut described = Vec::new();
     for (&index, replacements) in &file.lines {
@@ -162,7 +240,7 @@ fn described(config: &AgendaConfig, from: &str, to: &str, file: &FileEdits) -> V
             let start = link.name.start - link.whole.start;
             let end = link.name.end - link.whole.start;
             described.push(LinkEdit {
-                file: where_it_lives(&file.file, from, to).to_string(),
+                file: where_it_lives(&file.file, moves).to_string(),
                 line: index + 1,
                 from: whole.to_string(),
                 to: format!("{}{}{}", &whole[..start], replacement.text, &whole[end..]),
