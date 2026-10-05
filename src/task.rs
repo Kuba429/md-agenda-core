@@ -17,15 +17,8 @@ pub static IS_ONLY_META_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)\s*)+$").unwrap());
 pub static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 
-/// The state tag on a line, if it has one — the first tag the vault's
-/// vocabulary recognises.
-///
-/// `config.states` is the vocabulary (see `config.rs`) and this is the only
-/// thing that decides. It used to be "every letter is uppercase", which is a
-/// different question with different answers: `#TODOLIST` counted as a state,
-/// and on a line carrying more than one uppercase tag the *last* one won — so
-/// `- thing #TODO #URGENT` reported its state as `URGENT` and lost the `TODO`
-/// from its tags as well.
+/// The first tag `config.states` recognises; never "any uppercase tag", which
+/// made `#TODOLIST` a state.
 pub fn state_tag(config: &AgendaConfig, line: &str) -> Option<String> {
     TAG_RE
         .find_iter(line)
@@ -37,13 +30,6 @@ pub fn is_false(v: &bool) -> bool {
     !v
 }
 
-/// The property a task's durable identity is written as, `@id(...)`.
-///
-/// A task's address is `path:line`, which changes the moment a line is inserted
-/// above it — fine for reaching a task *now*, useless for saying that this task
-/// and that one are the same task in two versions of a file. This is the second
-/// thing, written into the line so it survives every edit, every reorder and a
-/// move between files, and it is written **only** by `agenda-core index`.
 pub const ID_PROPERTY: &str = "id";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -57,11 +43,8 @@ pub struct Task {
     pub parent: Option<String>,
     pub children: Vec<Task>,
     pub properties: IndexMap<String, String>,
-    /// The task's durable identity, when it has been indexed. Hoisted out of
-    /// `properties` rather than left in it: as a property it would render as a
-    /// chip in every client, need hiding in each of them separately, and be
-    /// wiped by `--remove-properties`. As a field it is invisible by default and
-    /// nothing has to remember it exists.
+    /// Not in `properties`: there every client would draw it as a chip and
+    /// `--remove-properties` would wipe it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub uid: Option<String>,
     #[serde(skip_serializing_if = "is_false", default)]
@@ -73,10 +56,7 @@ impl Task {
         let mut state_taken = false;
         TAG_RE.find_iter(&self.raw).for_each(|i| {
             let tag = (i.as_str())[1..].to_string();
-            // The *first* recognised state is the line's state. A second one is
-            // an ordinary tag: a line cannot be in two states, and silently
-            // letting the last one win is what made `#TODO #URGENT` an URGENT
-            // task with no TODO anywhere.
+            // The first recognised state wins; a second is an ordinary tag.
             if !state_taken && config.is_valid_state(&tag) {
                 state_taken = true;
                 self.state = tag;
@@ -149,7 +129,6 @@ pub fn line_strip(line: &str) -> String {
     HEADING_RE.replace(line, "").to_string()
 }
 
-/// Whether the line carries a state the vault recognises — whether it is a task.
 pub fn has_state(config: &AgendaConfig, line: &str) -> bool {
     state_tag(config, line).is_some()
 }
@@ -165,8 +144,6 @@ pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
     resolve_task_tree(config, task_id)
 }
 
-/// The task at `address`, or None when the line there is not one: a plain
-/// bullet, a line inside code, or an address past the file or outside the vault.
 pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
     let file = TaskFileRef::load(config, address).ok()?;
     let line = file.task_line();
@@ -254,15 +231,10 @@ pub fn compute_line_indent(line: &str) -> usize {
     indent
 }
 
-/// Index one past the last line of the body that starts at `body_start`
-/// (0-based, the line after the task line).
-///
-/// A blank line does not end a body — a body may be paragraphed — but only if
-/// indented content follows it. Trailing blank lines belong to the file, not
-/// the task, so they are excluded. A line inside a fenced code block is content
-/// whatever its indent: a snippet pasted flush left is still the task's. Both
-/// the reader (`parse_task_body`) and the writer (`task_set_fields`) must agree
-/// on this or a `--body` write would leave orphaned lines behind.
+/// Exclusive end of the body starting at 0-based `body_start`. Trailing blank
+/// lines belong to the file; fenced code is the task's whatever its indent.
+/// The reader and `task_set_fields` must both use this, or a `--body` write
+/// leaves orphaned lines behind.
 pub fn body_end(file_lines: &[String], body_start: usize, task_indent: usize) -> usize {
     let code = code_lines(file_lines);
     let mut end = body_start;
@@ -301,11 +273,7 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
     dedent_lines(&file_lines[line_nr..end], &code[line_nr..end])
 }
 
-/// The lines with their shared indentation taken off, joined with newlines.
-///
-/// Blank lines carry no indent, and code can sit flush left: neither may drag
-/// the dedent down to zero. The one rule for turning a run of file lines into
-/// a body a client can parse, shared by a task's body and a bullet's subtree.
+/// Blank lines and flush-left code must not drag the dedent down to zero.
 pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
     if raw_lines.is_empty() {
         return String::new();
@@ -499,10 +467,6 @@ pub fn task_line_get(task_id: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// The file a task lives in, loaded and validated: the single entry point for
-/// "resolve this `filename:line` id to its file". Every function that reads or
-/// mutates a task's file goes through this instead of re-deriving the path and
-/// re-checking bounds itself.
 struct TaskFileRef {
     filename: String,
     full_path: PathBuf,
@@ -528,11 +492,8 @@ impl TaskFileRef {
         })
     }
 
-    /// Loads a task to write to, refusing an address that no longer holds one.
-    ///
-    /// An address is `path:line`, and a line inserted above a task moves it. A
-    /// client holding the old address would otherwise write onto whatever sits
-    /// there now — a plain bullet took a whole task body as its own subtree.
+    /// Refuses an address that no longer holds a task: a stale address once
+    /// gave a plain bullet a whole task body as its subtree.
     fn load_task(config: &AgendaConfig, task_id: &str) -> Result<TaskFileRef, String> {
         let file = TaskFileRef::load(config, task_id)?;
         if !has_state(config, file.task_line()) {
@@ -554,13 +515,8 @@ impl TaskFileRef {
     }
 }
 
-/// Renders a task back into its markdown line: bullet, state, title, the
-/// identity when there is one, then properties (sorted by key for deterministic
-/// output), then tags.
-///
-/// `uid` is written back first and separately because it is not in
-/// `properties` — a rewrite that forgot it would silently strip a task's
-/// identity, which is worse than never having given it one.
+/// `uid` is not in `properties`; a rewrite that forgot it would strip the
+/// task's identity.
 fn task_line_render<'a>(
     bullet: &str,
     state: &str,
@@ -664,12 +620,8 @@ fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usiz
     lines.len()
 }
 
-/// The absolute indent a new subtask under the parent at `parent_idx` should
-/// take. Follows the file's own convention first: if the parent already has a
-/// child bullet, the new subtask matches its indentation rather than imposing a
-/// fixed step. `config.subtask_indent` is the fallback used only when the parent
-/// has no child to copy — so existing vaults keep their layout and a vault that
-/// indents subtasks its own way is honoured without a config change.
+/// Copies an existing child's indent; `config.subtask_indent` only when there
+/// is none.
 pub(crate) fn child_indent(
     lines: &[String],
     parent_idx: usize,
@@ -713,11 +665,6 @@ fn is_line_heading(line: &str) -> bool {
     line.trim_start().starts_with("# ")
 }
 
-// fn is_task_line(line: &str) -> bool {
-//     TAG_RE.is_match(line)
-// }
-
-/// The task on `task_id`'s line, or None when the id points past the file.
 pub fn task_get_from_lines(
     config: &AgendaConfig,
     task_id: &str,
@@ -735,13 +682,7 @@ pub fn tasks_get(config: &AgendaConfig) -> Vec<Task> {
     repo.load_tasks().unwrap_or_default()
 }
 
-/// How one criterion orders two tasks.
-///
-/// `state` compares the state as written. `tag:<name>` puts the tasks carrying
-/// that tag first, which is how a "these come first" list is expressed without a
-/// second sort flag. Anything else is a property name, compared as text — with a
-/// bare date treated as the end of its day, so `2026-01-01` sorts after
-/// `2026-01-01T09:00` rather than before it.
+/// `state`, `tag:<name>` (carriers first), or a property name compared as text.
 fn compare_by(criterion: &str, a: &Task, b: &Task) -> std::cmp::Ordering {
     if criterion == "state" {
         return a.state.cmp(&b.state);
@@ -763,8 +704,7 @@ fn compare_by(criterion: &str, a: &Task, b: &Task) -> std::cmp::Ordering {
     }
 }
 
-/// A property value as it sorts. A date with no time of day is pushed to the end
-/// of its day, so "sometime on the 1st" comes after "09:00 on the 1st".
+/// A bare date sorts as the end of its day, after "09:00 on the 1st".
 fn sortable_value(value: &str) -> String {
     if value.contains('-') && !value.contains('T') {
         return format!("{}TZZ:ZZ", value);
@@ -772,10 +712,7 @@ fn sortable_value(value: &str) -> String {
     value.to_string()
 }
 
-/// Sorts tasks by `criteria`, or by the vault's own default when none is given.
-///
-/// Criteria are read left to right: the first that separates two tasks decides,
-/// and tasks no criterion separates keep the order they arrived in.
+/// Stable: tasks no criterion separates keep the order they arrived in.
 pub fn tasks_sort(config: &AgendaConfig, tasks: &mut [Task], criteria: &[String]) {
     let criteria = if criteria.is_empty() {
         &config.sort[..]
@@ -809,13 +746,7 @@ pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> Result<Stri
     Ok(line.to_string())
 }
 
-/// What a `set` writes, named rather than positional.
-///
-/// Every field is optional in its own way — `None` means "leave it alone", and
-/// the two `clear_*` flags mean "empty it", which is a different instruction
-/// from writing an empty list. As a run of positional `Option<&str>` arguments
-/// these were indistinguishable at a call site: seven of them in a row, and
-/// adding one meant touching every caller to add another `None`.
+/// `None` leaves a field alone; a `clear_*` flag empties it.
 #[derive(Default, Clone, Copy)]
 pub struct TaskFields<'a> {
     pub title: Option<&'a str>,
@@ -828,9 +759,6 @@ pub struct TaskFields<'a> {
 }
 
 impl TaskFields<'_> {
-    /// Whether anything at all was asked for. A `set` naming no field has
-    /// nothing to do, and one naming a field *and* a whole line is ambiguous —
-    /// both are refused by the caller, which needs to ask this to tell them apart.
     pub fn any_set(&self) -> bool {
         self.title.is_some()
             || self.state.is_some()
@@ -950,8 +878,6 @@ pub fn task_set_fields(
 }
 
 pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Result<(), String> {
-    // Same rule as `task_capture`: a task made in an indexed vault is born with
-    // an identity, and a vault with no ids stays that way until an index pass.
     let line_to_insert = match crate::index::mint_id(config) {
         Some(uid) => format!(
             "* #{} {} @{}({})",
@@ -984,10 +910,7 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
     }
 }
 
-/// The line with its state tag swapped for `new_state`, matched as a whole tag.
-///
-/// Replacing the *substring* `#TODO` rewrites a `#TODOLIST` tag as `#DONELIST`,
-/// which is a silent edit to the user's own words.
+/// Matched as a whole tag: a substring match turns `#TODOLIST` into `#DONELIST`.
 fn line_with_state(config: &AgendaConfig, line: &str, new_state: &str) -> String {
     let existing = TAG_RE
         .find_iter(line)
@@ -1044,7 +967,6 @@ pub fn task_change_property(
         .map_err(|e| e.to_string())?;
 
     if let Some(val) = value {
-        // if property exists -> replace its value; otherwise append it
         if prop_re.is_match(&new_content) {
             new_content = prop_re
                 .replace_all(&new_content, format!("@{}({})", key, val))
@@ -1055,7 +977,6 @@ pub fn task_change_property(
             new_content.push_str(&format!(" @{}({})", key, val));
         }
     } else {
-        // remove the property if value is None
         new_content = prop_re.replace_all(&new_content, "").to_string();
         new_content = new_content.replace("  ", " ").trim_end().to_string();
     }
@@ -1082,10 +1003,6 @@ pub fn task_capture(
         None => config.default_state.clone(),
     };
 
-    // Born with an identity, when the vault already has them: a task created
-    // between two index passes is otherwise unpairable in a diff until someone
-    // runs one. `mint_id` answers `None` for a vault that has never been indexed
-    // — see its doc for why a capture must not be what starts writing ids.
     let uid = crate::index::mint_id(config);
     let task_line = task_line_render(
         "*",
@@ -1117,10 +1034,7 @@ fn capture_as_subtask(
         }
     })?;
 
-    // Any bullet, not only a task. A client's destination is a path of plain
-    // bullets — a year, a day, an hour — and the task goes under the last of them;
-    // where it lands is the same question either way. A line that is no bullet at
-    // all is still refused: there is nothing there to be under.
+    // Any bullet, not only a task: a destination is a path of plain bullets.
     if !is_line_bullet(file.task_line()) {
         return Err(format!("Target is not a bullet: {}", parent_id));
     }
@@ -1159,13 +1073,10 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// A config over the default vocabulary, for the parsing tests.
     fn test_config() -> AgendaConfig {
         AgendaConfig::new(PathBuf::from("."))
     }
 
-    /// The vocabulary decides, not the shape of the word. An uppercase tag the
-    /// config does not list is a tag.
     #[test]
     fn test_state_tag_is_the_configured_vocabulary() {
         let config = test_config();
@@ -1180,7 +1091,6 @@ mod tests {
         assert_eq!(state_tag(&config, "- a #task"), None);
     }
 
-    /// The bug this replaced: `#TODOLIST` is a tag, not the `TODO` state.
     #[test]
     fn test_a_state_is_a_whole_tag() {
         let config = test_config();
@@ -1192,8 +1102,6 @@ mod tests {
         assert_eq!(task.tags, vec!["TODOLIST"]);
     }
 
-    /// The first recognised state wins, and a second uppercase tag stays a tag —
-    /// the last one used to win and take the real state with it.
     #[test]
     fn test_a_second_uppercase_tag_is_still_a_tag() {
         let config = test_config();
@@ -1455,7 +1363,6 @@ mod tests {
         assert_ne!(task1, task3);
     }
 
-    /// A task, as little of one as a sort test needs.
     fn sortable(title: &str, state: &str, tags: &[&str], properties: &[(&str, &str)]) -> Task {
         let mut props = IndexMap::new();
         for (key, value) in properties {
@@ -1480,7 +1387,6 @@ mod tests {
         tasks.iter().map(|t| t.title.as_str()).collect()
     }
 
-    /// `tag:<name>` is how "these come first" is said without a second flag.
     #[test]
     fn test_tasks_sort_by_tag_puts_carriers_first() {
         let mut tasks = vec![
@@ -1494,7 +1400,6 @@ mod tests {
         assert_eq!(titles(&tasks), vec!["batched", "plain", "other"]);
     }
 
-    /// A tag nobody carries separates nothing, so the order arrived in stands.
     #[test]
     fn test_tasks_sort_by_an_absent_tag_changes_nothing() {
         let mut tasks = vec![
@@ -1522,14 +1427,11 @@ mod tests {
         assert_eq!(titles(&tasks), vec!["batched", "plain"]);
     }
 
-    /// The built-in default, so a vault that says nothing keeps the order it had.
     #[test]
     fn test_the_default_criteria_are_scheduled_then_priority() {
         assert_eq!(test_config().sort, vec!["scheduled", "priority"]);
     }
 
-    /// A bare date is the *end* of its day, so a task with a time that day comes
-    /// first rather than being pushed behind "sometime on the 1st".
     #[test]
     fn test_a_bare_date_sorts_after_a_timed_one_on_the_same_day() {
         let mut tasks = vec![
