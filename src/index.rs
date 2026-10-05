@@ -1,26 +1,6 @@
-//! Giving every task a durable identity.
-//!
-//! A task's address is `path:line`. Insert one line at the top of a file and
-//! every address below it changes, so an address answers "reach this task now"
-//! and cannot answer "is this the same task as that one" — which is the question
-//! any comparison of two versions of a vault has to ask first.
-//!
-//! So a task carries an `@id(...)`, written into its line. Two things write one,
-//! and never a read: reads run concurrently and must not write, and a vault that
-//! gains ids as a side effect of being looked at is a vault whose history is
-//! full of edits nobody made.
-//!
-//! - `index_vault` — the pass over the whole vault, which renumbers from the
-//!   smallest free id and reissues duplicates.
-//! - `mint_id` — one id for one task being created, so a captured task is
-//!   identifiable straight away rather than at the next pass. It answers `None`
-//!   for a vault that has **no** ids at all: a vault whose owner has never asked
-//!   to be indexed does not start growing identities because they typed a task
-//!   (D2).
-//!
-//! Running it twice changes nothing, which is what makes it safe to offer as a
-//! button. Two lines carrying the same id — the normal result of copying a task
-//! line — are not the same task, so every repeat after the first is reissued.
+//! A `path:line` address moves when a line above it is inserted, so a task
+//! carries an `@id(...)` to stay recognisable across versions. Only
+//! `index_vault`, `mint_id` and `index_task` write one, never a read.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -31,38 +11,24 @@ use crate::config::AgendaConfig;
 use crate::fs_utils::file_lines_write;
 use crate::task::{ID_PROPERTY, Task, has_state, is_line_bullet};
 
-/// How much an index pass changed.
 #[derive(Debug, Default, PartialEq)]
 pub struct IndexReport {
-    /// Tasks that had no id and were given one.
     pub written: usize,
-    /// Tasks whose id was already in use by an earlier task, and was replaced.
+    /// Ids already worn by an earlier task, replaced.
     pub reassigned: usize,
-    /// Every task seen.
     pub tasks: usize,
-    /// Files rewritten.
     pub files: usize,
 }
 
 impl IndexReport {
-    /// Whether anything about the vault changed. The caller commits on this and
-    /// nothing else — an index that found nothing to do must not produce a
-    /// commit, or the history fills with empty save points.
+    /// The caller commits on this alone, so a no-op index makes no empty commit.
     pub fn changed(&self) -> bool {
         self.written > 0 || self.reassigned > 0
     }
 }
 
-/// Where the last id handed out for a vault is remembered between runs.
-///
-/// A **hint, never the truth.** The authority is the vault itself: every id in
-/// it is collected before anything is handed out, and a candidate that is taken
-/// is skipped. Losing this file, or running against a vault it knows nothing
-/// about, costs a slower first allocation and nothing else.
-///
-/// Keyed by the vault's path so two vaults do not push each other's numbering
-/// up, and kept in the temp directory because it is a cache: it must never be
-/// something a user has to back up, sync or reason about.
+/// A hint, never the truth: every id in the vault is read before one is handed
+/// out. Kept in the temp directory so no user ever has to back it up.
 fn sequence_cache_path(vault_dir: &Path) -> PathBuf {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -72,8 +38,6 @@ fn sequence_cache_path(vault_dir: &Path) -> PathBuf {
     std::env::temp_dir().join(format!("agenda-core-ids-{:016x}", hasher.finish()))
 }
 
-/// Read by the incremental path (`mint_id`). An index pass deliberately ignores
-/// this file and deletes it.
 fn read_last_id(path: &Path) -> u64 {
     std::fs::read_to_string(path)
         .ok()
@@ -81,29 +45,20 @@ fn read_last_id(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Best-effort: a cache that cannot be written costs the next run one scan
-/// upward, which is not a reason to fail an index that already succeeded.
 fn write_last_id(path: &Path, last: u64) {
     let _ = std::fs::write(path, last.to_string());
 }
 
-/// Thrown away at the start of an index pass. An index rebuilds the numbering
-/// from the vault itself, so a remembered high-water mark would only stop it
-/// filling the gaps it is there to fill — and a pass that dies half way through
-/// must not leave a number behind that the next one would trust.
+/// An index pass rebuilds the numbering from the vault; a remembered mark would
+/// stop it filling gaps.
 fn forget_last_id(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// The digits an id is written in: `1`-`9` then `a`-`z`, and **no zero**.
-///
-/// Thirty-five symbols with no zero makes this bijective numeration: every
-/// number has exactly one spelling and no spelling has a leading zero to lose,
-/// so `9` is followed by `a`, `z` by `11`, and there is never an `id(01)` that
-/// might or might not be `id(1)`.
+/// No zero: bijective numeration, so every number has exactly one spelling and
+/// there is never an `id(01)` that might be `id(1)`.
 const ID_DIGITS: &[u8] = b"123456789abcdefghijklmnopqrstuvwxyz";
 
-/// The `n`th id, counting from 1.
 fn encode_id(mut n: u64) -> String {
     let base = ID_DIGITS.len() as u64;
     let mut out = Vec::new();
@@ -118,9 +73,7 @@ fn encode_id(mut n: u64) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// Which number an id spells, or `None` for one this alphabet cannot express —
-/// a hand-written word, or an id from a build that numbered differently. Such an
-/// id is still **taken**; it just cannot say where the sequence has got to.
+/// `None` for an id this alphabet cannot spell, which is still taken.
 fn decode_id(id: &str) -> Option<u64> {
     if id.is_empty() {
         return None;
@@ -134,44 +87,21 @@ fn decode_id(id: &str) -> Option<u64> {
     Some(value)
 }
 
-/// Hands out the next free id in the sequence.
-///
-/// Ids count upward rather than being random, so they stay short and are the
-/// same shape everywhere. Two rules make that safe:
-///
-/// - **A number already in the vault is skipped**, however it got there — a
-///   hand-typed id, a copied line, or a vault indexed by a build that numbered
-///   differently. `taken` holds every id found in the *whole* vault before the
-///   first one is handed out, which is why indexing reads everything first: a
-///   candidate must be checked against ids further down the vault, not only
-///   against the ones already passed.
-/// - **An index pass starts from the smallest free number.** `1` if `1` is free,
-///   then upward, skipping whatever is taken — so the numbering stays dense and
-///   a vault of forty tasks does not carry four-character ids because of tasks
-///   that were deleted years ago. The cost is deliberate and worth naming: a
-///   number freed by a deleted task can be handed to a different task, so two
-///   *commits* either side of an index can disagree about which task an id
-///   names. Within one diff (stored version against working tree) that only
-///   bites when the reuse happened in between.
+/// `taken` holds every id in the whole vault, so a candidate is checked against
+/// ids further down too. Filling gaps keeps ids short, at a known cost: a number
+/// freed by a deleted task can name a different task in commits either side of
+/// an index.
 struct IdSequence {
     next: u64,
     taken: HashSet<String>,
 }
 
 impl IdSequence {
-    /// From the smallest free number upward — what an index pass uses. Gaps in
-    /// the numbering are filled rather than stepped over.
     fn from_start(taken: HashSet<String>) -> Self {
         IdSequence { next: 1, taken }
     }
 
-    /// Continuing past everything already handed out — for adding one task to a
-    /// vault that is already indexed, where re-deriving the whole numbering
-    /// would be absurd and the remembered high-water mark is the point.
-    ///
-    /// Used by `mint_id`, which is what a capture calls: it must never hand out
-    /// a number an index pass already gave to something, so it starts above
-    /// everything rather than in a gap the pass left on purpose.
+    /// Starts above everything, never in a gap an index pass left on purpose.
     fn resuming(taken: HashSet<String>, cached_last: u64) -> Self {
         let highest = taken
             .iter()
@@ -184,9 +114,6 @@ impl IdSequence {
         }
     }
 
-    /// The highest number anything in the vault now spells — what an index pass
-    /// leaves in the cache, so an incremental add starts above everything rather
-    /// than walking into a gap the index deliberately left alone.
     fn high_water(&self) -> u64 {
         self.taken
             .iter()
@@ -205,21 +132,13 @@ impl IdSequence {
         }
     }
 
-    /// The last id handed out. What the *incremental* path leaves in the cache;
-    /// an index pass leaves `high_water` instead, which is about the whole vault
-    /// rather than about one allocation.
     fn last(&self) -> u64 {
         self.next.saturating_sub(1)
     }
 }
 
-/// Every id the vault currently wears — on any bullet, task or not.
-///
-/// Read in full, always: a candidate must be checked against ids *below* the
-/// task being written as well as above it, and the cache is a hint that a
-/// hand-edit can already have overtaken. A plain bullet can carry an id too
-/// (a portal source), and one the pass did not count is one it would hand out
-/// a second time.
+/// Plain bullets too (a portal source): an id the pass did not count is one it
+/// would hand out twice.
 fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
     let mut taken = HashSet::new();
     for filename in config.source.list_files() {
@@ -239,21 +158,8 @@ fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
     taken
 }
 
-/// One id for one task about to be written, or `None` when this vault should not
-/// be given ids at all yet.
-///
-/// **`None` for a vault with no ids in it** (D2). Indexing rewrites every file
-/// and is offered behind a confirmation for exactly that reason; a capture must
-/// not be the thing that quietly starts writing identities into notes whose
-/// owner never asked. Once a vault has been indexed even once, every task made
-/// afterwards gets one, which is the case that matters — a diff can then pair a
-/// task created since the last commit.
-///
-/// The number lands **above** everything the vault already spells, rather than
-/// in a gap: gaps belong to the index pass, which fills them deliberately after
-/// reading everything. A collision is still possible in principle — a hand-typed
-/// id further down could equal the candidate — so the whole vault's ids are read
-/// first and taken ones are skipped.
+/// `None` for a vault with no ids (D2): a capture must not start writing ids
+/// into notes whose owner never asked for an index.
 pub fn mint_id(config: &AgendaConfig) -> Option<String> {
     if !config.source.is_writable() {
         return None;
@@ -271,15 +177,12 @@ pub fn mint_id(config: &AgendaConfig) -> Option<String> {
     Some(fresh)
 }
 
-/// Whether a line is a task line — a bullet carrying a state the vault knows.
 fn is_task_line(config: &AgendaConfig, line: &str) -> bool {
     is_line_bullet(line) && has_state(config, line)
 }
 
-/// Rewrites a task line with the given identity, leaving everything else on it
-/// alone. Deliberately a text edit rather than a re-render: re-rendering would
-/// also reorder properties and normalise spacing on every task in the vault,
-/// turning an index pass into a reformat of the user's notes.
+/// A text edit, not a re-render: re-rendering would reformat every task an
+/// index pass touches.
 pub(crate) fn line_with_id(line: &str, uid: &str) -> String {
     let stamp = format!("@{}({})", ID_PROPERTY, uid);
     let existing = format!("@{}(", ID_PROPERTY);
@@ -293,26 +196,17 @@ pub(crate) fn line_with_id(line: &str, uid: &str) -> String {
     format!("{}{}{}", &line[..start], stamp, &line[start + end + 1..])
 }
 
-/// What giving one bullet an id came to.
 pub struct TaskIndexReport {
-    /// The id the bullet now wears — the one it already had, or the fresh one.
     pub uid: String,
-    /// Whether anything was written. False when the bullet already had an id.
     pub written: bool,
-    /// Where the bullet was found, as `path:line`.
     pub address: String,
-    /// The line reached, indent and marker stripped — what a client checks
-    /// against the bullet it *meant* before trusting the id.
+    /// A client checks this against the bullet it meant before trusting the id.
     pub text: String,
 }
 
-/// Where a walk to a bullet starts.
 pub enum IndexRoot {
-    /// A `path:line` address — the bullet itself, or the root of a path.
     Address(String),
-    /// The bullet wearing this id, wherever it is.
     Uid(String),
-    /// A vault file's top level; needs a path.
     File(String),
 }
 
@@ -331,23 +225,8 @@ impl IndexTarget {
     }
 }
 
-/// Gives **one** bullet an id, and writes one line of one file.
-///
-/// The whole-vault pass is the right answer to "make this vault comparable"; it
-/// is an absurd answer to "I want to record an hour against this task", or "I
-/// want to point at this bullet from another note" — which is what asking for
-/// it there amounted to: rewriting every file in the vault, and asking
-/// permission first.
-///
-/// Any bullet line, task or not: a portal's source is whatever the user was
-/// looking at. The id is the smallest free one, exactly as a pass would hand
-/// out: the vault is read to see what is taken, and only the target line is
-/// rewritten. A bullet that already has an id is left alone and answers with
-/// it, so calling this twice is the same as calling it once.
-///
-/// Unlike `mint_id`, this **does** give the first id in a vault that has none:
-/// it is not a side effect of typing a task, it is somebody asking for this
-/// bullet to be identifiable.
+/// Unlike `mint_id`, gives the first id in a vault that has none: somebody
+/// asked for this bullet to be identifiable.
 pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskIndexReport, String> {
     if !config.source.is_writable() {
         return Err("the vault cannot be written to".to_string());
@@ -399,8 +278,6 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
         });
     }
 
-    // The vault is the authority for what is taken, the same as in a pass —
-    // the cache is only a hint about where to start looking.
     let cache = sequence_cache_path(&config.vault_dir);
     let mut sequence = IdSequence::from_start(taken_ids(config));
     let fresh = sequence.allocate();
@@ -411,7 +288,6 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
     file_lines_write(path.to_string_lossy().as_ref(), &lines)
         .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
 
-    // Kept as a hint for the incremental path, exactly as a pass leaves it.
     write_last_id(&cache, sequence.high_water());
 
     Ok(TaskIndexReport {
@@ -422,7 +298,6 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
     })
 }
 
-/// `path/to/file.md:12` split into its two halves.
 fn split_address(address: &str) -> Result<(String, usize), String> {
     let (path, line) = address
         .rsplit_once(':')
@@ -433,18 +308,12 @@ fn split_address(address: &str) -> Result<(String, usize), String> {
     Ok((path.to_string(), number))
 }
 
-/// Walks the vault, giving every task an id and reissuing duplicates.
-///
-/// Files are visited in sorted order and lines top to bottom, so which of two
-/// tasks sharing an id keeps it is the same answer every run: the first one.
+/// Of two bullets sharing an id, the first in sorted file order keeps it.
 pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
     if !config.source.is_writable() {
         return Err("the vault cannot be written to".to_string());
     }
 
-    // Read once, keep the lines: the whole vault has to be known before the
-    // first id is handed out, or a sequential candidate could be given to one
-    // task while an existing task further down already wears it.
     let mut files: Vec<(String, Vec<String>)> = Vec::new();
     for filename in config.source.list_files() {
         if let Some(lines) = config.source.read_lines(&filename) {
@@ -454,10 +323,6 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
 
     let mut report = IndexReport::default();
     let mut taken: HashSet<String> = HashSet::new();
-    // Which task lines must be rewritten, as (file index, line index). A line
-    // is here because it has no id, or because a task above it already had the
-    // same one — the first claim keeps it, so the answer never depends on the
-    // order files happen to be read in.
     let mut needs_id: Vec<(usize, usize)> = Vec::new();
 
     for (file_index, (_, lines)) in files.iter().enumerate() {
@@ -471,10 +336,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
                 report.tasks += 1;
             }
 
-            // A plain bullet is a source of identity too: a duplicate on one is
-            // reissued exactly as on a task, but a plain bullet *without* an id
-            // is left alone — stamping every note in the vault is not what a
-            // pass means.
+            // A plain bullet's duplicate is reissued; one without an id is left alone.
             match Task::from_string(config, line, "").uid {
                 Some(uid) if taken.insert(uid.clone()) => continue,
                 Some(_) => report.reassigned += 1,
@@ -489,8 +351,6 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
         return Ok(report);
     }
 
-    // The vault is the only authority for an index pass: the cache goes first,
-    // so the numbering is rebuilt from what is actually there.
     let cache = sequence_cache_path(&config.vault_dir);
     forget_last_id(&cache);
     let mut sequence = IdSequence::from_start(taken);
@@ -531,8 +391,6 @@ mod tests {
         );
     }
 
-    /// Reissuing replaces in place, so a duplicate does not also move the id to
-    /// the end of the line and produce a second kind of diff.
     #[test]
     fn an_existing_id_is_replaced_where_it_stands() {
         assert_eq!(
@@ -541,8 +399,6 @@ mod tests {
         );
     }
 
-    /// Everything else on the line is text, not something to re-render: an
-    /// index pass must not reorder properties or restyle the user's notes.
     #[test]
     fn nothing_else_on_the_line_is_touched() {
         let line = "    + Odd   spacing #TODO @z(1) @a(2) #tag";
@@ -553,7 +409,6 @@ mod tests {
         );
     }
 
-    /// Ids count upward, so they stay short and read the same everywhere.
     #[test]
     fn ids_are_handed_out_in_order() {
         let mut sequence = IdSequence::from_start(HashSet::new());
@@ -563,8 +418,6 @@ mod tests {
         assert_eq!(sequence.allocate(), "3");
     }
 
-    /// Digits run out at 9 and letters carry on from there; `z` is the last
-    /// single character, and the next id is two characters, not `10`.
     #[test]
     fn the_alphabet_runs_one_to_nine_then_a_to_z() {
         let cases = [
@@ -586,8 +439,6 @@ mod tests {
         }
     }
 
-    /// Every id spells exactly one number, which is what lets the sequence
-    /// resume from whatever the vault already holds.
     #[test]
     fn an_id_reads_back_as_the_number_it_spells() {
         for n in 1..2000u64 {
@@ -595,8 +446,6 @@ mod tests {
         }
     }
 
-    /// No zero in the alphabet, so there is no second spelling of a number and
-    /// nothing to strip: `01` is not an id at all.
     #[test]
     fn an_id_this_alphabet_cannot_spell_is_not_a_number() {
         assert_eq!(decode_id("01"), None);
@@ -604,9 +453,6 @@ mod tests {
         assert_eq!(decode_id(""), None);
     }
 
-    /// An index pass starts at the smallest free number and fills the gaps,
-    /// skipping whatever is already worn — so a vault does not grow long ids
-    /// because of tasks that no longer exist.
     #[test]
     fn an_index_pass_fills_the_gaps_from_the_smallest() {
         let taken: HashSet<String> = ["2".to_string(), "3".to_string()].into_iter().collect();
@@ -617,8 +463,6 @@ mod tests {
         assert_eq!(sequence.allocate(), "5");
     }
 
-    /// The cache belongs to the incremental path: adding one task to an indexed
-    /// vault continues past everything rather than re-deriving the numbering.
     #[test]
     fn resuming_continues_past_the_remembered_mark() {
         let mut sequence = IdSequence::resuming(HashSet::new(), 40);
@@ -626,8 +470,6 @@ mod tests {
         assert_eq!(sequence.allocate(), encode_id(41));
     }
 
-    /// The cache is a hint. A vault it knows nothing about must still be given
-    /// ids that do not collide with the ones already in it.
     #[test]
     fn the_vault_outranks_a_stale_cache() {
         let taken: HashSet<String> = ["9".to_string()].into_iter().collect();
@@ -637,11 +479,6 @@ mod tests {
         assert_eq!(sequence.allocate(), "a");
     }
 
-    /// Ids that are not numbers at all — hand-written, or from an older build —
-    /// are still respected as taken.
-    /// A hand-written id this alphabet cannot spell still holds its place: it
-    /// cannot say where the sequence has got to, but it must not be handed out
-    /// to somebody else either.
     #[test]
     fn an_unspellable_id_is_still_taken() {
         let taken: HashSet<String> = ["notes-2024".to_string(), "1".to_string()]
@@ -652,9 +489,6 @@ mod tests {
         assert_eq!(sequence.allocate(), "2");
     }
 
-    /// What an index leaves behind is the whole vault's high-water mark, not
-    /// the last number this pass happened to hand out — an incremental add must
-    /// start above everything, not in a gap the index chose to leave.
     #[test]
     fn the_cache_is_left_at_the_vaults_high_water_mark() {
         let taken: HashSet<String> = ["9".to_string()].into_iter().collect();
