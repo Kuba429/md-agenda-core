@@ -46,15 +46,8 @@ pub struct Args {
     pub vault_dir: Option<String>,
 
     /// Read the vault's content from here instead of from a directory: a JSON
-    /// object of vault-relative path → file content.
-    ///
-    /// For content that has no directory — a file's previous version, which
-    /// lives only inside git. **Read-only**: parsing must never create files,
-    /// since many readers run at once for unrelated reasons, so a write command
-    /// given `--input` is refused rather than being pointed somewhere.
-    ///
-    /// Size is not a concern: this is an ordinary argument, and anything past
-    /// the argv limit already travels over `--args-stdin`.
+    /// object of vault-relative path → file content. Read-only: a write command
+    /// given `--input` is refused.
     #[arg(long, allow_hyphen_values = true)]
     pub input: Option<String>,
 }
@@ -325,30 +318,15 @@ pub enum Commands {
     },
     /// Emits the whole effective config — the built-in defaults with the vault's
     /// own `.agenda/config.json` applied over them.
-    ///
-    /// What the run is *actually* using, which is the one question a config file
-    /// that appears to do nothing raises. Touches no tasks.
     Config {},
-    /// Emits the vault's state vocabulary: `{ "states": [...], "done": [...] }`,
-    /// so a client reads the recognised states and which are terminal from here
-    /// instead of hardcoding its own copy.
+    /// Emits the vault's state vocabulary: `{ "states": [...], "done": [...] }`.
     States {},
     /// Gives every task in the vault a durable `@id(...)`, and reissues any id
-    /// two tasks share (the normal result of copying a task line).
+    /// two tasks share. Running it twice changes nothing.
     ///
-    /// The only thing that writes one. Running it twice changes nothing, and
-    /// `written`/`reassigned` both zero means there is nothing to record.
-    ///
-    /// With `--task-id`, it gives **that one task** an id instead: one line of
-    /// one file is written, and the answer is `{ "uid": ..., "written": ... }`.
-    /// A client that needs a task to be identifiable — to record hours against
-    /// it, to point at it from another document — asks for that, not for a pass
-    /// over every file in the vault.
-    ///
-    /// The bullet need not be a task: a portal's source is whatever bullet the
-    /// user was looking at. `--path a.b` walks child indexes down from the root
-    /// (`--task-id`, `--uid`, or a whole `--file`), which is how a client that
-    /// knows a bullet's place in the tree but not its line number names it.
+    /// With a root (`--task-id`, `--uid`, or `--file`), it gives that one bullet
+    /// an id instead, answering `{ "uid": ..., "written": ... }`. `--path a.b`
+    /// walks child indexes down from the root.
     Index {
         #[arg(long)]
         task_id: Option<String>,
@@ -361,10 +339,6 @@ pub enum Commands {
     },
 }
 
-/// Whether a command changes the vault. `--input` is refused for every one of
-/// them: handed-in content has nowhere to be written back to, and silently
-/// writing to the *directory* instead would put the answer somewhere the caller
-/// never named.
 fn command_writes(command: &Commands) -> bool {
     matches!(
         command,
@@ -384,7 +358,6 @@ fn command_writes(command: &Commands) -> bool {
     )
 }
 
-/// The config a run reads through: a directory, or content handed in.
 fn build_config(args: &Args) -> Result<AgendaConfig, String> {
     let Some(input) = &args.input else {
         return AgendaConfig::load(get_vault_dir(args));
@@ -413,11 +386,9 @@ fn get_vault_dir(args: &Args) -> PathBuf {
     }
 }
 
-/// Matches the `key(value)` form of a `--property` argument.
 static PROP_ARG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\w+)\(([^)]+)\)").unwrap());
 
-/// Parses `--property` arguments (`key=value` or `key(value)`) into a map,
-/// silently skipping arguments in neither form.
+/// An argument in neither `key=value` nor `key(value)` form is skipped silently.
 fn parse_property_args(property: &Option<Vec<String>>) -> HashMap<String, String> {
     let Some(props) = property else {
         return HashMap::new();
@@ -435,7 +406,6 @@ fn parse_property_args(property: &Option<Vec<String>>) -> HashMap<String, String
         .collect()
 }
 
-/// The tasks `query` accepts, or all of them when there is no query.
 fn filter_by_query(
     config: &AgendaConfig,
     tasks: Vec<Task>,
@@ -453,8 +423,6 @@ pub(crate) fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
     json!({ "task": task_at(config, id) })
 }
 
-/// The vault's state vocabulary: every state in cycle order, and the subset that
-/// counts as done. A client reads this instead of hardcoding its own copy.
 fn handle_states(config: &AgendaConfig) -> Value {
     let done: Vec<&String> = config
         .states
@@ -464,7 +432,6 @@ fn handle_states(config: &AgendaConfig) -> Value {
     json!({ "states": config.states, "done": done })
 }
 
-/// The effective config: the defaults, with the vault's own file applied.
 fn handle_config(config: &AgendaConfig) -> Value {
     json!({
         "code": 200,
@@ -481,9 +448,6 @@ fn handle_config(config: &AgendaConfig) -> Value {
     })
 }
 
-/// Answers with what the pass changed, not with a message: the caller decides
-/// whether to record it, and "nothing changed" is the answer that stops a
-/// commit from being made for no reason.
 fn handle_index(config: &AgendaConfig) -> Value {
     match index_vault(config) {
         Ok(report) => json!({
@@ -497,7 +461,6 @@ fn handle_index(config: &AgendaConfig) -> Value {
     }
 }
 
-/// One bullet's id, minted if it had none.
 fn handle_index_target(config: &AgendaConfig, target: &IndexTarget) -> Value {
     match index_task(config, target) {
         Ok(report) => json!({
@@ -511,8 +474,6 @@ fn handle_index_target(config: &AgendaConfig, target: &IndexTarget) -> Value {
     }
 }
 
-/// Which bullet an `index` invocation names, or why it names none. Exactly one
-/// root may be given; a path needs one.
 fn index_target(
     task_id: &Option<String>,
     uid: &Option<String>,
@@ -547,7 +508,6 @@ fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
     json!({ "task": task })
 }
 
-/// One task, named exactly one way.
 pub(crate) fn handle_task(
     config: &AgendaConfig,
     task_id: Option<&str>,
@@ -563,8 +523,7 @@ pub(crate) fn handle_task(
     }
 }
 
-/// A flag the command cannot run without, refused as JSON rather than by clap —
-/// clap's refusal is an exit 2 with nothing on stdout.
+/// Refused as JSON, not by clap: clap's refusal is an exit 2 with empty stdout.
 fn required<'a>(flag: &str, value: &'a Option<String>) -> Result<&'a str, Value> {
     value
         .as_deref()
@@ -587,7 +546,6 @@ fn handle_get_parent_children(
     }
 }
 
-/// Sorts by what the request asked for, or by the vault's default.
 fn sort_or_default(config: &AgendaConfig, tasks: &mut [Task], sort: &Option<Vec<String>>) {
     tasks_sort(config, tasks, sort.as_deref().unwrap_or(&[]));
 }
@@ -617,7 +575,6 @@ pub(crate) fn handle_get_filtered_tasks(
 ) -> Value {
     let repo = MarkdownTaskRepository::new(config.clone());
 
-    // Parse the query up front so a bad query fails before any file IO.
     let query_expr = match query.as_ref().map(|q| parse_query(q)) {
         Some(Ok(expr)) => Some(expr),
         Some(Err(e)) => return json!({"code": 400, "error": e.to_string()}),
@@ -651,8 +608,6 @@ pub(crate) fn handle_get_filtered_tasks(
     json!(tasks)
 }
 
-/// The address a write lands on: the one given, or the one the task wearing
-/// `uid` has now. Both, or neither, is a refusal.
 fn target_address(
     config: &AgendaConfig,
     id: Option<&str>,
@@ -705,12 +660,8 @@ pub(crate) fn handle_set(
         return json!({"code": 400, "error": "Either --line or at least one field argument (--title, --state, --property, --tag, --body) is required."});
     }
 
-    // Re-read the written task rather than returning the one just built in
-    // memory, exactly as `change` does. `task_set_fields` knows the line it
-    // wrote and nothing else, so its task carries an empty body and no
-    // children — a client that caches the answer would take that as "this task
-    // has no subtasks" and stop being able to act on the ones it is showing.
-    // One task shape for every command that returns a task.
+    // Re-read: `task_set_fields`'s task has no body or children, and a client
+    // caching it would think the task has no subtasks.
     match task_set_fields(config, id, fields) {
         Ok(_) => {
             json!({"code": 200, "message": "task updated", "task": task_get_by_id(config, id)})
@@ -938,17 +889,14 @@ fn handle_file_bytes(config: &AgendaConfig, path: &str) -> CliOutput {
     }
 }
 
-/// A `date` that does not resolve answers `"date": null` rather than erroring:
-/// the caller's fallback is to keep what the user typed, which is an outcome,
-/// not a failure.
+/// An unresolved date is `"date": null`, not an error: the caller keeps what
+/// the user typed.
 fn handle_date(expr: &str) -> Value {
     json!({"code": 200, "input": expr, "date": resolve_date(expr)})
 }
 
-/// What the CLI writes out. Almost every command answers with a JSON `Value`;
-/// the binary file verbs are the exceptions — `FileBytes` streams raw bytes and
-/// a read failure has to exit nonzero (no JSON envelope for a client to read),
-/// so those two carry `Bytes`/`Error` instead.
+/// A binary read failure has no JSON envelope for a client to read, so it must
+/// exit nonzero.
 pub enum CliOutput {
     Json(Value),
     Bytes(Vec<u8>),
@@ -959,11 +907,6 @@ pub enum CliOutput {
 /// stdin instead of argv.
 pub const ARGS_STDIN_FLAG: &str = "--args-stdin";
 
-/// Decodes the JSON array a caller writes to stdin under [`ARGS_STDIN_FLAG`].
-///
-/// Kept separate from the reading so the decoding rule can be tested without a
-/// process: what counts as a usable argument list, and what the caller is told
-/// when it is not one.
 pub fn args_from_json(raw: &str) -> Result<Vec<String>, String> {
     let parsed: Value = serde_json::from_str(raw)
         .map_err(|e| format!("{ARGS_STDIN_FLAG}: stdin is not valid JSON: {e}"))?;
@@ -982,17 +925,9 @@ pub fn args_from_json(raw: &str) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-/// The arguments this run was given: argv normally, a JSON array on stdin when
-/// the caller asked for that.
-///
-/// Stdin exists as a route because argv does not stretch: the kernel caps a
-/// single argument at ~128 KB (`MAX_ARG_STRLEN`), and a task body is ordinary
-/// user text that can exceed it. Passing it as an argument fails at the OS
-/// boundary, before any code here runs, with an error nobody can act on.
-///
-/// `file-put` is refused deliberately: it already reads its bytes from stdin,
-/// and stdin cannot carry both. Saying so beats consuming the bytes as
-/// arguments and hanging.
+/// Stdin exists because the kernel caps one argument at ~128 KB
+/// (`MAX_ARG_STRLEN`) and a task body can exceed it. `file-put` is refused:
+/// it already reads its bytes from stdin.
 fn read_args() -> Result<Args, String> {
     let argv: Vec<String> = std::env::args().collect();
 
@@ -1219,8 +1154,6 @@ mod args_stdin_tests {
         assert_eq!(args, vec!["set", "--id", "a.md:1", "--body", "- hi"]);
     }
 
-    /// The whole point: an argument may hold anything a user can type, because
-    /// nothing between here and the caller is trying to tokenize it.
     #[test]
     fn test_args_from_json_keeps_quotes_backslashes_and_newlines() {
         let args =
