@@ -5,88 +5,43 @@ use serde::Deserialize;
 
 use crate::source::VaultSource;
 
-/// Where a vault's own settings live, if it has any.
 pub const CONFIG_PATH: &str = ".agenda/config.json";
 
-/// The vault's `config.json`, as written.
-///
-/// Every field is optional and falls back to the built-in default, so a file
-/// naming one key is a legal config and a vault with no file at all behaves
-/// exactly as it did before there was one. Unknown keys are **refused** rather
-/// than ignored: a misspelled key that silently does nothing is the failure mode
-/// a config file exists to avoid.
+/// Unknown keys are refused: a misspelled key that silently does nothing is the
+/// failure a config file exists to avoid.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ConfigFile {
-    /// Every state the vault recognises, in cycle order.
     states: Option<Vec<String>>,
-    /// The subset of `states` that mean finished.
     done_states: Option<Vec<String>>,
-    /// The state a newly created task is given.
     default_state: Option<String>,
-    /// Vault-relative file `add` appends top-level tasks to.
     default_file: Option<String>,
-    /// Vault-relative file `capture` targets when given no `--target`.
     capture_file: Option<String>,
-    /// What `get` sorts by when no `--sort` is given.
     sort: Option<Vec<String>>,
-    /// Indent width a task body is rendered at.
     tab_width: Option<u8>,
-    /// Fallback indent step for a new subtask whose parent has no child to copy.
     subtask_indent: Option<u8>,
-    /// How `search-bullets` behaves.
     search: Option<SearchFile>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct SearchFile {
-    /// The fewest letters, over every word, a query must have before it is run.
     min_length: Option<usize>,
 }
 
-/// All knobs the library reads at runtime. Everything that used to be a magic
-/// literal scattered through the modules (default file, capture target,
-/// indentation widths, initial state) lives here, so behavior is tuned by
-/// constructing a different config — not by editing call sites.
 #[derive(Debug, Clone)]
 pub struct AgendaConfig {
     pub vault_dir: PathBuf,
-    /// Where content is read from. `Dir(vault_dir)` normally; `Memory` when the
-    /// caller handed the content in. Every reader goes through this, so the two
-    /// cannot answer differently about the same text — see `source.rs`.
     pub source: VaultSource,
-    /// File that `task_add` appends top-level tasks to.
     pub default_file: PathBuf,
-    /// File (relative to the vault) that `task_capture` targets when no
-    /// explicit target is given.
     pub capture_file: String,
-    /// State given to newly created tasks.
     pub default_state: String,
-    /// Every state the library recognises, in cycle order (`state_next` /
-    /// `state_prev` walk this list). What counts as a task's state lives here,
-    /// not in a hardcoded const, so a vault with its own workflow states is a
-    /// matter of config, not a code change.
     pub states: Vec<String>,
-    /// The subset of `states` that mean "finished" (`DONE`, `CANCELLED`,
-    /// `ARCHIVED` by default). A client asks `is_done_state` rather than
-    /// hardcoding its own copy of which states are terminal.
     pub done_states: Vec<String>,
-    /// Indent width used when rendering a task body under its task line.
     pub tab_width: u8,
-    /// What `get` sorts by when the caller names no `--sort`. Criteria are read
-    /// left to right, the first that separates two tasks wins — see
-    /// `task::tasks_sort`.
     pub sort: Vec<String>,
-    /// Fallback extra indent a new subtask gets relative to its parent bullet,
-    /// used only when the parent has no existing child bullet to copy. A subtask
-    /// added under a parent that already has children matches their indentation
-    /// (see `task::child_indent`) — the file's own convention wins over this
-    /// default. Body rendering keeps its own `tab_width`; the two are different
-    /// concerns (a new sibling's step vs. how a body is laid out under its task).
+    /// Used only when the parent has no child bullet whose indent can be copied.
     pub subtask_indent: u8,
-    /// The fewest letters a `search-bullets` query needs before anything is read —
-    /// below it the answer is `tooShort`, so early keystrokes cost nothing.
     pub search_min_length: usize,
 }
 
@@ -96,10 +51,7 @@ impl AgendaConfig {
         Self::with_source(vault_dir, source)
     }
 
-    /// A config reading content handed in rather than a directory. `vault_dir`
-    /// is still set (paths in ids stay vault-relative and the states/indent
-    /// knobs are unchanged), but nothing reads from it — and nothing may write,
-    /// which the CLI enforces before a write command ever gets here.
+    /// Nothing may write through this config; the CLI refuses write commands first.
     pub fn from_content(files: BTreeMap<String, String>) -> Self {
         Self::with_source(PathBuf::from("."), VaultSource::Memory(files))
     }
@@ -129,13 +81,7 @@ impl AgendaConfig {
         }
     }
 
-    /// The config a vault-directory run reads through: the built-in defaults,
-    /// with the vault's own `.agenda/config.json` applied over them.
-    ///
-    /// A vault with no file gets the defaults. A file that cannot be read *is*
-    /// an error and not a silent fallback: a config that quietly does nothing is
-    /// indistinguishable from one that is working, and the states it names decide
-    /// what counts as a task at all.
+    /// An unreadable file is an error, never a fallback to the defaults.
     pub fn load(vault_dir: PathBuf) -> Result<AgendaConfig, String> {
         let mut config = Self::new(vault_dir);
         let path = config.vault_dir.join(CONFIG_PATH);
@@ -155,10 +101,7 @@ impl AgendaConfig {
                 ));
             }
             self.states = states;
-            // The default done states are the built-in ones, which a vault with
-            // its own vocabulary need not contain. Anything not in the new list
-            // is unreachable, so it is dropped rather than left to be validated
-            // against a list it was never meant for.
+            // Done states the new vocabulary lacks can never be reached.
             self.done_states.retain(|state| self.states.contains(state));
         }
 
@@ -204,14 +147,11 @@ impl AgendaConfig {
         Ok(())
     }
 
-    /// The state one step forward in the cycle, wrapping at the end. An
-    /// unrecognised state resets to the first — cycling always lands somewhere
-    /// valid.
+    /// An unrecognised state resets to the first.
     pub fn state_next(&self, current: &str) -> String {
         self.state_step(current, 1)
     }
 
-    /// The state one step back in the cycle, wrapping at the start.
     pub fn state_prev(&self, current: &str) -> String {
         self.state_step(current, -1)
     }
@@ -230,12 +170,10 @@ impl AgendaConfig {
         }
     }
 
-    /// Whether `state` is one this config recognises at all.
     pub fn is_valid_state(&self, state: &str) -> bool {
         self.states.iter().any(|s| s == state)
     }
 
-    /// Whether `state` is a terminal ("done") state.
     pub fn is_done_state(&self, state: &str) -> bool {
         self.done_states.iter().any(|s| s == state)
     }
@@ -249,7 +187,6 @@ impl AgendaConfig {
     }
 }
 
-/// The vault's config file, or None when it has none.
 fn read_config_file(path: &Path) -> Result<Option<ConfigFile>, String> {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
@@ -257,7 +194,6 @@ fn read_config_file(path: &Path) -> Result<Option<ConfigFile>, String> {
         Err(error) => return Err(format!("Cannot read {}: {}", CONFIG_PATH, error)),
     };
 
-    // An empty file is a vault that has one and has not written anything in it.
     if raw.trim().is_empty() {
         return Ok(Some(ConfigFile::default()));
     }
@@ -265,8 +201,6 @@ fn read_config_file(path: &Path) -> Result<Option<ConfigFile>, String> {
     serde_json::from_str(&raw).map_err(|e| format!("{}: {}", CONFIG_PATH, e))
 }
 
-/// A vault-relative path, refused if it could name something outside the vault.
-/// The same rule `files.rs` applies to a path a client asks for.
 fn relative_path(path: &str) -> Result<&str, String> {
     let candidate = Path::new(path);
     if candidate.is_absolute() {
@@ -288,7 +222,6 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    /// A vault with the given `config.json`, or none when `raw` is None.
     fn vault(raw: Option<&str>) -> (TempDir, Result<AgendaConfig, String>) {
         let dir = TempDir::new().unwrap();
         if let Some(raw) = raw {
@@ -314,9 +247,6 @@ mod tests {
         assert_eq!(config.capture_file, "capture.md");
     }
 
-    /// A file naming one key is a legal config: everything it does not mention
-    /// keeps the default, so a vault need not restate the whole vocabulary to
-    /// change where captures land.
     #[test]
     fn an_absent_key_keeps_its_default() {
         let (_dir, loaded) = vault(Some(r#"{ "captureFile": "inbox.md" }"#));
@@ -358,9 +288,6 @@ mod tests {
         assert_eq!(config.state_next("SHIPPED"), "OPEN");
     }
 
-    /// The built-in done states are `DONE`/`CANCELLED`/`ARCHIVED`. A vault that
-    /// names its own vocabulary and *not* its own done states must not be left
-    /// holding three terminal states no task can ever reach.
     #[test]
     fn done_states_that_the_new_vocabulary_dropped_are_forgotten() {
         let (_dir, loaded) = vault(Some(r#"{ "states": ["OPEN", "DONE"] }"#));
@@ -376,15 +303,12 @@ mod tests {
         assert!(error(r#"{ "states": [] }"#).contains("at least one state"));
     }
 
-    /// The same containment rule `files.rs` applies to a path a client asks for.
     #[test]
     fn a_path_leaving_the_vault_is_refused() {
         assert!(error(r#"{ "captureFile": "../escape.md" }"#).contains("may not leave the vault"));
         assert!(error(r#"{ "defaultFile": "/etc/passwd" }"#).contains("must be vault-relative"));
     }
 
-    /// A key that does nothing is indistinguishable from a config that is
-    /// working, which is the whole failure a config file exists to avoid.
     #[test]
     fn a_misspelled_key_is_refused_and_the_real_ones_are_named() {
         let message = error(r#"{ "stats": ["A"] }"#);
@@ -398,8 +322,6 @@ mod tests {
         assert!(error("{not json").contains(CONFIG_PATH));
     }
 
-    /// `--input` hands content in with no directory behind it, so there is no
-    /// file to read and the defaults are the whole answer.
     #[test]
     fn handed_in_content_reads_no_config_file() {
         let config = AgendaConfig::from_content(BTreeMap::new());
