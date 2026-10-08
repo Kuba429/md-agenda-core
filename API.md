@@ -248,7 +248,7 @@ wrapped in `(...)` first, unless it already opens and closes with one — withou
 that, `tag:a OR tag:b AND property:x=1` binds the `AND` to `tag:b` alone.
 
 The clients each pin this with a table of filter → expected query
-(`web/frontend/cypress/component/FilterQuery.spec.ts`,
+(`web/frontend/unit/FilterQuery.test.ts`,
 `nvim/tests/filter_query.lua`), so a change on one side that the other does not
 follow fails a suite rather than being discovered.
 

@@ -189,7 +189,7 @@ holds the mechanical workflow and outranks this file for that.
 ## What the clients share
 
 - **Filter → query is written down in `API.md` and pinned on both sides**
-  (`web/frontend/cypress/component/FilterQuery.spec.ts`, `nvim/tests/filter_query.lua`). They had
+  (`web/frontend/unit/FilterQuery.test.ts`, `nvim/tests/filter_query.lua`). They had
   already drifted, and writing the tables found a real bug: the plugin emitted `property:=high` for
   an empty key. **Two implementations of one grammar are allowed only because a change to one that
   the other does not follow now fails a suite.**
