@@ -70,7 +70,8 @@ because it names modules rather than signatures.
 
 - **A parser must not write.** Reads run concurrently and for unrelated reasons,
   so `--input` hands content in as JSON rather than having a caller write a
-  temporary vault. There is one loader, so the two sources cannot answer
+  temporary vault (and `--overlay` hands in unwritten edits over the directory).
+  There is one loader, so the sources cannot answer
   differently about the same text.
 - **Filtering is two-phase.** A cheap regex pre-filter (`GrepStrategy`) narrows
   which files are read; correctness lives in the in-memory pass that follows. A
