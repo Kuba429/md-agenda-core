@@ -111,13 +111,34 @@ pub fn file_content_swap(
     Ok(Swap::Written)
 }
 
+/// `file_content_set`, but only where no file is: one made meanwhile by
+/// someone else is left as it is.
+pub fn file_content_create(
+    config: &AgendaConfig,
+    path: &str,
+    content: &str,
+) -> Result<Swap, String> {
+    resolve_vault_path(config, path)?;
+    if config.source.contains(path) {
+        return Ok(Swap::MovedOn);
+    }
+    file_content_set(config, path, content)?;
+    Ok(Swap::Written)
+}
+
 /// Replaces the file's content wholesale, creating the file (and parent
-/// directories) when missing. A trailing newline is ensured — vault files are
-/// line-based, and every other writer ends them with one.
+/// directories) when missing.
 pub fn file_content_set(config: &AgendaConfig, path: &str, content: &str) -> Result<(), String> {
+    config.source.write_file(path, &content_as_written(content))
+}
+
+/// What `file_content_set` puts on disk for this content: a trailing newline
+/// is ensured — vault files are line-based, and every other writer ends them
+/// with one.
+pub fn content_as_written(content: &str) -> String {
     let mut data = content.to_string();
     if !data.is_empty() && !data.ends_with('\n') {
         data.push('\n');
     }
-    config.source.write_file(path, &data)
+    data
 }

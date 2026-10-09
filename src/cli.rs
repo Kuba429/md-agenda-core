@@ -6,9 +6,9 @@ use crate::config::AgendaConfig;
 use crate::date::resolve_date;
 use crate::file_move::{dir_move, file_move};
 use crate::files::{
-    Swap, content_sha256, file_content_delete, file_content_ensure, file_content_get,
-    file_content_put_bytes, file_content_read_bytes, file_content_set, file_content_swap,
-    files_list,
+    Swap, content_as_written, content_sha256, file_content_create, file_content_delete,
+    file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
+    file_content_set, file_content_swap, files_list,
 };
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
@@ -261,6 +261,10 @@ pub enum Commands {
         /// that changed since, or is gone, is left alone and answers 409.
         #[arg(long)]
         expect_sha256: Option<String>,
+        /// Write only if there is no file there; one that exists is left alone
+        /// and answers 409.
+        #[arg(long)]
+        expect_absent: bool,
     },
     /// Resolves one bullet — task or not — by its durable id or its address:
     /// where it is, its text, its subtree, and the task on it if it is one.
@@ -935,23 +939,41 @@ fn handle_file_ensure(config: &AgendaConfig, path: &str) -> Value {
     }
 }
 
+/// What a `file-set` may write over.
+pub(crate) enum Expect<'a> {
+    Anything,
+    Sha256(&'a str),
+    Absent,
+}
+
+/// Answers the `sha256` of what was written — the content as it is on disk —
+/// so a client can hold it as its base without reading the file back.
 pub(crate) fn handle_file_set(
     config: &AgendaConfig,
     path: &str,
     content: Option<&str>,
-    expect_sha256: Option<&str>,
+    expect: Expect,
 ) -> Value {
     let content = content.unwrap_or("");
-    let outcome = match expect_sha256 {
-        Some(expected) => file_content_swap(config, path, content, expected),
-        None => file_content_set(config, path, content).map(|()| Swap::Written),
+    let outcome = match expect {
+        Expect::Anything => file_content_set(config, path, content).map(|()| Swap::Written),
+        Expect::Sha256(expected) => file_content_swap(config, path, content, expected),
+        Expect::Absent => file_content_create(config, path, content),
     };
-    match outcome {
-        Ok(Swap::Written) => json!({"code": 200, "message": "file written", "path": path}),
-        Ok(Swap::MovedOn) => {
+    match (outcome, expect) {
+        (Ok(Swap::Written), _) => json!({
+            "code": 200,
+            "message": "file written",
+            "path": path,
+            "sha256": content_sha256(&content_as_written(content)),
+        }),
+        (Ok(Swap::MovedOn), Expect::Absent) => {
+            json!({"code": 409, "error": format!("{} already exists", path)})
+        }
+        (Ok(Swap::MovedOn), _) => {
             json!({"code": 409, "error": format!("{} changed since it was read", path)})
         }
-        Err(e) => json!({"code": 400, "error": e}),
+        (Err(e), _) => json!({"code": 400, "error": e}),
     }
 }
 
@@ -1201,7 +1223,18 @@ pub fn output_for(args: &Args) -> CliOutput {
             path,
             content,
             expect_sha256,
-        } => handle_file_set(&config, path, content.as_deref(), expect_sha256.as_deref()),
+            expect_absent,
+        } => match (expect_sha256.as_deref(), *expect_absent) {
+            (Some(_), true) => json!({
+                "code": 400,
+                "error": "--expect-sha256 and --expect-absent expect two different files; give one",
+            }),
+            (Some(expected), false) => {
+                handle_file_set(&config, path, content.as_deref(), Expect::Sha256(expected))
+            }
+            (None, true) => handle_file_set(&config, path, content.as_deref(), Expect::Absent),
+            (None, false) => handle_file_set(&config, path, content.as_deref(), Expect::Anything),
+        },
         Commands::FileDelete { path } => handle_file_delete(&config, path),
         Commands::FileMove { from, to, dry_run } => match file_move(&config, from, to, *dry_run) {
             Ok(edits) => {

@@ -1625,20 +1625,78 @@ mod files_crud {
 
     #[test]
     fn file_set_with_a_stale_expect_sha256_answers_409() {
-        use crate::cli::handle_file_set;
+        use crate::cli::{Expect, handle_file_set};
         let dir = tempfile::tempdir().unwrap();
         let config = AgendaConfig::new(dir.path().to_path_buf());
         file_content_set(&config, "a.md", "- one").unwrap();
         let stale = content_sha256("- something else\n");
         let fresh = content_sha256("- one\n");
 
-        let refused = handle_file_set(&config, "a.md", Some("- two"), Some(&stale));
+        let refused = handle_file_set(&config, "a.md", Some("- two"), Expect::Sha256(&stale));
         assert_eq!(refused["code"], 409);
         assert_eq!(file_content_get(&config, "a.md").unwrap(), "- one\n");
 
-        let written = handle_file_set(&config, "a.md", Some("- two"), Some(&fresh));
+        let written = handle_file_set(&config, "a.md", Some("- two"), Expect::Sha256(&fresh));
         assert_eq!(written["code"], 200);
         assert_eq!(file_content_get(&config, "a.md").unwrap(), "- two\n");
+    }
+
+    /// The `sha256` answered is the one `file-get` would answer next: of the
+    /// content as it landed, trailing newline added.
+    #[test]
+    fn file_set_answers_the_sha256_of_what_it_wrote() {
+        use crate::cli::{Expect, handle_file_set};
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let written = handle_file_set(&config, "a.md", Some("- two"), Expect::Anything);
+
+        let on_disk = file_content_get(&config, "a.md").unwrap();
+        assert_eq!(written["sha256"], content_sha256(&on_disk));
+        assert_eq!(written["sha256"], content_sha256("- two\n"));
+    }
+
+    #[test]
+    fn file_set_expect_absent_writes_only_where_no_file_is() {
+        use crate::cli::{Expect, handle_file_set};
+        let dir = tempfile::tempdir().unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let created = handle_file_set(&config, "new/a.md", Some("- mine"), Expect::Absent);
+        let refused = handle_file_set(&config, "new/a.md", Some("- again"), Expect::Absent);
+
+        assert_eq!(created["code"], 200);
+        assert_eq!(created["sha256"], content_sha256("- mine\n"));
+        assert_eq!(refused["code"], 409);
+        assert_eq!(file_content_get(&config, "new/a.md").unwrap(), "- mine\n");
+    }
+
+    #[test]
+    fn file_set_refuses_both_expectations_at_once() {
+        use crate::cli::{Args, CliOutput, output_for};
+        use clap::Parser;
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().to_string_lossy().to_string();
+
+        let answer = match output_for(&Args::parse_from([
+            "agenda-core",
+            "--vault-dir",
+            &vault,
+            "file-set",
+            "--path",
+            "a.md",
+            "--content",
+            "- x",
+            "--expect-sha256",
+            "abc",
+            "--expect-absent",
+        ])) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        };
+
+        assert_eq!(answer["code"], 400);
+        assert!(!dir.path().join("a.md").exists());
     }
 
     #[test]
