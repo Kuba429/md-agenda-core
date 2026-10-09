@@ -14,7 +14,8 @@ learning goes to `LOG.md`.
 
 ## Needs Decision
 
-- _(none)_
+Everything waiting on the user, from all three vaults, is gathered under **Waiting on you** in
+`web/frontend/.agent/TODO.md`. Add a question here and list it there too.
 
 ## Needs Review
 
