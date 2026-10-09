@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::source::VaultSource;
+use crate::source::{Overlay, VaultSource};
 
 pub const CONFIG_PATH: &str = ".agenda/config.json";
 
@@ -89,6 +89,18 @@ impl AgendaConfig {
             return Ok(config);
         };
         config.apply(file)?;
+        Ok(config)
+    }
+
+    /// `load`, with some files' content handed in over the directory: what a
+    /// client holds and has not written yet. Writes land in the overlay.
+    pub fn load_with_overlay(
+        vault_dir: PathBuf,
+        files: BTreeMap<String, String>,
+    ) -> Result<AgendaConfig, String> {
+        let mut config = Self::load(vault_dir.clone())?;
+        let overlay = Overlay::new(vault_dir, files)?;
+        config.source = VaultSource::Overlay(std::sync::Arc::new(overlay));
         Ok(config)
     }
 

@@ -14,13 +14,22 @@
 //! side here to get wrong. A write command asked to run against `Memory` is
 //! refused at the CLI boundary before it reaches any of this.
 //!
-//! The point of putting both behind one type is that **there is one loader, not
+//! `Overlay` is the directory with some files' content handed in instead: what
+//! a client holds that it has not written yet. A write lands in the overlay,
+//! never on disk, and the overlay remembers what each file held before, so the
+//! command's answer can say what it *would* have written. A later read in the
+//! same command sees the write — `capture` reads back the task it just made.
+//!
+//! The point of putting them behind one type is that **there is one loader, not
 //! two**. Every reader takes `&AgendaConfig` already, so nothing above this file
-//! knows which source it is reading, and the two cannot drift apart in what they
+//! knows which source it is reading, and they cannot drift apart in what they
 //! report about the same content.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+use serde::Serialize;
 
 use crate::fs_utils::{file_lines_get_result, split_lines_lossy, write_atomic};
 
@@ -30,12 +39,104 @@ pub enum VaultSource {
     Dir(PathBuf),
     /// Content handed in, keyed by vault-relative path. Read-only.
     Memory(BTreeMap<String, String>),
+    /// A directory, with some files' content handed in instead. Shared, so a
+    /// cloned config writes into the same overlay.
+    Overlay(Arc<Overlay>),
+}
+
+#[derive(Debug)]
+pub struct Overlay {
+    dir: PathBuf,
+    files: RwLock<BTreeMap<String, String>>,
+    /// Each file a write reached, with what it held before the first one —
+    /// `None` when it did not exist.
+    before: RwLock<BTreeMap<String, Option<String>>>,
+}
+
+/// A file a command changed in an overlay: what it held, and what it holds now.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FileChange {
+    pub path: String,
+    pub before: Option<String>,
+    pub after: String,
+}
+
+impl Overlay {
+    /// Every path must name a file inside the vault the way the vault names it
+    /// — `notes/a.md`, never `./notes/a.md` — or the overlay and the directory
+    /// would hold one file under two names.
+    pub fn new(dir: PathBuf, files: BTreeMap<String, String>) -> Result<Overlay, String> {
+        for path in files.keys() {
+            inside_vault(path)?;
+            if overlay_key(path) != *path {
+                return Err(format!(
+                    "--overlay paths are written as the vault names them, not {}",
+                    path
+                ));
+            }
+        }
+        Ok(Overlay {
+            dir,
+            files: RwLock::new(files),
+            before: RwLock::new(BTreeMap::new()),
+        })
+    }
+
+    /// The files this command changed, in path order. A file written back
+    /// exactly as it was is not one.
+    pub fn changes(&self) -> Vec<FileChange> {
+        let files = read_lock(&self.files);
+        read_lock(&self.before)
+            .iter()
+            .filter_map(|(path, before)| {
+                let after = files.get(path)?;
+                if before.as_ref() == Some(after) {
+                    return None;
+                }
+                Some(FileChange {
+                    path: path.clone(),
+                    before: before.clone(),
+                    after: after.clone(),
+                })
+            })
+            .collect()
+    }
+
+    fn held(&self, relative: &str) -> Option<String> {
+        read_lock(&self.files).get(&overlay_key(relative)).cloned()
+    }
+
+    fn write(&self, relative: &str, content: &str) -> Result<(), String> {
+        let key = overlay_key(relative);
+        if !read_lock(&self.before).contains_key(&key) {
+            let before = self.current(&key)?;
+            write_lock(&self.before).insert(key.clone(), before);
+        }
+        write_lock(&self.files).insert(key, content.to_string());
+        Ok(())
+    }
+
+    /// What a file holds now, overlay first. A file on disk that is not text is
+    /// refused rather than reported missing: its `before` would claim the
+    /// file did not exist.
+    fn current(&self, key: &str) -> Result<Option<String>, String> {
+        if let Some(held) = self.held(key) {
+            return Ok(Some(held));
+        }
+        let full = self.dir.join(key);
+        if !full.exists() {
+            return Ok(None);
+        }
+        std::fs::read_to_string(&full)
+            .map(Some)
+            .map_err(|e| format!("Cannot read {}: {}", key, e))
+    }
 }
 
 impl VaultSource {
     /// Whether this source can be written to. `Memory` never can.
     pub fn is_writable(&self) -> bool {
-        matches!(self, VaultSource::Dir(_))
+        !matches!(self, VaultSource::Memory(_))
     }
 
     /// A file's lines, or `None` when it is not in the source.
@@ -47,12 +148,14 @@ impl VaultSource {
     /// different sets of ids for the same text.
     pub fn read_lines(&self, relative: &str) -> Option<Vec<String>> {
         match self {
-            VaultSource::Dir(dir) => {
-                file_lines_get_result(dir.join(relative).to_string_lossy().as_ref()).ok()
-            }
+            VaultSource::Dir(dir) => read_lines_from_disk(dir, relative),
             VaultSource::Memory(files) => {
                 files.get(relative).map(|c| split_lines_lossy(c.as_bytes()))
             }
+            VaultSource::Overlay(overlay) => match overlay.held(relative) {
+                Some(content) => Some(split_lines_lossy(content.as_bytes())),
+                None => read_lines_from_disk(&overlay.dir, relative),
+            },
         }
     }
 
@@ -61,6 +164,9 @@ impl VaultSource {
         match self {
             VaultSource::Dir(dir) => std::fs::read_to_string(dir.join(relative)).ok(),
             VaultSource::Memory(files) => files.get(relative).cloned(),
+            VaultSource::Overlay(overlay) => overlay
+                .held(relative)
+                .or_else(|| std::fs::read_to_string(overlay.dir.join(relative)).ok()),
         }
     }
 
@@ -70,16 +176,29 @@ impl VaultSource {
         match self {
             VaultSource::Dir(dir) => dir.join(relative).is_file(),
             VaultSource::Memory(files) => files.contains_key(relative),
+            VaultSource::Overlay(overlay) => {
+                overlay.held(relative).is_some() || overlay.dir.join(relative).is_file()
+            }
+        }
+    }
+
+    /// Whether this path's content was handed in rather than read from disk.
+    pub fn is_overlaid(&self, relative: &str) -> bool {
+        match self {
+            VaultSource::Overlay(overlay) => overlay.held(relative).is_some(),
+            _ => false,
         }
     }
 
     /// Replaces a file's whole content, creating its folder when missing. Every
-    /// write of a vault file's text goes through here.
+    /// write of a vault file's text goes through here; under an overlay it lands
+    /// in the overlay instead of on disk.
     pub fn write_file(&self, relative: &str, content: &str) -> Result<(), String> {
         let path = inside_vault(relative)?;
         match self {
             VaultSource::Dir(dir) => write_to_disk(&dir.join(path), relative, content),
             VaultSource::Memory(_) => Err("the vault cannot be written to".to_string()),
+            VaultSource::Overlay(overlay) => overlay.write(relative, content),
         }
     }
 
@@ -87,16 +206,20 @@ impl VaultSource {
     ///
     /// A `Memory` source lists exactly what it was handed, including paths that
     /// are not markdown: the caller chose them, and inventing an extension rule
-    /// here would silently drop content someone deliberately passed in.
+    /// here would silently drop content someone deliberately passed in. An
+    /// `Overlay` lists the directory's and the overlay's together, so a file
+    /// that exists only in the overlay is there.
     pub fn list_files(&self) -> Vec<String> {
         match self {
-            VaultSource::Dir(dir) => {
-                let mut files = Vec::new();
-                collect_markdown_files(dir, dir, &mut files);
+            VaultSource::Dir(dir) => markdown_files(dir),
+            VaultSource::Memory(files) => files.keys().cloned().collect(),
+            VaultSource::Overlay(overlay) => {
+                let mut files = markdown_files(&overlay.dir);
+                files.extend(read_lock(&overlay.files).keys().cloned());
                 files.sort();
+                files.dedup();
                 files
             }
-            VaultSource::Memory(files) => files.keys().cloned().collect(),
         }
     }
 }
@@ -117,12 +240,46 @@ pub(crate) fn inside_vault(path: &str) -> Result<&Path, String> {
     Ok(relative)
 }
 
+/// The path as the vault names it: `./a.md` and `a.md` are one file.
+fn overlay_key(relative: &str) -> String {
+    Path::new(relative)
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// A poisoned lock means a reader panicked mid-command; the map itself is
+/// still whole, and the command is about to fail anyway.
+fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn read_lines_from_disk(dir: &Path, relative: &str) -> Option<Vec<String>> {
+    file_lines_get_result(dir.join(relative).to_string_lossy().as_ref()).ok()
+}
+
 fn write_to_disk(full: &Path, relative: &str, content: &str) -> Result<(), String> {
     if let Some(parent) = full.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Cannot create {}: {}", relative, e))?;
     }
     write_atomic(full, content.as_bytes()).map_err(|e| format!("Cannot write {}: {}", relative, e))
+}
+
+fn markdown_files(dir: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    collect_markdown_files(dir, dir, &mut files);
+    files.sort();
+    files
 }
 
 fn collect_markdown_files(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
@@ -221,6 +378,160 @@ mod tests {
     #[test]
     fn handed_in_content_refuses_a_write() {
         assert!(memory(&[]).write_file("a.md", "x").is_err());
+    }
+
+    fn overlay(disk: &[(&str, &str)], held: &[(&str, &str)]) -> (tempfile::TempDir, VaultSource) {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, content) in disk {
+            let full = dir.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, content).unwrap();
+        }
+        let files = held
+            .iter()
+            .map(|(p, c)| (p.to_string(), c.to_string()))
+            .collect();
+        let overlay = Overlay::new(dir.path().to_path_buf(), files).unwrap();
+        (dir, VaultSource::Overlay(Arc::new(overlay)))
+    }
+
+    fn changes(source: &VaultSource) -> Vec<FileChange> {
+        match source {
+            VaultSource::Overlay(overlay) => overlay.changes(),
+            _ => panic!("not an overlay"),
+        }
+    }
+
+    #[test]
+    fn an_overlay_reads_what_it_holds_and_the_disk_for_the_rest() {
+        let (_dir, source) = overlay(
+            &[("a.md", "- on disk\n"), ("b.md", "- b on disk\n")],
+            &[("a.md", "- held\n"), ("new.md", "- only held\n")],
+        );
+
+        assert_eq!(source.read_string("a.md").unwrap(), "- held\n");
+        assert_eq!(source.read_string("./a.md").unwrap(), "- held\n");
+        assert_eq!(source.read_lines("b.md").unwrap(), vec!["- b on disk"]);
+        assert_eq!(source.read_lines("new.md").unwrap(), vec!["- only held"]);
+        assert!(source.contains("new.md"));
+        assert!(source.is_overlaid("a.md"));
+        assert!(!source.is_overlaid("b.md"));
+        assert_eq!(source.read_string("missing.md"), None);
+    }
+
+    #[test]
+    fn an_overlay_splits_lines_as_the_filesystem_reader_does() {
+        let cases = [
+            ("", vec![]),
+            ("a", vec!["a"]),
+            ("a\n", vec!["a"]),
+            ("a\nb", vec!["a", "b"]),
+            ("a\r\nb\r\n", vec!["a", "b"]),
+            ("a\n\nb\n", vec!["a", "", "b"]),
+        ];
+
+        for (content, expected) in cases {
+            let (_dir, source) = overlay(&[], &[("f.md", content)]);
+            assert_eq!(
+                source.read_lines("f.md").unwrap(),
+                expected,
+                "input {:?}",
+                content
+            );
+        }
+    }
+
+    #[test]
+    fn an_overlay_lists_the_directory_and_what_it_holds() {
+        let (_dir, source) = overlay(
+            &[("b.md", ""), ("notes/c.md", ""), ("image.png", "")],
+            &[("a.md", ""), ("b.md", "")],
+        );
+
+        assert_eq!(source.list_files(), vec!["a.md", "b.md", "notes/c.md"]);
+    }
+
+    #[test]
+    fn a_write_into_an_overlay_never_reaches_the_disk() {
+        let (dir, source) = overlay(&[("a.md", "- one\n")], &[]);
+
+        source.write_file("a.md", "- two\n").unwrap();
+        source.write_file("sub/new.md", "- new\n").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "- one\n"
+        );
+        assert!(!dir.path().join("sub").exists());
+        assert_eq!(source.read_string("a.md").unwrap(), "- two\n");
+        assert_eq!(source.list_files(), vec!["a.md", "sub/new.md"]);
+    }
+
+    /// `before` is what the file held when the command first touched it —
+    /// the overlay's content when it held one, the disk's otherwise — however
+    /// many writes follow.
+    #[test]
+    fn an_overlay_remembers_what_each_file_held_before_the_first_write() {
+        let (_dir, source) = overlay(
+            &[("disk.md", "- disk\n"), ("held.md", "- stale\n")],
+            &[("held.md", "- held\n")],
+        );
+
+        source.write_file("disk.md", "- first\n").unwrap();
+        source.write_file("./disk.md", "- second\n").unwrap();
+        source.write_file("held.md", "- changed\n").unwrap();
+        source.write_file("new.md", "- new\n").unwrap();
+
+        assert_eq!(
+            changes(&source),
+            vec![
+                FileChange {
+                    path: "disk.md".to_string(),
+                    before: Some("- disk\n".to_string()),
+                    after: "- second\n".to_string(),
+                },
+                FileChange {
+                    path: "held.md".to_string(),
+                    before: Some("- held\n".to_string()),
+                    after: "- changed\n".to_string(),
+                },
+                FileChange {
+                    path: "new.md".to_string(),
+                    before: None,
+                    after: "- new\n".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_written_back_as_it_was_is_not_a_change() {
+        let (_dir, source) = overlay(&[("a.md", "- same\n")], &[]);
+
+        source.write_file("a.md", "- same\n").unwrap();
+
+        assert_eq!(changes(&source), vec![]);
+    }
+
+    #[test]
+    fn a_cloned_source_writes_into_the_same_overlay() {
+        let (_dir, source) = overlay(&[], &[]);
+
+        source.clone().write_file("a.md", "- x\n").unwrap();
+
+        assert_eq!(source.read_string("a.md").unwrap(), "- x\n");
+    }
+
+    #[test]
+    fn an_overlay_path_must_be_inside_the_vault_and_written_plainly() {
+        for path in ["../escape.md", "/tmp/escape.md", "./a.md", "notes//a.md"] {
+            let files = [(path.to_string(), String::new())].into_iter().collect();
+            assert!(
+                Overlay::new(PathBuf::from("/v"), files).is_err(),
+                "{}",
+                path
+            );
+        }
     }
 
     #[test]
