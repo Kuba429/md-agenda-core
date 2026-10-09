@@ -1,6 +1,6 @@
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
-use crate::fs_utils::{file_line_insert, file_lines_get, file_lines_write};
+use crate::fs_utils::lines_content;
 use crate::grep::{TaskAddress, tasks_grep};
 use crate::query::GrepStrategy;
 use crate::repository::TaskRepository;
@@ -9,7 +9,6 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 pub static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
 pub static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
@@ -469,7 +468,6 @@ pub fn task_line_get(task_id: &str) -> usize {
 
 struct TaskFileRef {
     filename: String,
-    full_path: PathBuf,
     /// 1-based line number of the task line inside `lines`.
     line_nr: usize,
     lines: Vec<String>,
@@ -479,14 +477,12 @@ impl TaskFileRef {
     fn load(config: &AgendaConfig, task_id: &str) -> Result<TaskFileRef, String> {
         let filename = task_filename_get(task_id);
         let line_nr = task_line_get(task_id);
-        let full_path = config.vault_dir.join(&filename);
         let lines = config.source.read_lines(&filename).unwrap_or_default();
         if line_nr == 0 || line_nr > lines.len() {
             return Err(format!("Invalid task ID: {}", task_id));
         }
         Ok(TaskFileRef {
             filename,
-            full_path,
             line_nr,
             lines,
         })
@@ -509,9 +505,10 @@ impl TaskFileRef {
         &self.lines[self.line_nr - 1]
     }
 
-    fn write(&self) -> Result<(), String> {
-        file_lines_write(self.full_path.to_string_lossy().as_ref(), &self.lines)
-            .map_err(|e| e.to_string())
+    fn write(&self, config: &AgendaConfig) -> Result<(), String> {
+        config
+            .source
+            .write_file(&self.filename, &lines_content(&self.lines))
     }
 }
 
@@ -742,7 +739,7 @@ pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
 pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> Result<String, String> {
     let mut file = TaskFileRef::load_task(config, id)?;
     file.lines[file.line_nr - 1] = line.to_string();
-    file.write()?;
+    file.write(config)?;
     Ok(line.to_string())
 }
 
@@ -871,7 +868,7 @@ pub fn task_set_fields(
         task.body = body_content.to_string();
     }
 
-    file.write()?;
+    file.write(config)?;
 
     task.raw = new_line;
     Ok(task)
@@ -887,7 +884,7 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
     };
 
     if let Some(parent_id) = parent {
-        let file = TaskFileRef::load(config, parent_id)
+        let mut file = TaskFileRef::load(config, parent_id)
             .map_err(|e| format!("failed to add subtask: {}", e))?;
 
         let parent_idx = file.line_nr - 1;
@@ -897,15 +894,16 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
         let indented_line = format!("{}{}", " ".repeat(subtask_indent), line_to_insert);
         let insert_idx = subtask_insert_index(&file.lines, parent_idx, parent_indent);
 
-        file_line_insert(
-            file.full_path.to_string_lossy().as_ref(),
-            Some(insert_idx + 1),
-            &indented_line,
-        )
-        .map_err(|e| format!("failed to add subtask: {}", e))
+        file.lines.insert(insert_idx, indented_line);
+        file.write(config)
+            .map_err(|e| format!("failed to add subtask: {}", e))
     } else {
-        let agenda_file = config.default_file_string();
-        file_line_insert(&agenda_file, None, &line_to_insert)
+        let agenda_file = config.default_file_relative();
+        let mut lines = config.source.read_lines(&agenda_file).unwrap_or_default();
+        lines.push(line_to_insert);
+        config
+            .source
+            .write_file(&agenda_file, &lines_content(&lines))
             .map_err(|e| format!("failed to add task: {}", e))
     }
 }
@@ -941,7 +939,7 @@ pub fn task_change_state(
 
     let updated = line_with_state(config, file.task_line(), new_state);
     file.lines[file.line_nr - 1] = updated;
-    file.write()
+    file.write(config)
 }
 
 pub fn task_change_property(
@@ -982,7 +980,7 @@ pub fn task_change_property(
     }
 
     file.lines[file.line_nr - 1] = format!("{}{}", indent, new_content);
-    file.write()
+    file.write(config)
 }
 
 pub fn task_capture(
@@ -1047,7 +1045,7 @@ fn capture_as_subtask(
     let insert_idx = subtask_insert_index(&file.lines, parent_idx, parent_indent);
 
     file.lines.insert(insert_idx, indented_line);
-    file.write()?;
+    file.write(config)?;
 
     Ok(format!("{}:{}", file.filename, insert_idx + 1))
 }
@@ -1057,13 +1055,10 @@ fn capture_into_file(
     filename: &str,
     task_line: String,
 ) -> Result<String, String> {
-    let full_path = config.vault_dir.join(filename);
-    let full_path_str = full_path.to_string_lossy().to_string();
-
-    let mut lines = file_lines_get(&full_path_str);
+    let mut lines = config.source.read_lines(filename).unwrap_or_default();
     lines.push(task_line);
 
-    file_lines_write(&full_path_str, &lines).map_err(|e| e.to_string())?;
+    config.source.write_file(filename, &lines_content(&lines))?;
 
     Ok(format!("{}:{}", filename, lines.len()))
 }

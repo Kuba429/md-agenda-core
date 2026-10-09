@@ -2505,6 +2505,33 @@ mod capture_ids {
 
         assert!(refused.is_err());
     }
+
+    /// A capture's target file goes through the same containment as every other
+    /// path a client names; it used to be joined to the vault unchecked.
+    #[test]
+    fn a_target_outside_the_vault_is_refused() {
+        let root = TempDir::new().unwrap();
+        let vault_dir = root.path().join("vault");
+        std::fs::create_dir(&vault_dir).unwrap();
+        let config = AgendaConfig::new(vault_dir);
+
+        let refused = task_capture(&config, "beta", "../escaped.md", None, &HashMap::new(), &[]);
+
+        assert!(refused.is_err());
+        assert!(!root.path().join("escaped.md").exists());
+    }
+
+    /// A capture into a folder that does not exist yet makes the folder, as
+    /// `file-set` does.
+    #[test]
+    fn a_target_in_a_missing_folder_is_created() {
+        let (dir, config) = vault("- alpha #TODO\n");
+
+        task_capture(&config, "beta", "inbox/new.md", None, &HashMap::new(), &[]).unwrap();
+
+        let written = std::fs::read_to_string(dir.path().join("inbox/new.md")).unwrap();
+        assert_eq!(written, "* #TODO beta\n");
+    }
 }
 
 /// Reading an outline back out of a scenario: the tasks the grep finds, and the

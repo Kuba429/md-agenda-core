@@ -20,9 +20,9 @@
 //! report about the same content.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
-use crate::fs_utils::{file_lines_get_result, split_lines_lossy};
+use crate::fs_utils::{file_lines_get_result, split_lines_lossy, write_atomic};
 
 #[derive(Debug, Clone)]
 pub enum VaultSource {
@@ -73,6 +73,16 @@ impl VaultSource {
         }
     }
 
+    /// Replaces a file's whole content, creating its folder when missing. Every
+    /// write of a vault file's text goes through here.
+    pub fn write_file(&self, relative: &str, content: &str) -> Result<(), String> {
+        let path = inside_vault(relative)?;
+        match self {
+            VaultSource::Dir(dir) => write_to_disk(&dir.join(path), relative, content),
+            VaultSource::Memory(_) => Err("the vault cannot be written to".to_string()),
+        }
+    }
+
     /// Every markdown file, as sorted vault-relative paths.
     ///
     /// A `Memory` source lists exactly what it was handed, including paths that
@@ -89,6 +99,30 @@ impl VaultSource {
             VaultSource::Memory(files) => files.keys().cloned().collect(),
         }
     }
+}
+
+/// Refuses a path that could reach outside the vault: an absolute one, or one
+/// with a `..` in it.
+pub(crate) fn inside_vault(path: &str) -> Result<&Path, String> {
+    let relative = Path::new(path);
+    if relative.is_absolute() {
+        return Err(format!("Path must be relative to the vault: {}", path));
+    }
+    for component in relative.components() {
+        match component {
+            Component::Normal(_) | Component::CurDir => {}
+            _ => return Err(format!("Path may not leave the vault: {}", path)),
+        }
+    }
+    Ok(relative)
+}
+
+fn write_to_disk(full: &Path, relative: &str, content: &str) -> Result<(), String> {
+    if let Some(parent) = full.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Cannot create {}: {}", relative, e))?;
+    }
+    write_atomic(full, content.as_bytes()).map_err(|e| format!("Cannot write {}: {}", relative, e))
 }
 
 fn collect_markdown_files(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
@@ -161,6 +195,32 @@ mod tests {
                 content
             );
         }
+    }
+
+    #[test]
+    fn a_write_creates_the_folder_and_replaces_the_file_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = VaultSource::Dir(dir.path().to_path_buf());
+
+        source.write_file("notes/new.md", "- one\n").unwrap();
+        source.write_file("notes/new.md", "- two\n").unwrap();
+
+        assert_eq!(source.read_string("notes/new.md").unwrap(), "- two\n");
+    }
+
+    #[test]
+    fn a_write_outside_the_vault_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = VaultSource::Dir(dir.path().join("vault"));
+
+        assert!(source.write_file("../escape.md", "x").is_err());
+        assert!(source.write_file("/tmp/escape.md", "x").is_err());
+        assert!(!dir.path().join("escape.md").exists());
+    }
+
+    #[test]
+    fn handed_in_content_refuses_a_write() {
+        assert!(memory(&[]).write_file("a.md", "x").is_err());
     }
 
     #[test]

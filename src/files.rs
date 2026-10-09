@@ -1,23 +1,14 @@
 use crate::config::AgendaConfig;
 use crate::fs_utils::write_atomic;
+use crate::source::inside_vault;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 
 /// Resolves a vault-relative file path, refusing anything that could reach
 /// outside the vault: absolute paths and `..` components.
 pub(crate) fn resolve_vault_path(config: &AgendaConfig, path: &str) -> Result<PathBuf, String> {
-    let rel = Path::new(path);
-    if rel.is_absolute() {
-        return Err(format!("Path must be relative to the vault: {}", path));
-    }
-    for component in rel.components() {
-        match component {
-            Component::Normal(_) | Component::CurDir => {}
-            _ => return Err(format!("Path may not leave the vault: {}", path)),
-        }
-    }
-    Ok(config.vault_dir.join(rel))
+    Ok(config.vault_dir.join(inside_vault(path)?))
 }
 
 /// Every markdown file in the vault, as sorted vault-relative paths.
@@ -47,10 +38,7 @@ pub fn file_content_ensure(config: &AgendaConfig, path: &str) -> Result<String, 
     if full.exists() {
         return fs::read_to_string(&full).map_err(|e| format!("Cannot read {}: {}", path, e));
     }
-    if let Some(parent) = full.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {}", path, e))?;
-    }
-    fs::write(&full, "").map_err(|e| format!("Cannot write {}: {}", path, e))?;
+    config.source.write_file(path, "")?;
     Ok(String::new())
 }
 
@@ -127,13 +115,9 @@ pub fn file_content_swap(
 /// directories) when missing. A trailing newline is ensured — vault files are
 /// line-based, and every other writer ends them with one.
 pub fn file_content_set(config: &AgendaConfig, path: &str, content: &str) -> Result<(), String> {
-    let full = resolve_vault_path(config, path)?;
-    if let Some(parent) = full.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {}", path, e))?;
-    }
     let mut data = content.to_string();
     if !data.is_empty() && !data.ends_with('\n') {
         data.push('\n');
     }
-    write_atomic(&full, data.as_bytes()).map_err(|e| format!("Cannot write {}: {}", path, e))
+    config.source.write_file(path, &data)
 }

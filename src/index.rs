@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::bullet::bullet_text;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
-use crate::fs_utils::file_lines_write;
+use crate::fs_utils::lines_content;
 use crate::task::{ID_PROPERTY, Task, has_state, is_line_bullet};
 
 #[derive(Debug, Default, PartialEq)]
@@ -284,9 +284,9 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
 
     lines[index] = line_with_id(&lines[index], &fresh);
     let text = bullet_text(&lines[index]);
-    let path = config.vault_dir.join(&filename);
-    file_lines_write(path.to_string_lossy().as_ref(), &lines)
-        .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
+    config
+        .source
+        .write_file(&filename, &lines_content(&lines))?;
 
     write_last_id(&cache, sequence.high_water());
 
@@ -368,9 +368,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
             continue;
         }
         let (filename, lines) = &files[file_index];
-        let path = config.vault_dir.join(filename);
-        file_lines_write(path.to_string_lossy().as_ref(), lines)
-            .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
+        config.source.write_file(filename, &lines_content(lines))?;
         report.files += 1;
     }
 

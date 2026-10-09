@@ -19,7 +19,7 @@ use serde::Serialize;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::files::resolve_vault_path;
-use crate::fs_utils::file_lines_write;
+use crate::fs_utils::lines_content;
 use crate::index::line_with_id;
 use crate::task::{
     Task, body_end, child_indent, compute_line_indent, dedent_lines, has_state, is_line_bullet,
@@ -353,9 +353,9 @@ pub fn bullet_set(
         lines.insert(index + 1 + offset, inserted_line);
     }
 
-    let path = config.vault_dir.join(&filename);
-    file_lines_write(path.to_string_lossy().as_ref(), &lines)
-        .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
+    config
+        .source
+        .write_file(&filename, &lines_content(&lines))?;
 
     bullet_by_address(config, &format!("{}:{}", filename, index + 1))
 }
@@ -447,9 +447,7 @@ fn insert_and_answer(
 ) -> Result<BulletRef, String> {
     lines.insert(at, new_line);
 
-    let path = config.vault_dir.join(filename);
-    file_lines_write(path.to_string_lossy().as_ref(), &lines)
-        .map_err(|e| format!("Cannot write {}: {}", filename, e))?;
+    config.source.write_file(filename, &lines_content(&lines))?;
 
     bullet_by_address(config, &format!("{}:{}", filename, at + 1))
 }
