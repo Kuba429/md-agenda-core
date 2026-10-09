@@ -38,6 +38,18 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ## AI Suggestions — pending
 
+- #TODO a non-bullet line with a state tag is listed as a task by `get` @effort(low) @priority(B)
+    - Found 2026-10-09 writing the `overlay` scenario: a prose line in a `.md` file,
+      `and a file … #TODO`, came back from `get --query state:TODO` (and plain `get`) on a
+      plain directory. `AGENTS.md` and the glossary both say it is not a task.
+    - Cause: `grep.rs::line_check_for` gives `All`, `IncludeState` and `ExcludeState`
+      `LineCheck::PatternOnly` — "the pattern is state tags and nothing else, so every match is
+      a task line" — and nothing after it asks `is_line_bullet`. `TaskLine` and
+      `TaggedTaskLine` do not ask either.
+    - Fix is one bullet check in `line_check_passes`, but it changes what every view in both
+      clients lists for a vault with `#TODO` in prose or headings, so file it rather than slip it
+      into the overlay work. Prove it first with a scenario under `test-vault/`.
+
 - #TODO `sort` by state is alphabetical, not the cycle order @effort(low) @priority(C)
     - `compare_by` compares `a.state.cmp(&b.state)`, so `--sort state` gives ARCHIVED, CANCELLED,
       DELEGATED, DONE, IN_PROGRESS, LATER, NEXT, TODO, WAIT. Nobody wants that order; the cycle

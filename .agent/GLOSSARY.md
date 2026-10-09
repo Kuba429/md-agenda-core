@@ -71,14 +71,17 @@ one seam, and as the extension point for a non-file backend.
 
 ## VaultSource
 
-`source.rs` — the one loader every read goes through. `Directory` reads the user's vault;
-`Input` is a JSON map of path to content handed in on the command line, for a client that has
-the text but does not want it on disk. `is_writable()` refuses a mutation against `Input`.
+`source.rs` — the one loader every read goes through, and the one door every write of a file's
+text goes through (`write_file`). `Dir` reads the user's vault; `Memory` (`--input`) is a JSON
+map of path to content handed in on the command line, for a client that has the text but not
+on disk, and `is_writable()` refuses a mutation against it. `Overlay` (`--overlay`) is the
+directory with some files' content handed in over it; a write lands in the overlay, which
+remembers each file's content before the first write so `--no-write` can answer `files`.
 
 ## TaskFileRef
 
-`task.rs` — a task id resolved to its file: filename, full path, validated 1-based line number,
-the file's lines, and a `write()` back. The single seam for touching a task's file.
+`task.rs` — a task id resolved to its file: filename, validated 1-based line number, the
+file's lines, and a `write()` back through the source. The single seam for touching a task's file.
 
 ## TaskFields
 

@@ -58,6 +58,29 @@ holds the mechanical workflow and outranks this file for that.
 - **The state list is config, not a constant.** `AgendaConfig` owns `states` and `done_states`;
   `grep::TASK_STATES` survives only as `new()`'s seed. Never read the state list out of a README —
   read the config, or ask `agenda-core states`.
+- **One door for writes, as for reads** (`VaultSource::write_file`). Every write of a file's
+  text — `TaskFileRef`, capture, add, bullet-set/-add, index, file-set — goes through it, and it
+  is where containment is checked: `capture --target ../x.md` used to be joined to the vault
+  unchecked. `file-move`, `file-delete` and `file-put` still write directly; all three are
+  refused under `--no-write`.
+- **A client's unwritten text is an overlay, and `--no-write` writes into it** (2026-10-09, for
+  the web client's in-memory repository, `docs/task-repository-plan.md`). The client holds
+  edits it has not synced; queries must see them and a mutation must start from them. One
+  mechanism serves both: reads take overlaid files from the request; under `--no-write` a write
+  lands in the overlay — so a later read in the same command sees it (**the sink feeds the
+  source**) — and the answer lists `files` with `before`/`after`. The overlay is shared behind an
+  `Arc` because `MarkdownTaskRepository::new(config.clone())` clones the config mid-command; a
+  clone that wrote into its own copy would lose the write.
+- **`rg` reads the disk, so under an overlay its hits in an overlaid file are stale.**
+  `grep.rs::candidate_matches` drops them and scans the overlaid files in memory with the same
+  pattern; `bullet_search.rs::candidate_files` asks the overlaid files in memory. Anything new
+  that shells out to read the vault must do the same.
+- **A write given `--overlay` without `--no-write` is refused**, not run: it would land the
+  overlay's unwritten text on disk with no compare-and-swap. Not in the plan; chosen as the
+  safe answer to a case the plan left open.
+- **Ids minted under `--no-write` race only through the sequence hint.** The web backend treats
+  a `--no-write` command as a read, so two may run at once; both read the vault and the overlay
+  before minting, but neither sees the other's overlay. Duplicates are what `index` reissues.
 - **A refusal is cheaper than a half-supported path.** `--args-stdin` refuses `file-put` rather
   than letting its bytes be eaten as arguments.
 - **One loader, and nothing dodges it** (`source.rs`).
@@ -155,8 +178,8 @@ holds the mechanical workflow and outranks this file for that.
 - **`pub const X: Lazy<Regex>` is a trap** — `const` inlines at every use site, so the regex
   recompiles on every call. Must be `static`. Fixing this took the suite from ~25s to ~0.5s. A
   `Lazy`/`LazyLock` declared `const` is a bug, full stop.
-- **Core is not rustfmt-clean** (~130 `cargo fmt --check` diffs in untouched files), so `cargo fmt`
-  cannot tidy after a change: it buries a 7-file diff in a 12-file one. Format by hand.
+- **Core is rustfmt-clean** (checked 2026-10-09: `cargo fmt --check` passes), so `cargo fmt`
+  after a change touches only the change. Keep it that way.
 - **`clippy --fix` over-indents the bodies of collapsed `if let … && …` blocks.**
 - **Options that only make sense together belong in a struct.** `TaskFields<'a>` replaced seven
   positional options. Preserve one subtlety: `properties` is `Some` exactly when the flag was

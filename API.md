@@ -12,11 +12,62 @@ written against. Neither parses markdown itself.
 |------|-------------|
 | `--vault-dir <PATH>` | The vault to work in. Falls back to the `AGENDA_VAULT_DIR` environment variable. |
 | `--input <JSON>` | Read the vault's content from a JSON object of vault-relative path → content, instead of from a directory. **Read-only**: a command that writes is refused, because handed-in content has nowhere to be written back to. Used for a file's previous version, which lives only inside git. |
+| `--overlay <JSON>` | Some files' content handed in **over** the vault directory: a JSON object of vault-relative path → content, written as the vault names the file (`notes/a.md`, never `./notes/a.md`). Every read takes these files from here and the rest from disk. Excludes `--input`. See [Overlay and no-write](#overlay-and-no-write). |
+| `--no-write` | Run a write command into the overlay instead of the vault, and answer the files it changed. Needs `--overlay` (it may be `{}`). A read accepts it and ignores it. |
 | `--args-stdin` | Passed **alone**: the whole argument vector is read from stdin as a JSON array instead of from argv. The kernel caps one argument near 128 KB (`MAX_ARG_STRLEN`) and a task body reaches it. `file-put` is refused on this route — its bytes are already on stdin, and stdin cannot carry both. |
 
 ```bash
 echo '["set","--id","notes.md:1","--body","- const re = /\d+/g;"]' | agenda-core --args-stdin
 ```
+
+Global flags go **before** the subcommand: `agenda-core --overlay '{}' --no-write change …`.
+
+## Overlay and no-write
+
+A client that holds file content it has not written yet — text typed a moment
+ago, a state changed from a menu — still needs queries to see it, and needs a
+mutation to start from it. `--overlay` hands that content in: core reads the
+vault directory, but takes each overlaid file's content from the request instead
+of from disk. A file only in the overlay exists (`files` lists it, `get` finds
+its tasks); a task on disk that the overlaid content no longer has is gone.
+
+`--no-write` runs a write without touching the vault. The command writes into the
+overlay — a later read **in the same command** sees it, which is how `capture`
+answers the task it just made — and the answer is the command's usual answer
+plus `files`: every file it changed, as it was and as it would have been written.
+
+```bash
+agenda-core --overlay '{"notes.md":"- a #TODO @id(1)\n"}' --no-write change --uid 1 --state DONE
+# {"code":200,"task":{…,"state":"DONE"},
+#  "files":{"notes.md":{"before":"- a #TODO @id(1)\n","beforeSha256":"…","after":"- a #DONE @id(1)\n"}}}
+
+agenda-core --overlay '{}' --no-write capture --title "new" --target inbox.md
+# {"code":200,"taskId":"inbox.md:1","task":{…},
+#  "files":{"inbox.md":{"before":null,"beforeSha256":null,"after":"* #TODO new\n"}}}
+```
+
+- `before` is the content the command started from — the overlay's when the
+  file was overlaid, the disk's otherwise — and `null` when the file did not
+  exist. `beforeSha256` is its `sha256`, as `file-get` would answer it.
+- `after` is exactly what a write to disk would have put there (LF endings, one
+  trailing newline), so a client holding it holds what will land.
+- A file written back as it was is not listed. A refused command (`code` 400 or
+  404) has no `files`, and nothing it did is kept.
+
+The writes that run under `--no-write` are the ones that edit lines: `set`,
+`change`, `add`, `capture`, `bullet-set`, `bullet-add`, and `index` **with** a
+root (`--task-id`, `--uid` or `--file`). The rest are refused with a 400 and
+nothing written — `file-set`, `file-ensure`, `file-delete`, `file-put`,
+`file-move`, `dir-move` and the whole-vault `index`: moving, deleting and whole-file
+writes are the client's to do itself. A write given `--overlay` without
+`--no-write` is refused too: it would put the overlay's unwritten content on
+disk, unchecked against what is there now.
+
+An id minted under `--no-write` (`capture`, `add`, `index`) is chosen against
+the overlay as well as the disk, so two calls in a row — the second overlaying
+the first's `after` — hand out two different ids.
+
+Large overlays travel on `--args-stdin` like any other large argument.
 
 ## The vault's config — `.agenda/config.json`
 
@@ -266,7 +317,7 @@ agenda-core add --title "Buy milk" --task-id "agenda.md:5"  # as subtask
 ## `change` — Modify a task
 
 ```bash
-agenda-core change (--task-id <ID> | --uid <UID>) [--state <STATE>] [--property <KEY> [VALUE]]
+agenda-core change (--task-id <ID> | --uid <UID>) [--state <STATE>] [--property <KEY> [VALUE]] [--add-tag <TAG>]... [--remove-tag <TAG>]...
 ```
 
 `--uid` names the task by its `@id(...)` wherever it is now, as `set --uid` does;
@@ -276,7 +327,17 @@ an id nothing wears is a 404 and nothing is written.
 agenda-core change --task-id "agenda.md:5" --state "DONE"
 agenda-core change --task-id "agenda.md:5" --property "scheduled" "2024-01-15"
 agenda-core change --task-id "agenda.md:5" --property "priority"  # removes property
+agenda-core change --task-id "agenda.md:5" --add-tag work --remove-tag home
 ```
+
+`--add-tag` appends ` #TAG` at the end of the line, unless the line already
+carries that tag; nothing else on the line moves. `--remove-tag` removes every
+`#TAG` token, whole — `#work` is not in `#work-life` — with one space beside it;
+a tag the line does not carry is a no-op. Both repeat. A state is not a tag
+(`--add-tag TODO` is a 400; use `--state`), a name that `#` would not read back
+as itself is a 400, and so is one tag both added and removed — all checked
+before anything is written. This is the tag edit for a line a person wrote:
+`set --tag` replaces every tag and re-renders the line.
 
 ### `change` and `set` are not the same edit
 
@@ -404,6 +465,9 @@ destination is a path of plain bullets — a year, a day, an hour — and the ta
 goes under the last of them, at the indent that bullet's children already use.
 A target line that is no bullet at all is refused: there is nothing there for
 the task to be under.
+
+Answers `{"code":200,"message":"task captured","taskId":"agenda.md:7","task":{…}}`
+— `task` is the captured task read back, its minted `uid` included.
 
 `--target-uid` names that bullet by its `@id` instead of its address, for the
 same reason `set --uid` does: a line inserted above a bullet moves it, and a
@@ -630,6 +694,7 @@ agenda-core file-ensure --path notes.md               # same, but creates it emp
 agenda-core file-set --path notes.md --content "- x"  # replaces the whole file, creating it and its parents
 agenda-core file-set --path notes.md                  # no --content: an empty file
 agenda-core file-set --path notes.md --content "- x" --expect-sha256 <sha256>   # only over what was read; else 409
+agenda-core file-set --path notes.md --content "- x" --expect-absent            # only where no file is; else 409
 agenda-core file-delete --path notes.md               # removes it; a directory or a missing file is a 400
 agenda-core file-move --from a.md --to b.md           # renames it and rewrites the links to it — see `file-move`
 ```
@@ -652,6 +717,15 @@ Hand it back as `file-set --expect-sha256`: when the file changed since — or i
 gone — nothing is written and the answer is
 `{"code":409,"error":"notes.md changed since it was read"}`. Read again and
 splice again. Without the flag `file-set` overwrites whatever is there.
+
+`--expect-absent` is the same guard for a file the client made itself: it writes
+only where no file is, and answers `{"code":409,"error":"notes.md already
+exists"}` over one made meanwhile. It and `--expect-sha256` exclude each other.
+
+A write answers `{"code":200,"message":"file written","path":"notes.md","sha256":"…"}`
+— the `sha256` of the content as it landed (with the trailing newline added), the
+one `file-get` would answer next. A client keeps it as the base of its next
+`--expect-sha256` without reading the file back.
 
 A file **normalises on write**: LF endings, a trailing newline, and `U+FFFD` for
 bytes that are not valid UTF-8. What is guaranteed is what matters — the number
@@ -893,6 +967,6 @@ Mutations return a `code` field:
 
 - `200` on success, with command-specific fields (e.g., `"message"`, `"task"`, `"taskId"`, `"newLine"`)
 - `400` on failure, e.g.: `{"code": 400, "error": "Invalid state: XYZ"}`
-- `409` when `file-set --expect-sha256` finds the file changed since it was read
+- `409` when `file-set --expect-sha256` finds the file changed since it was read, or `--expect-absent` finds one there
 
 All errors — I/O failures included — use this JSON format. No panics, no stderr-only messages, no non-zero exit codes.
