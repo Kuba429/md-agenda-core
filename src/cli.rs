@@ -17,6 +17,7 @@ use crate::query::{
 };
 use crate::repository::{MarkdownTaskRepository, task_address_by_uid};
 use crate::search::search_text;
+use crate::source::VaultSource;
 use crate::task::task_add;
 use crate::task::task_capture;
 use crate::task::task_change_property;
@@ -50,6 +51,17 @@ pub struct Args {
     /// given `--input` is refused.
     #[arg(long, allow_hyphen_values = true)]
     pub input: Option<String>,
+
+    /// Some files' content handed in over the vault directory, a JSON object of
+    /// vault-relative path → content: what a client holds and has not written
+    /// yet. Every read sees it in place of the disk's copy.
+    #[arg(long, allow_hyphen_values = true)]
+    pub overlay: Option<String>,
+
+    /// Runs a write command into the overlay instead of the vault, and answers
+    /// the files it changed. Needs `--overlay`, which may be `{}`.
+    #[arg(long)]
+    pub no_write: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -358,7 +370,31 @@ fn command_writes(command: &Commands) -> bool {
     )
 }
 
+/// The writes that can run into an overlay: those editing lines of files that
+/// exist or are created by the edit. Moving, deleting and whole-file writes are
+/// the client's own business, and a whole-vault index is not an edit to show.
+fn command_writes_lines(command: &Commands) -> bool {
+    match command {
+        Commands::Set { .. }
+        | Commands::Add { .. }
+        | Commands::Change { .. }
+        | Commands::Capture { .. }
+        | Commands::BulletSet { .. }
+        | Commands::BulletAdd { .. } => true,
+        Commands::Index {
+            task_id, uid, file, ..
+        } => task_id.is_some() || uid.is_some() || file.is_some(),
+        _ => false,
+    }
+}
+
 fn build_config(args: &Args) -> Result<AgendaConfig, String> {
+    if args.overlay.is_some() {
+        return build_overlay_config(args);
+    }
+    if args.no_write {
+        return Err("--no-write needs --overlay (it may be {})".to_string());
+    }
     let Some(input) = &args.input else {
         return AgendaConfig::load(get_vault_dir(args));
     };
@@ -374,6 +410,57 @@ fn build_config(args: &Args) -> Result<AgendaConfig, String> {
         .map_err(|e| format!("--input must be a JSON object of path to content: {}", e))?;
 
     Ok(AgendaConfig::from_content(files))
+}
+
+fn build_overlay_config(args: &Args) -> Result<AgendaConfig, String> {
+    let overlay = args.overlay.as_deref().unwrap_or("{}");
+    if args.input.is_some() {
+        return Err("--input and --overlay name two different vaults".to_string());
+    }
+    if command_writes(&args.command) {
+        if !command_writes_lines(&args.command) {
+            return Err("this command cannot run into an overlay; nothing was written".to_string());
+        }
+        // Without it the write would land the overlay's unwritten content on
+        // disk, unchecked against what the disk holds now.
+        if !args.no_write {
+            return Err("a write command given --overlay needs --no-write".to_string());
+        }
+    }
+
+    let files: BTreeMap<String, String> = serde_json::from_str(overlay)
+        .map_err(|e| format!("--overlay must be a JSON object of path to content: {}", e))?;
+
+    AgendaConfig::load_with_overlay(get_vault_dir(args), files)
+}
+
+/// Under `--no-write`, the answer of a write that went through says what it
+/// would have written: every file it changed, as it was and as it is now.
+fn with_changed_files(config: &AgendaConfig, mut answer: Value) -> Value {
+    let VaultSource::Overlay(overlay) = &config.source else {
+        return answer;
+    };
+    let refused = answer["code"].as_u64().is_some_and(|code| code >= 400);
+    if refused {
+        return answer;
+    }
+    let files: serde_json::Map<String, Value> = overlay
+        .changes()
+        .into_iter()
+        .map(|change| {
+            let before_sha256 = change.before.as_deref().map(content_sha256);
+            let file = json!({
+                "before": change.before,
+                "beforeSha256": before_sha256,
+                "after": change.after,
+            });
+            (change.path, file)
+        })
+        .collect();
+    if let Some(object) = answer.as_object_mut() {
+        object.insert("files".to_string(), Value::Object(files));
+    }
+    answer
 }
 
 fn get_vault_dir(args: &Args) -> PathBuf {
@@ -735,7 +822,12 @@ fn handle_capture(
     let properties = parse_property_args(property);
 
     match task_capture(config, title, target, state, &properties, &tags) {
-        Ok(task_id) => json!({"code": 200, "message": "task captured", "taskId": task_id}),
+        Ok(task_id) => json!({
+            "code": 200,
+            "message": "task captured",
+            "taskId": task_id,
+            "task": task_get_by_id(config, &task_id),
+        }),
         Err(e) => json!({"code": 400, "error": e}),
     }
 }
@@ -955,11 +1047,15 @@ fn read_args() -> Result<Args, String> {
 }
 
 pub fn get_output() -> CliOutput {
-    let args = match read_args() {
-        Ok(args) => args,
-        Err(message) => return CliOutput::Error(message),
-    };
-    let config = match build_config(&args) {
+    match read_args() {
+        Ok(args) => output_for(&args),
+        Err(message) => CliOutput::Error(message),
+    }
+}
+
+/// What one invocation answers, once its arguments are parsed.
+pub fn output_for(args: &Args) -> CliOutput {
+    let config = match build_config(args) {
         Ok(config) => config,
         Err(message) => return CliOutput::Json(json!({"code": 400, "error": message})),
     };
@@ -1141,6 +1237,9 @@ pub fn get_output() -> CliOutput {
         },
     };
 
+    if args.no_write && command_writes(&args.command) {
+        return CliOutput::Json(with_changed_files(&config, value));
+    }
     CliOutput::Json(value)
 }
 

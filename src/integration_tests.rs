@@ -4290,9 +4290,10 @@ mod overlay_scenario {
     use super::scenarios::*;
     use crate::bullet::bullet_by_uid;
     use crate::bullet_search::search_bullets;
-    use crate::cli::handle_get_filtered_tasks;
+    use crate::cli::{Args, CliOutput, handle_get_filtered_tasks, output_for};
     use crate::config::AgendaConfig;
-    use crate::files::files_list;
+    use crate::files::{content_sha256, files_list};
+    use clap::Parser;
     use std::collections::BTreeMap;
 
     const NOTES: &str = "- kept on disk #TODO @id(k1)\n- typed in the browser #TODO @id(t1)\n- a portal source, edited @id(p1)\n  - its child\n";
@@ -4359,6 +4360,361 @@ mod overlay_scenario {
 
         assert_eq!(bullet.text, "a portal source, edited @id(p1)");
         assert_eq!(bullet.body, "- its child");
+    }
+
+    /// The scenario copied somewhere a broken `--no-write` could only hurt a
+    /// copy, with its bytes kept to compare against.
+    fn copy() -> (tempfile::TempDir, BTreeMap<String, String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut disk = BTreeMap::new();
+        for name in ["notes.md", "README.md"] {
+            let content = std::fs::read_to_string(vault_path("overlay").join(name)).unwrap();
+            std::fs::write(dir.path().join(name), &content).unwrap();
+            disk.insert(name.to_string(), content);
+        }
+        (dir, disk)
+    }
+
+    fn run(dir: &tempfile::TempDir, args: &[&str]) -> serde_json::Value {
+        let vault = dir.path().to_string_lossy().to_string();
+        let mut argv = vec!["agenda-core", "--vault-dir", vault.as_str()];
+        argv.extend_from_slice(args);
+        match output_for(&Args::parse_from(argv)) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        }
+    }
+
+    fn on_disk(dir: &tempfile::TempDir) -> BTreeMap<String, String> {
+        let mut files = BTreeMap::new();
+        for entry in walk(dir.path()) {
+            let relative = entry.strip_prefix(dir.path()).unwrap();
+            files.insert(
+                relative.to_string_lossy().to_string(),
+                std::fs::read_to_string(&entry).unwrap(),
+            );
+        }
+        files
+    }
+
+    fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(walk(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    fn overlay_json(files: &[(&str, &str)]) -> String {
+        let map: BTreeMap<&str, &str> = files.iter().copied().collect();
+        serde_json::to_string(&map).unwrap()
+    }
+
+    #[test]
+    fn set_under_no_write_answers_the_file_and_leaves_the_disk() {
+        let (dir, disk) = copy();
+
+        let answer = run(
+            &dir,
+            &[
+                "--overlay",
+                "{}",
+                "--no-write",
+                "set",
+                "--uid",
+                "k1",
+                "--state",
+                "DONE",
+            ],
+        );
+
+        assert_eq!(answer["code"], 200);
+        assert_eq!(on_disk(&dir), disk);
+        let notes = &answer["files"]["notes.md"];
+        assert_eq!(notes["before"], disk["notes.md"].as_str());
+        assert_eq!(notes["beforeSha256"], content_sha256(&disk["notes.md"]));
+        let after = notes["after"].as_str().unwrap();
+        assert!(
+            after.starts_with("- #DONE kept on disk @id(k1)\n"),
+            "{}",
+            after
+        );
+        assert_eq!(answer["files"].as_object().unwrap().len(), 1);
+        assert_eq!(answer["task"]["state"], "DONE");
+    }
+
+    #[test]
+    fn change_under_no_write_starts_from_the_overlay() {
+        let (dir, disk) = copy();
+        let overlay = overlay_json(&[("notes.md", NOTES)]);
+
+        let answer = run(
+            &dir,
+            &[
+                "--overlay",
+                &overlay,
+                "--no-write",
+                "change",
+                "--uid",
+                "t1",
+                "--state",
+                "DONE",
+            ],
+        );
+
+        assert_eq!(on_disk(&dir), disk);
+        assert_eq!(answer["files"]["notes.md"]["before"], NOTES);
+        assert_eq!(
+            answer["files"]["notes.md"]["after"],
+            NOTES.replace("browser #TODO", "browser #DONE")
+        );
+    }
+
+    #[test]
+    fn capture_under_no_write_into_a_missing_file_answers_no_before() {
+        let (dir, disk) = copy();
+
+        let answer = run(
+            &dir,
+            &[
+                "--overlay",
+                "{}",
+                "--no-write",
+                "capture",
+                "--title",
+                "new one",
+                "--target",
+                "inbox/new.md",
+            ],
+        );
+
+        assert_eq!(on_disk(&dir), disk);
+        let file = &answer["files"]["inbox/new.md"];
+        assert_eq!(file["before"], serde_json::Value::Null);
+        assert_eq!(file["beforeSha256"], serde_json::Value::Null);
+        assert!(
+            file["after"]
+                .as_str()
+                .unwrap()
+                .starts_with("* #TODO new one @id(")
+        );
+    }
+
+    /// The sink feeds the source: the task the capture wrote into the overlay
+    /// is read back in the same command.
+    #[test]
+    fn capture_under_no_write_answers_the_task_it_wrote() {
+        let (dir, _disk) = copy();
+
+        let answer = run(
+            &dir,
+            &[
+                "--overlay",
+                "{}",
+                "--no-write",
+                "capture",
+                "--title",
+                "new one",
+                "--target",
+                "notes.md",
+            ],
+        );
+
+        assert_eq!(answer["taskId"], "notes.md:5");
+        assert_eq!(answer["task"]["title"], "new one");
+        assert_eq!(answer["task"]["id"], "notes.md:5");
+        assert!(answer["task"]["uid"].is_string());
+    }
+
+    /// The overlay is what makes the second id fresh: the first one exists only
+    /// in it.
+    #[test]
+    fn two_index_calls_hand_out_two_ids_when_the_first_is_overlaid() {
+        let (dir, disk) = copy();
+
+        let first = run(
+            &dir,
+            &[
+                "--overlay",
+                "{}",
+                "--no-write",
+                "index",
+                "--task-id",
+                "notes.md:4",
+            ],
+        );
+        let after = first["files"]["notes.md"]["after"].as_str().unwrap();
+        let overlay = overlay_json(&[("notes.md", after), ("fresh.md", "- plain\n")]);
+        let second = run(
+            &dir,
+            &[
+                "--overlay",
+                &overlay,
+                "--no-write",
+                "index",
+                "--task-id",
+                "fresh.md:1",
+            ],
+        );
+
+        assert_eq!(on_disk(&dir), disk);
+        assert_eq!(first["written"], true);
+        assert_eq!(second["written"], true);
+        assert_ne!(first["uid"], second["uid"]);
+    }
+
+    #[test]
+    fn bullet_set_under_no_write_answers_the_bullet_from_the_overlay() {
+        let (dir, disk) = copy();
+
+        let answer = run(
+            &dir,
+            &[
+                "--overlay",
+                "{}",
+                "--no-write",
+                "bullet-set",
+                "--uid",
+                "p1",
+                "--text",
+                "renamed",
+            ],
+        );
+
+        assert_eq!(on_disk(&dir), disk);
+        assert_eq!(answer["bullet"]["text"], "renamed @id(p1)");
+        let after = answer["files"]["notes.md"]["after"].as_str().unwrap();
+        assert!(
+            after.contains("- renamed @id(p1)\n  - its child\n"),
+            "{}",
+            after
+        );
+    }
+
+    #[test]
+    fn add_under_no_write_writes_the_default_file_into_the_overlay() {
+        let (dir, disk) = copy();
+
+        let answer = run(
+            &dir,
+            &["--overlay", "{}", "--no-write", "add", "--title", "added"],
+        );
+
+        assert_eq!(on_disk(&dir), disk);
+        let file = &answer["files"]["agenda.md"];
+        assert_eq!(file["before"], serde_json::Value::Null);
+        assert!(file["after"].as_str().unwrap().starts_with("* #TODO added"));
+    }
+
+    /// A write that did not go through has nothing to show.
+    #[test]
+    fn a_refused_write_answers_no_files() {
+        let (dir, _disk) = copy();
+
+        let answer = run(
+            &dir,
+            &[
+                "--overlay",
+                "{}",
+                "--no-write",
+                "set",
+                "--uid",
+                "nobody",
+                "--state",
+                "DONE",
+            ],
+        );
+
+        assert_eq!(answer["code"], 404);
+        assert!(answer.get("files").is_none());
+    }
+
+    #[test]
+    fn moving_deleting_and_whole_file_writes_are_refused_under_no_write() {
+        let (dir, disk) = copy();
+
+        for args in [
+            vec!["file-move", "--from", "notes.md", "--to", "moved.md"],
+            vec!["file-set", "--path", "notes.md", "--content", "- gone"],
+            vec!["file-delete", "--path", "notes.md"],
+            vec!["file-ensure", "--path", "new.md"],
+            vec!["dir-move", "--from", "a", "--to", "b"],
+            vec!["index"],
+        ] {
+            let mut argv = vec!["--overlay", "{}", "--no-write"];
+            argv.extend(args.iter().copied());
+            let answer = run(&dir, &argv);
+            assert_eq!(answer["code"], 400, "{:?}", args);
+        }
+        assert_eq!(on_disk(&dir), disk);
+    }
+
+    /// Writing to disk through an overlay would land content the client has
+    /// not written yet, unchecked against what the disk holds now.
+    #[test]
+    fn a_write_given_an_overlay_needs_no_write() {
+        let (dir, disk) = copy();
+        let overlay = overlay_json(&[("notes.md", NOTES)]);
+
+        let answer = run(
+            &dir,
+            &[
+                "--overlay",
+                &overlay,
+                "set",
+                "--uid",
+                "k1",
+                "--state",
+                "DONE",
+            ],
+        );
+
+        assert_eq!(answer["code"], 400);
+        assert_eq!(on_disk(&dir), disk);
+    }
+
+    #[test]
+    fn no_write_needs_an_overlay_and_an_overlay_excludes_input() {
+        let (dir, disk) = copy();
+
+        let alone = run(
+            &dir,
+            &["--no-write", "set", "--uid", "k1", "--state", "DONE"],
+        );
+        let both = match output_for(&Args::parse_from([
+            "agenda-core",
+            "--input",
+            "{}",
+            "--overlay",
+            "{}",
+            "get",
+        ])) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        };
+
+        assert_eq!(alone["code"], 400);
+        assert_eq!(both["code"], 400);
+        assert_eq!(on_disk(&dir), disk);
+    }
+
+    /// A read accepts `--no-write` and ignores it.
+    #[test]
+    fn a_read_ignores_no_write() {
+        let (dir, _disk) = copy();
+
+        let answer = run(
+            &dir,
+            &["--overlay", "{}", "--no-write", "task", "--uid", "k1"],
+        );
+
+        assert_eq!(answer["task"]["title"], "kept on disk");
+        assert!(answer.get("files").is_none());
     }
 
     #[test]
