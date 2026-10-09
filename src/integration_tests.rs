@@ -3442,6 +3442,7 @@ mod stale_address {
     use super::scenarios::*;
     use crate::cli::{handle_change, handle_set};
     use crate::config::AgendaConfig;
+    use crate::task::TagChange;
     use crate::task::{TaskFields, task_change_property, task_change_state, task_line_set};
 
     fn restore(original: &str) {
@@ -3532,7 +3533,14 @@ mod stale_address {
         let config = AgendaConfig::new(vault_path("stale-address"));
 
         let property = vec!["priority".to_string(), "1".to_string()];
-        let response = handle_change(&config, None, Some("s2"), Some("DONE"), Some(&property));
+        let response = handle_change(
+            &config,
+            None,
+            Some("s2"),
+            Some("DONE"),
+            Some(&property),
+            &TagChange::default(),
+        );
         let after = read();
         restore(&original);
 
@@ -3551,7 +3559,14 @@ mod stale_address {
         let original = read();
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let response = handle_change(&config, None, Some("nope"), Some("DONE"), None);
+        let response = handle_change(
+            &config,
+            None,
+            Some("nope"),
+            Some("DONE"),
+            None,
+            &TagChange::default(),
+        );
         let after = read();
         restore(&original);
 
@@ -3563,7 +3578,14 @@ mod stale_address {
     fn change_refuses_both_an_address_and_a_uid() {
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let response = handle_change(&config, Some("tasks.md:3"), Some("s2"), Some("DONE"), None);
+        let response = handle_change(
+            &config,
+            Some("tasks.md:3"),
+            Some("s2"),
+            Some("DONE"),
+            None,
+            &TagChange::default(),
+        );
 
         assert_eq!(response["code"], 400, "response: {}", response);
     }
@@ -4780,6 +4802,130 @@ mod overlay_scenario {
         assert_eq!(
             files_list(&config()),
             vec!["README.md", "fresh.md", "notes.md"]
+        );
+    }
+}
+
+/// `change --add-tag` / `--remove-tag`: a menu act changes only the token it
+/// names.
+#[cfg(test)]
+mod change_tags_scenario {
+    use super::scenarios::*;
+    use crate::cli::handle_change;
+    use crate::config::AgendaConfig;
+    use crate::task::TagChange;
+
+    fn copy() -> (tempfile::TempDir, AgendaConfig) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            vault_path("change-tags").join("tasks.md"),
+            dir.path().join("tasks.md"),
+        )
+        .unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        (dir, config)
+    }
+
+    fn change(
+        config: &AgendaConfig,
+        line: usize,
+        add: &[&str],
+        remove: &[&str],
+    ) -> serde_json::Value {
+        let add: Vec<String> = add.iter().map(|tag| tag.to_string()).collect();
+        let remove: Vec<String> = remove.iter().map(|tag| tag.to_string()).collect();
+        let address = format!("tasks.md:{}", line);
+        handle_change(
+            config,
+            Some(&address),
+            None,
+            None,
+            None,
+            &TagChange {
+                add: &add,
+                remove: &remove,
+            },
+        )
+    }
+
+    fn line(dir: &tempfile::TempDir, number: usize) -> String {
+        let content = std::fs::read_to_string(dir.path().join("tasks.md")).unwrap();
+        content.lines().nth(number - 1).unwrap().to_string()
+    }
+
+    #[test]
+    fn an_added_tag_goes_after_the_properties_which_stay() {
+        let (dir, config) = copy();
+
+        let answer = change(&config, 1, &["travel"], &[]);
+
+        assert_eq!(answer["code"], 200);
+        assert_eq!(
+            line(&dir, 1),
+            "- Plan the trip #TODO @scheduled(2026-10-12) @priority(A) #travel"
+        );
+        assert_eq!(answer["task"]["tags"], serde_json::json!(["travel"]));
+    }
+
+    #[test]
+    fn a_removed_tag_takes_the_space_before_it() {
+        let (dir, config) = copy();
+
+        change(&config, 2, &[], &["work"]);
+
+        assert_eq!(line(&dir, 2), "- Pack the bag #TODO #home @id(c2)");
+    }
+
+    #[test]
+    fn a_tag_written_twice_is_removed_twice() {
+        let (dir, config) = copy();
+
+        change(&config, 3, &[], &["garden"]);
+
+        assert_eq!(line(&dir, 3), "- Water plants #TODO #daily");
+    }
+
+    #[test]
+    fn a_tag_the_line_carries_is_not_added_again() {
+        let (dir, config) = copy();
+        let before = std::fs::read_to_string(dir.path().join("tasks.md")).unwrap();
+
+        let answer = change(&config, 2, &["home"], &[]);
+
+        assert_eq!(answer["code"], 200);
+        assert_eq!(answer["task"]["uid"], "c2");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("tasks.md")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn a_tag_is_matched_whole_and_an_absent_one_is_a_no_op() {
+        let (dir, config) = copy();
+
+        change(&config, 4, &[], &["work", "absent"]);
+
+        assert_eq!(line(&dir, 4), "- Fix the #work-life balance #TODO");
+    }
+
+    #[test]
+    fn a_state_a_bad_name_and_a_contradiction_are_refused() {
+        let (dir, config) = copy();
+        let before = std::fs::read_to_string(dir.path().join("tasks.md")).unwrap();
+
+        let state = change(&config, 1, &["TODO"], &[]);
+        let removed_state = change(&config, 1, &[], &["TODO"]);
+        let bad_name = change(&config, 1, &["a b"], &[]);
+        let hash = change(&config, 1, &["#travel"], &[]);
+        let both = change(&config, 1, &["travel"], &["travel"]);
+
+        for answer in [state, removed_state, bad_name, hash, both] {
+            assert_eq!(answer["code"], 400, "{}", answer);
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("tasks.md")).unwrap(),
+            before
         );
     }
 }

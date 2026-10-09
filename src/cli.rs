@@ -24,6 +24,7 @@ use crate::task::task_change_property;
 use crate::task::task_change_state;
 use crate::task::task_parent_get;
 use crate::task::tasks_sort;
+use crate::task::{TagChange, task_change_tags};
 use crate::task::{
     Task, TaskFields, task_at, task_get_by_id, task_get_direct_children, task_line_set,
     task_set_fields, tasks_attach_ancestors, tasks_resolve_trees,
@@ -151,6 +152,13 @@ pub enum Commands {
         state: Option<String>,
         #[arg(long, num_args = 1..=2)]
         property: Option<Vec<String>>,
+        /// Appends ` #TAG` at the end of the line, unless the line carries it.
+        /// Repeatable.
+        #[arg(long)]
+        add_tag: Vec<String>,
+        /// Removes every `#TAG` and one space beside it. Repeatable.
+        #[arg(long)]
+        remove_tag: Vec<String>,
     },
     Capture {
         #[arg(long, allow_hyphen_values = true)]
@@ -774,7 +782,11 @@ pub(crate) fn handle_change(
     uid: Option<&str>,
     state: Option<&str>,
     property: Option<&Vec<String>>,
+    tags: &TagChange,
 ) -> Value {
+    if let Err(e) = tags.check(config) {
+        return json!({"code": 400, "error": e});
+    }
     let resolved = match target_address(config, task_id, uid) {
         Ok(address) => address,
         Err(refusal) => return refusal,
@@ -791,6 +803,11 @@ pub(crate) fn handle_change(
         if let Err(e) = task_change_property(config, task_id, key, value) {
             return json!({"code": 400, "error": e});
         }
+    }
+    if !tags.is_empty()
+        && let Err(e) = task_change_tags(config, task_id, tags)
+    {
+        return json!({"code": 400, "error": e});
     }
     let updated = task_get_by_id(config, task_id);
     json!({"code": 200, "task": updated})
@@ -1157,12 +1174,18 @@ pub fn output_for(args: &Args) -> CliOutput {
             uid,
             state,
             property,
+            add_tag,
+            remove_tag,
         } => handle_change(
             &config,
             task_id.as_deref(),
             uid.as_deref(),
             state.as_deref(),
             property.as_ref(),
+            &TagChange {
+                add: add_tag,
+                remove: remove_tag,
+            },
         ),
         Commands::Capture {
             title,
