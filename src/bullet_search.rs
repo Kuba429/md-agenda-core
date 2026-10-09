@@ -162,23 +162,22 @@ fn candidate_files(config: &AgendaConfig, words: &[String]) -> Result<Vec<String
         .cloned()
         .unwrap_or_default();
     let markdown: Vec<String> = config.source.list_files();
-
-    let VaultSource::Dir(dir) = &config.source else {
-        let needle = longest.to_lowercase();
-        return Ok(markdown
-            .into_iter()
-            .filter(|file| {
-                config
-                    .source
-                    .read_string(file)
-                    .is_some_and(|content| content.to_lowercase().contains(&needle))
-            })
-            .collect());
+    let needle = longest.to_lowercase();
+    let holds_needle = |file: &String| {
+        config
+            .source
+            .read_string(file)
+            .is_some_and(|content| content.to_lowercase().contains(&needle))
     };
 
+    if let VaultSource::Memory(_) = &config.source {
+        return Ok(markdown.into_iter().filter(holds_needle).collect());
+    }
+
+    // An overlaid file's disk copy is stale, so it is never asked of `rg`.
     let output = Command::new("rg")
         .args(["-i", "-F", "-l", "--", &longest, "."])
-        .current_dir(dir)
+        .current_dir(&config.vault_dir)
         .output()
         .map_err(|e| format!("Cannot run rg: {}", e))?;
     let found: HashSet<String> = String::from_utf8_lossy(&output.stdout)
@@ -187,7 +186,13 @@ fn candidate_files(config: &AgendaConfig, words: &[String]) -> Result<Vec<String
         .collect();
     Ok(markdown
         .into_iter()
-        .filter(|file| found.contains(file))
+        .filter(|file| {
+            if config.source.is_overlaid(file) {
+                holds_needle(file)
+            } else {
+                found.contains(file)
+            }
+        })
         .collect())
 }
 

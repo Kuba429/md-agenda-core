@@ -178,34 +178,58 @@ fn group_matches_by_file(rg_stdout: &str) -> HashMap<String, Vec<(usize, String)
 /// `filter_tasks`, which is pure and already runs
 /// on whatever this returns. A prefilter that returns too much is slow; one that
 /// returns too little is wrong, and matching the pattern per line cannot.
+///
+/// Under an overlay, `rg` still reads the directory, but what it found in an
+/// overlaid file is the disk's stale copy: those are dropped, and the overlaid
+/// files are scanned in memory instead.
 fn candidate_matches(
     config: &AgendaConfig,
     pattern: &str,
 ) -> Result<HashMap<String, Vec<(usize, String)>>, Box<dyn Error>> {
-    let VaultSource::Memory(files) = &config.source else {
-        let output = Command::new("rg")
-            .args(["-H", "-n", "--multiline", pattern, "."])
-            .current_dir(config.vault_dir_string())
-            .output()?;
-        return Ok(group_matches_by_file(&String::from_utf8_lossy(
-            &output.stdout,
-        )));
-    };
+    if let VaultSource::Memory(files) = &config.source {
+        let regex = Regex::new(pattern)?;
+        let mut by_file = HashMap::new();
+        for (filename, content) in files {
+            add_matches(&mut by_file, filename, content, &regex);
+        }
+        return Ok(by_file);
+    }
 
+    let output = Command::new("rg")
+        .args(["-H", "-n", "--multiline", pattern, "."])
+        .current_dir(config.vault_dir_string())
+        .output()?;
+    let mut by_file = group_matches_by_file(&String::from_utf8_lossy(&output.stdout));
+
+    let overlaid = config.source.overlaid_files();
+    if overlaid.is_empty() {
+        return Ok(by_file);
+    }
+    by_file.retain(|filename, _| !config.source.is_overlaid(filename));
     let regex = Regex::new(pattern)?;
-    let mut by_file: HashMap<String, Vec<(usize, String)>> = HashMap::new();
-    for (filename, content) in files {
-        let matches: Vec<(usize, String)> = split_lines_lossy(content.as_bytes())
-            .into_iter()
-            .enumerate()
-            .filter(|(_, line)| regex.is_match(line))
-            .map(|(index, line)| (index + 1, line))
-            .collect();
-        if !matches.is_empty() {
-            by_file.insert(filename.clone(), matches);
+    for filename in &overlaid {
+        if let Some(content) = config.source.read_string(filename) {
+            add_matches(&mut by_file, filename, &content, &regex);
         }
     }
     Ok(by_file)
+}
+
+fn add_matches(
+    by_file: &mut HashMap<String, Vec<(usize, String)>>,
+    filename: &str,
+    content: &str,
+    regex: &Regex,
+) {
+    let matches: Vec<(usize, String)> = split_lines_lossy(content.as_bytes())
+        .into_iter()
+        .enumerate()
+        .filter(|(_, line)| regex.is_match(line))
+        .map(|(index, line)| (index + 1, line))
+        .collect();
+    if !matches.is_empty() {
+        by_file.insert(filename.to_string(), matches);
+    }
 }
 
 /// The task lines a pattern finds, as addresses.

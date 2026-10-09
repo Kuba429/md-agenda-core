@@ -4282,3 +4282,90 @@ mod file_references_scenario {
         assert!(!found.contains_key("absent"));
     }
 }
+
+/// An overlay: the scenario's directory with `notes.md` and `fresh.md` handed
+/// in, as a client holding unwritten edits sends them.
+#[cfg(test)]
+mod overlay_scenario {
+    use super::scenarios::*;
+    use crate::bullet::bullet_by_uid;
+    use crate::bullet_search::search_bullets;
+    use crate::cli::handle_get_filtered_tasks;
+    use crate::config::AgendaConfig;
+    use crate::files::files_list;
+    use std::collections::BTreeMap;
+
+    const NOTES: &str = "- kept on disk #TODO @id(k1)\n- typed in the browser #TODO @id(t1)\n- a portal source, edited @id(p1)\n  - its child\n";
+    const FRESH: &str = "- born in memory #TODO\n";
+
+    fn held() -> BTreeMap<String, String> {
+        [("notes.md", NOTES), ("fresh.md", FRESH)]
+            .into_iter()
+            .map(|(path, content)| (path.to_string(), content.to_string()))
+            .collect()
+    }
+
+    fn config() -> AgendaConfig {
+        AgendaConfig::load_with_overlay(vault_path("overlay"), held()).unwrap()
+    }
+
+    fn titles(answer: &serde_json::Value) -> Vec<String> {
+        answer
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["title"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_query_reads_the_overlay_over_the_disk() {
+        let answer = handle_get_filtered_tasks(
+            &config(),
+            &Some("state:TODO".to_string()),
+            &Some(vec!["title".to_string()]),
+            false,
+            false,
+            false,
+        );
+
+        assert_eq!(
+            titles(&answer),
+            vec!["born in memory", "kept on disk", "typed in the browser"]
+        );
+    }
+
+    #[test]
+    fn search_bullets_reads_the_overlay_over_the_disk() {
+        let config = config();
+
+        let in_notes = |text: &str| -> Vec<String> {
+            search_bullets(&config, text, 50)
+                .unwrap()
+                .matches
+                .into_iter()
+                .filter(|found| found.file == "notes.md")
+                .map(|found| found.address)
+                .collect()
+        };
+
+        assert_eq!(in_notes("dropped"), Vec::<String>::new());
+        assert_eq!(in_notes("typed"), vec!["notes.md:2"]);
+    }
+
+    #[test]
+    fn a_bullet_reads_the_overlay_over_the_disk() {
+        let bullet = bullet_by_uid(&config(), "p1").unwrap();
+
+        assert_eq!(bullet.text, "a portal source, edited @id(p1)");
+        assert_eq!(bullet.body, "- its child");
+    }
+
+    #[test]
+    fn a_file_only_in_the_overlay_is_listed() {
+        assert_eq!(
+            files_list(&config()),
+            vec!["README.md", "fresh.md", "notes.md"]
+        );
+    }
+}
