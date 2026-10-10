@@ -50,6 +50,23 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
       clients lists for a vault with `#TODO` in prose or headings, so file it rather than slip it
       into the overlay work. Prove it first with a scenario under `test-vault/`.
 
+- #TODO `change --property` expands `$` in the value @effort(low) @priority(B)
+    - Found 2026-10-10 recording the web client's line-token fixtures: `task_change_property`
+      replaces an existing `@key(...)` with `replace_all(&content, format!("@{}({})", key, val))`,
+      and a replacement string expands `$0`, `$name`, `$$` — `change --property price 'a$0b$$c$5'`
+      writes `@price(a$c)`. Appending (no existing property) writes it literally. The fix is
+      `regex::NoExpand`. The browser writes the value as typed (not pinned until core agrees);
+      add a fixture case when this lands.
+
+- #TODO `change`'s tag and property edits reach past the token @effort(medium) @priority(C)
+    - A tag edit sees a `#tag` inside a code span: `--remove-tag x` empties the span
+      `` `#x` ``, and `--add-tag x` finds `` `#x` `` carried and adds nothing. A property removal
+      squeezes **every** double space on the line and trims its end, carried property or not.
+      Both cut against "a menu act changes only the token it names" (R15). The browser's copy
+      mirrors the first two (pinned) and skips the squeeze when nothing was removed. Changing
+      the code-span rule also changes what `tags_populate` reads, so what queries list — a
+      decision, asked of the user 2026-10-10.
+
 - #TODO `sort` by state is alphabetical, not the cycle order @effort(low) @priority(C)
     - `compare_by` compares `a.state.cmp(&b.state)`, so `--sort state` gives ARCHIVED, CANCELLED,
       DELEGATED, DONE, IN_PROGRESS, LATER, NEXT, TODO, WAIT. Nobody wants that order; the cycle
