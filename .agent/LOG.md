@@ -216,6 +216,12 @@ holds the mechanical workflow and outranks this file for that.
   already drifted, and writing the tables found a real bug: the plugin emitted `property:=high` for
   an empty key. **Two implementations of one grammar are allowed only because a change to one that
   the other does not follow now fails a suite.**
+- **The web client re-implements `change`'s token edits** (R19, 2026-10-10: a menu act edits
+  the browser's copy of the file, no round trip) — `web/frontend/src/repository/line-tokens.ts`,
+  held to this binary's own answers by `web/frontend/unit/fixtures/line-tokens.json`. **When
+  `change`, the tag/property grammar, the uid lookup or the fence rule changes, re-run
+  `bun unit/fixtures/make-line-token-fixtures.ts` in `web/frontend` (after `cargo install`) and
+  run `unit/LineTokens.test.ts`.**
 - **`API.md` here is the one CLI reference; the clients document their own use of it.** All three
   copies drifted: `--content` became `--title` (breaking nvim's capture), `--group` was documented
   for a year after removal, and every copy had six states of nine.
