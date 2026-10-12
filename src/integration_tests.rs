@@ -4930,7 +4930,9 @@ mod change_tags_scenario {
     }
 }
 
-/// `change` writes a property value as given (R20).
+/// `change` and the tag reader over the tokens a line really carries: a
+/// property value as given (R20), a `#tag` in inline code as text and a
+/// removal that takes one space (R21).
 #[cfg(test)]
 mod change_tokens_scenario {
     use super::scenarios::*;
@@ -4983,5 +4985,71 @@ mod change_tokens_scenario {
             line(&dir, 1),
             "- Pay the rent #TODO @cost($5 $0 $$ $name ${1})"
         );
+    }
+
+    #[test]
+    fn a_tag_in_inline_code_is_text() {
+        let dir = copy("code-span-tokens");
+
+        let task = run(&dir, &["task", "--task-id", "tasks.md:1"]);
+        let urgent = run(&dir, &["get", "--query", "tag:urgent"]);
+
+        assert_eq!(task["task"]["tags"], serde_json::json!(["ops"]));
+        assert_eq!(task["task"]["title"], "Run `grep #urgent` on the logs");
+        assert_eq!(urgent, serde_json::json!([]));
+    }
+
+    #[test]
+    fn removing_a_tag_leaves_the_one_in_code() {
+        let dir = copy("code-span-tokens");
+        let before = line(&dir, 1);
+
+        run(
+            &dir,
+            &["change", "--task-id", "tasks.md:1", "--remove-tag", "urgent"],
+        );
+
+        assert_eq!(line(&dir, 1), before);
+    }
+
+    #[test]
+    fn a_tag_only_in_code_is_added() {
+        let dir = copy("code-span-tokens");
+
+        run(
+            &dir,
+            &["change", "--task-id", "tasks.md:1", "--add-tag", "urgent"],
+        );
+
+        assert_eq!(
+            line(&dir, 1),
+            "- Run `grep #urgent` on the logs #TODO #ops #urgent"
+        );
+    }
+
+    #[test]
+    fn a_removed_property_takes_one_space() {
+        let dir = copy("code-span-tokens");
+
+        run(
+            &dir,
+            &["change", "--task-id", "tasks.md:2", "--property", "due"],
+        );
+
+        assert_eq!(line(&dir, 2), "- Call  Bob #TODO @who(me)");
+    }
+
+    #[test]
+    fn a_state_in_code_is_not_the_state() {
+        let dir = copy("code-span-tokens");
+
+        let task = run(&dir, &["task", "--task-id", "tasks.md:3"]);
+        run(
+            &dir,
+            &["change", "--task-id", "tasks.md:3", "--state", "TODO"],
+        );
+
+        assert_eq!(task["task"]["state"], "DONE");
+        assert_eq!(line(&dir, 3), "- Write the `#TODO` docs #TODO");
     }
 }

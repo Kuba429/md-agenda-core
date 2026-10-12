@@ -15,7 +15,7 @@ use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::search::{TextMatch, search_bullet_links};
-use crate::task::{TAG_RE, Task, body_end, compute_line_indent};
+use crate::task::{INLINE_CODE_RE, TAG_RE, Task, body_end, compute_line_indent};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
@@ -26,7 +26,6 @@ static MARKDOWN_LINK_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"!?\[([^\]]*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)"#).unwrap()
 });
 static WIKILINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"!?\[\[([^\]]*)\]\]").unwrap());
-static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
 static SCHEME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").unwrap());
 
 #[derive(Debug, Serialize, PartialEq)]

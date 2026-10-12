@@ -16,13 +16,37 @@ pub static IS_ONLY_META_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)\s*)+$").unwrap());
 pub static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
+pub static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
+
+/// A `#tag` written on a line: where it sits, and its name without the `#`.
+struct WrittenTag<'a> {
+    range: std::ops::Range<usize>,
+    name: &'a str,
+}
+
+/// Every tag on a line, in order — never one inside inline code, where
+/// `` `#x` `` is text. The code is blanked byte for byte, so the ranges still
+/// index the line as written.
+fn written_tags(line: &str) -> Vec<WrittenTag<'_>> {
+    let mut prose = line.to_string();
+    for code in INLINE_CODE_RE.find_iter(line) {
+        prose.replace_range(code.range(), &" ".repeat(code.len()));
+    }
+    TAG_RE
+        .find_iter(&prose)
+        .map(|found| WrittenTag {
+            range: found.range(),
+            name: &line[found.start() + 1..found.end()],
+        })
+        .collect()
+}
 
 /// The first tag `config.states` recognises; never "any uppercase tag", which
 /// made `#TODOLIST` a state.
 pub fn state_tag(config: &AgendaConfig, line: &str) -> Option<String> {
-    TAG_RE
-        .find_iter(line)
-        .map(|m| m.as_str()[1..].to_string())
+    written_tags(line)
+        .into_iter()
+        .map(|tag| tag.name.to_string())
         .find(|tag| config.is_valid_state(tag))
 }
 
@@ -54,8 +78,8 @@ pub struct Task {
 impl Task {
     pub fn tags_populate(&mut self, config: &AgendaConfig) {
         let mut state_taken = false;
-        TAG_RE.find_iter(&self.raw).for_each(|i| {
-            let tag = (i.as_str())[1..].to_string();
+        for written in written_tags(&self.raw) {
+            let tag = written.name.to_string();
             // The first recognised state wins; a second is an ordinary tag.
             if !state_taken && config.is_valid_state(&tag) {
                 state_taken = true;
@@ -63,7 +87,7 @@ impl Task {
             } else {
                 self.tags.push(tag);
             }
-        });
+        }
 
         let mut props = IndexMap::new();
         PROP_RE.find_iter(&self.raw).for_each(|m| {
@@ -100,7 +124,13 @@ impl Task {
         };
         t.tags_populate(config);
 
-        let mut cleaned = TAG_RE.replace_all(&line, "").to_string();
+        let mut cleaned = String::new();
+        let mut from = 0;
+        for tag in written_tags(&line) {
+            cleaned.push_str(&line[from..tag.range.start]);
+            from = tag.range.end;
+        }
+        cleaned.push_str(&line[from..]);
         cleaned = PROP_RE.replace_all(&cleaned, "").to_string();
 
         let mut title = cleaned.trim_start().to_string();
@@ -911,22 +941,24 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
 
 /// Matched as a whole tag: a substring match turns `#TODOLIST` into `#DONELIST`.
 fn line_with_state(config: &AgendaConfig, line: &str, new_state: &str) -> String {
-    let existing = TAG_RE
-        .find_iter(line)
-        .find(|m| config.is_valid_state(&m.as_str()[1..]));
+    let tags = written_tags(line);
+    let existing = tags.iter().find(|tag| config.is_valid_state(tag.name));
 
     if let Some(found) = existing {
         return format!(
             "{}#{}{}",
-            &line[..found.start()],
+            &line[..found.range.start],
             new_state,
-            &line[found.end()..]
+            &line[found.range.end..]
         );
     }
 
     // No state yet: before the first tag, so the state reads first, or at the end.
-    match line.find('#') {
-        Some(pos) => format!("{}#{} {}", &line[..pos], new_state, &line[pos..]),
+    match tags.first() {
+        Some(first) => {
+            let pos = first.range.start;
+            format!("{}#{} {}", &line[..pos], new_state, &line[pos..])
+        }
         None => format!("{} #{}", line, new_state),
     }
 }
@@ -995,7 +1027,7 @@ pub fn task_change_tags(
 }
 
 fn carries_tag(line: &str, tag: &str) -> bool {
-    TAG_RE.find_iter(line).any(|m| &m.as_str()[1..] == tag)
+    written_tags(line).iter().any(|written| written.name == tag)
 }
 
 fn line_with_tag(line: &str, tag: &str) -> String {
@@ -1009,23 +1041,33 @@ fn line_with_tag(line: &str, tag: &str) -> String {
 }
 
 /// Every `#tag` written as this tag, whole — `#work` is not in `#work-life` —
-/// with one space: the one before it, or the one after it when it opens the
-/// line or follows other whitespace. A tag glued to a word goes alone, or the
-/// word would be glued to what follows.
+/// with one space beside it.
 fn line_without_tag(line: &str, tag: &str) -> String {
+    let named = written_tags(line)
+        .into_iter()
+        .filter(|written| written.name == tag)
+        .map(|written| written.range);
+    line_without_tokens(line, named)
+}
+
+/// The line without these tokens, each with one space: the one before it, or
+/// the one after it when it opens the line or follows other whitespace. A
+/// token glued to a word goes alone, or the word would be glued to what
+/// follows. Every other space stays.
+fn line_without_tokens(
+    line: &str,
+    tokens: impl Iterator<Item = std::ops::Range<usize>>,
+) -> String {
     let mut kept = String::new();
     let mut from = 0;
-    for found in TAG_RE.find_iter(line) {
-        if &found.as_str()[1..] != tag {
-            continue;
-        }
-        let before = &line[from..found.start()];
+    for found in tokens {
+        let before = &line[from..found.start];
         let (start, end) = if before.ends_with(' ') {
-            (found.start() - 1, found.end())
-        } else if opens_a_word(&kept, before) && line[found.end()..].starts_with(' ') {
-            (found.start(), found.end() + 1)
+            (found.start - 1, found.end)
+        } else if opens_a_word(&kept, before) && line[found.end..].starts_with(' ') {
+            (found.start, found.end + 1)
         } else {
-            (found.start(), found.end())
+            (found.start, found.end)
         };
         kept.push_str(&line[from..start]);
         from = end;
@@ -1064,19 +1106,21 @@ pub fn task_change_property(
         .map_err(|e| e.to_string())?;
 
     if let Some(val) = value {
+        let written = format!("@{}({})", key, val);
         if prop_re.is_match(&new_content) {
             let written = format!("@{}({})", key, val);
             new_content = prop_re
                 .replace_all(&new_content, regex::NoExpand(&written))
                 .to_string();
         } else if new_content.ends_with(' ') {
-            new_content.push_str(&format!("@{}({})", key, val));
+            new_content.push_str(&written);
         } else {
-            new_content.push_str(&format!(" @{}({})", key, val));
+            new_content.push(' ');
+            new_content.push_str(&written);
         }
     } else {
-        new_content = prop_re.replace_all(&new_content, "").to_string();
-        new_content = new_content.replace("  ", " ").trim_end().to_string();
+        let carried = prop_re.find_iter(content).map(|found| found.range());
+        new_content = line_without_tokens(content, carried);
     }
 
     file.lines[file.line_nr - 1] = format!("{}{}", indent, new_content);
