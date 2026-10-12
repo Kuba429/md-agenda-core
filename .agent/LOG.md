@@ -55,6 +55,11 @@ holds the mechanical workflow and outranks this file for that.
   can look like a heading or a task. `code_block::code_lines` is the one definition of which lines
   are code — grep, index, parent, children, body, insert index and child indent all read it. An
   unclosed fence is not a fence.
+- **A `#tag` inside inline code is text** (R21, 2026-10-12). `task.rs::written_tags` is the one
+  reader of a line's tags — state, tags, title, `change`'s tag edits — and blanks code spans
+  first. A tag edit that emptied `` `#x` `` and a query counting it both broke "a menu act
+  changes only the token it names". A removed token takes one space beside it
+  (`line_without_tokens`), never every double space on the line.
 - **The state list is config, not a constant.** `AgendaConfig` owns `states` and `done_states`;
   `grep::TASK_STATES` survives only as `new()`'s seed. Never read the state list out of a README —
   read the config, or ask `agenda-core states`.

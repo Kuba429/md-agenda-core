@@ -339,6 +339,13 @@ as itself is a 400, and so is one tag both added and removed — all checked
 before anything is written. This is the tag edit for a line a person wrote:
 `set --tag` replaces every tag and re-renders the line.
 
+A `#tag` inside inline code (`` `#x` ``) is text, not a tag: it is not read as
+one, not removed by `--remove-tag x`, and does not count as carried for
+`--add-tag x`. A `--property` value is written exactly as given (`$` included).
+Removing a property takes every `@KEY(...)` off the line with one space beside
+each; every other space on the line stays, and removing one the line does not
+carry changes nothing.
+
 ### `change` and `set` are not the same edit
 
 Both can set a state or a property, and they write the line **differently on
