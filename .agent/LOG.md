@@ -227,6 +227,11 @@ holds the mechanical workflow and outranks this file for that.
   `change`, the tag/property grammar, the uid lookup or the fence rule changes, re-run
   `bun unit/fixtures/make-line-token-fixtures.ts` in `web/frontend` (after `cargo install`) and
   run `unit/LineTokens.test.ts`.**
+- **…and core's bullet reading and `bullet-set`** (R16, 2026-10-12: a journal day — later a
+  portal — reads and splices its bullet in the browser) — `web/frontend/src/repository/bullet-text.ts`,
+  held by `web/frontend/unit/fixtures/bullet-text.json`. **When `bullet.rs`, `body_end`,
+  `dedent_lines`, `child_indent` or the fence rule changes, re-run
+  `bun unit/fixtures/make-bullet-fixtures.ts` (after `cargo install`) and `unit/BulletText.test.ts`.**
 - **`API.md` here is the one CLI reference; the clients document their own use of it.** All three
   copies drifted: `--content` became `--title` (breaking nvim's capture), `--group` was documented
   for a year after removal, and every copy had six states of nine.
