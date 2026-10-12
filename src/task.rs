@@ -1065,8 +1065,9 @@ pub fn task_change_property(
 
     if let Some(val) = value {
         if prop_re.is_match(&new_content) {
+            let written = format!("@{}({})", key, val);
             new_content = prop_re
-                .replace_all(&new_content, format!("@{}({})", key, val))
+                .replace_all(&new_content, regex::NoExpand(&written))
                 .to_string();
         } else if new_content.ends_with(' ') {
             new_content.push_str(&format!("@{}({})", key, val));

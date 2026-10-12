@@ -4929,3 +4929,59 @@ mod change_tags_scenario {
         );
     }
 }
+
+/// `change` writes a property value as given (R20).
+#[cfg(test)]
+mod change_tokens_scenario {
+    use super::scenarios::*;
+    use crate::cli::{Args, CliOutput, output_for};
+    use clap::Parser;
+
+    fn copy(scenario: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            vault_path(scenario).join("tasks.md"),
+            dir.path().join("tasks.md"),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn run(dir: &tempfile::TempDir, args: &[&str]) -> serde_json::Value {
+        let vault = dir.path().to_string_lossy().to_string();
+        let mut argv = vec!["agenda-core", "--vault-dir", vault.as_str()];
+        argv.extend_from_slice(args);
+        match output_for(&Args::parse_from(argv)) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        }
+    }
+
+    fn line(dir: &tempfile::TempDir, number: usize) -> String {
+        let content = std::fs::read_to_string(dir.path().join("tasks.md")).unwrap();
+        content.lines().nth(number - 1).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_property_value_is_written_as_given() {
+        let dir = copy("change-property-literal");
+
+        let answer = run(
+            &dir,
+            &[
+                "change",
+                "--task-id",
+                "tasks.md:1",
+                "--property",
+                "cost",
+                "$5 $0 $$ $name ${1}",
+            ],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(
+            line(&dir, 1),
+            "- Pay the rent #TODO @cost($5 $0 $$ $name ${1})"
+        );
+    }
+}
