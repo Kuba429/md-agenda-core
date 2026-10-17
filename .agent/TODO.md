@@ -23,6 +23,13 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ## Planned
 
+- #TODO properties skip inline code, as tags do @effort(medium) @priority(B)
+    - Since 2026-10-12 `written_tags` blanks inline code before `TAG_RE`, but `PROP_RE` still
+      runs on the raw line (`Task::from_string`, the title's clean-up): `` `@due(x)` `` written
+      as code is a property, `` `@id(x)` `` an id. The web client's `line-tokens.ts` mirrors
+      core and moves with it (`unit/fixtures/line-tokens.json`). Found in the review of
+      2026-10-17.
+
 - #TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
     - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
       `task_filename_get`/`task_line_get`. It is an *address*, not an identity: inserting a line
