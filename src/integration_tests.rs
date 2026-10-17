@@ -5052,4 +5052,49 @@ mod change_tokens_scenario {
         assert_eq!(task["task"]["state"], "DONE");
         assert_eq!(line(&dir, 3), "- Write the `#TODO` docs #TODO");
     }
+
+    #[test]
+    fn a_property_in_inline_code_is_text() {
+        let dir = copy("code-span-tokens");
+
+        let task = run(&dir, &["task", "--task-id", "tasks.md:4"]);
+
+        assert_eq!(task["task"]["properties"], serde_json::json!({}));
+        assert_eq!(task["task"]["uid"], serde_json::Value::Null);
+        assert_eq!(task["task"]["title"], "Explain `@due(x)` and `@id(abc)`");
+    }
+
+    #[test]
+    fn a_property_only_in_code_is_added() {
+        let dir = copy("code-span-tokens");
+
+        run(
+            &dir,
+            &[
+                "change",
+                "--task-id",
+                "tasks.md:4",
+                "--property",
+                "due",
+                "2026-10-21",
+            ],
+        );
+
+        assert_eq!(
+            line(&dir, 4),
+            "- Explain `@due(x)` and `@id(abc)` #TODO @due(2026-10-21)"
+        );
+    }
+
+    #[test]
+    fn removing_a_property_leaves_the_one_in_code() {
+        let dir = copy("code-span-tokens");
+
+        run(
+            &dir,
+            &["change", "--task-id", "tasks.md:5", "--property", "due"],
+        );
+
+        assert_eq!(line(&dir, 5), "- Ship `@due(x)` notes #TODO");
+    }
 }

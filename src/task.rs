@@ -18,6 +18,42 @@ pub static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
 pub static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
 
+/// The line with its inline code blanked byte for byte: what an annotation is
+/// read from, so `` `#x` `` and `` `@k(v)` `` stay text and every range found
+/// still indexes the line as written.
+fn without_inline_code(line: &str) -> String {
+    let mut prose = line.to_string();
+    for code in INLINE_CODE_RE.find_iter(line) {
+        prose.replace_range(code.range(), &" ".repeat(code.len()));
+    }
+    prose
+}
+
+/// An `@key(value)` written on a line, outside inline code.
+struct WrittenProperty<'a> {
+    range: std::ops::Range<usize>,
+    key: &'a str,
+    value: &'a str,
+}
+
+/// Every property on a line, in order — never one inside inline code.
+fn written_properties(line: &str) -> Vec<WrittenProperty<'_>> {
+    let prose = without_inline_code(line);
+    PROP_RE
+        .captures_iter(&prose)
+        .map(|found| {
+            let whole = found.get(0).unwrap();
+            let key = found.get(1).unwrap();
+            let value = found.get(2).unwrap();
+            WrittenProperty {
+                range: whole.range(),
+                key: &line[key.range()],
+                value: &line[value.range()],
+            }
+        })
+        .collect()
+}
+
 /// A `#tag` written on a line: where it sits, and its name without the `#`.
 struct WrittenTag<'a> {
     range: std::ops::Range<usize>,
@@ -28,10 +64,7 @@ struct WrittenTag<'a> {
 /// `` `#x` `` is text. The code is blanked byte for byte, so the ranges still
 /// index the line as written.
 fn written_tags(line: &str) -> Vec<WrittenTag<'_>> {
-    let mut prose = line.to_string();
-    for code in INLINE_CODE_RE.find_iter(line) {
-        prose.replace_range(code.range(), &" ".repeat(code.len()));
-    }
+    let prose = without_inline_code(line);
     TAG_RE
         .find_iter(&prose)
         .map(|found| WrittenTag {
@@ -90,19 +123,9 @@ impl Task {
         }
 
         let mut props = IndexMap::new();
-        PROP_RE.find_iter(&self.raw).for_each(|m| {
-            if let Some(captures) = PROP_RE.captures(m.as_str()) {
-                let key = captures
-                    .get(1)
-                    .map(|c| c.as_str().to_string())
-                    .unwrap_or_default();
-                let value = captures
-                    .get(2)
-                    .map(|c| c.as_str().to_string())
-                    .unwrap_or_default();
-                props.insert(key, value);
-            }
-        });
+        for written in written_properties(&self.raw) {
+            props.insert(written.key.to_string(), written.value.to_string());
+        }
         self.uid = props.shift_remove(ID_PROPERTY);
         self.properties = props;
     }
@@ -124,14 +147,19 @@ impl Task {
         };
         t.tags_populate(config);
 
+        let mut annotations: Vec<std::ops::Range<usize>> = written_tags(&line)
+            .into_iter()
+            .map(|tag| tag.range)
+            .chain(written_properties(&line).into_iter().map(|prop| prop.range))
+            .collect();
+        annotations.sort_by_key(|range| range.start);
         let mut cleaned = String::new();
         let mut from = 0;
-        for tag in written_tags(&line) {
-            cleaned.push_str(&line[from..tag.range.start]);
-            from = tag.range.end;
+        for range in annotations {
+            cleaned.push_str(&line[from..range.start]);
+            from = range.end;
         }
         cleaned.push_str(&line[from..]);
-        cleaned = PROP_RE.replace_all(&cleaned, "").to_string();
 
         let mut title = cleaned.trim_start().to_string();
         if let Some(stripped) = title
@@ -1102,16 +1130,23 @@ pub fn task_change_property(
 
     let mut new_content = content.to_string();
 
-    let prop_re = regex::Regex::new(&format!(r"@{}\([^)]*\)", regex::escape(key)))
-        .map_err(|e| e.to_string())?;
+    let carried: Vec<std::ops::Range<usize>> = written_properties(content)
+        .into_iter()
+        .filter(|written| written.key == key)
+        .map(|written| written.range)
+        .collect();
 
     if let Some(val) = value {
         let written = format!("@{}({})", key, val);
-        if prop_re.is_match(&new_content) {
-            let written = format!("@{}({})", key, val);
-            new_content = prop_re
-                .replace_all(&new_content, regex::NoExpand(&written))
-                .to_string();
+        if !carried.is_empty() {
+            new_content = String::new();
+            let mut from = 0;
+            for range in &carried {
+                new_content.push_str(&content[from..range.start]);
+                new_content.push_str(&written);
+                from = range.end;
+            }
+            new_content.push_str(&content[from..]);
         } else if new_content.ends_with(' ') {
             new_content.push_str(&written);
         } else {
@@ -1119,8 +1154,7 @@ pub fn task_change_property(
             new_content.push_str(&written);
         }
     } else {
-        let carried = prop_re.find_iter(content).map(|found| found.range());
-        new_content = line_without_tokens(content, carried);
+        new_content = line_without_tokens(content, carried.into_iter());
     }
 
     file.lines[file.line_nr - 1] = format!("{}{}", indent, new_content);
