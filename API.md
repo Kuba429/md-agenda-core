@@ -347,6 +347,7 @@ for `--add-tag x` or `--property key value`. A `--property` value is written exa
 A `#tag` is read only where it starts the line or follows whitespace, and ends the line or
 meets whitespace or `.,;:!?)]`: a URL fragment (`x.org/#a`) and `a#b` are text, for tags and
 states alike.
+
 Removing a property takes every `@KEY(...)` off the line with one space beside
 each; every other space on the line stays, and removing one the line does not
 carry changes nothing.
