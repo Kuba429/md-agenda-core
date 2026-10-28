@@ -10,6 +10,7 @@ use crate::config::AgendaConfig;
 use crate::fs_utils::split_lines_lossy;
 use crate::query::{GrepStrategy, strategy_regex};
 use crate::source::VaultSource;
+use crate::task::tag_ranges;
 
 pub const TASK_STATES: &[&str] = &[
     "TODO",
@@ -41,37 +42,36 @@ impl TaskAddress {
     }
 }
 
+/// Matches `#name` for any of `names`, written as a tag: after whitespace or at the start of a
+/// line, before whitespace, closing punctuation or the end (`task::tag_ranges`).
+fn tags_pattern<'a>(names: impl Iterator<Item = &'a String>) -> String {
+    let names: Vec<String> = names.map(|name| regex::escape(name)).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        r"(?m:^|[^\S\n])#(?:{})(?m:$|[^\S\n]|[.,;:!?)\]])",
+        names.join("|")
+    )
+}
+
 pub fn pattern_get(states: &[String], excluded: Option<&HashSet<String>>) -> String {
-    states
-        .iter()
-        .filter(|state| {
-            if let Some(ex) = excluded {
-                !ex.contains(*state)
-            } else {
-                true
-            }
-        })
-        .map(|tag| "#".to_string() + tag)
-        .collect::<Vec<_>>()
-        .join("|")
+    tags_pattern(
+        states
+            .iter()
+            .filter(|state| excluded.is_none_or(|ex| !ex.contains(*state))),
+    )
 }
 
 pub fn pattern_get_include(states: &[String], included: &HashSet<String>) -> String {
-    states
-        .iter()
-        .filter(|state| included.contains(*state))
-        .map(|tag| "#".to_string() + tag)
-        .collect::<Vec<_>>()
-        .join("|")
+    tags_pattern(states.iter().filter(|state| included.contains(*state)))
 }
 
 /// Pattern matching any state tag OR any of the given tags. The candidate
 /// pattern for a tag-filtered grep, which has to reach lines whose tag and state
 /// are written in either order.
 pub fn pattern_get_tags(states: &[String], tags: &[String]) -> String {
-    let state_pattern = pattern_get(states, None);
-    let tag_patterns: Vec<String> = tags.iter().map(|t| format!("#{}", t)).collect();
-    format!("{}|{}", state_pattern, tag_patterns.join("|"))
+    tags_pattern(states.iter().chain(tags))
 }
 
 /// Pattern matching a `@key(value)` annotation. `property` is either a bare
@@ -124,8 +124,17 @@ fn line_check_for(strategy: &GrepStrategy) -> LineCheck {
     }
 }
 
+fn line_tag_names(line: &str) -> Vec<&str> {
+    tag_ranges(line)
+        .into_iter()
+        .map(|range| &line[range.start + 1..range.end])
+        .collect()
+}
+
 fn line_has_any_state(states: &[String], line: &str) -> bool {
-    states.iter().any(|s| line.contains(&format!("#{}", s)))
+    line_tag_names(line)
+        .iter()
+        .any(|name| states.iter().any(|state| state == name))
 }
 
 fn line_check_passes(check: &LineCheck, line: Option<&str>, states: &[String]) -> bool {
@@ -139,7 +148,9 @@ fn line_check_passes(check: &LineCheck, line: Option<&str>, states: &[String]) -
         LineCheck::TaggedTaskLine { tags } => {
             let Some(line) = line else { return false };
 
-            let has_tag = tags.iter().any(|t| line.contains(&format!("#{}", t)));
+            let has_tag = line_tag_names(line)
+                .iter()
+                .any(|name| tags.iter().any(|tag| tag == name));
 
             has_tag && line_has_any_state(states, line)
         }
@@ -462,9 +473,21 @@ mod tests {
         let included = state_set(&["TODO", "IN_PROGRESS"]);
 
         let pattern = pattern_get_include(&default_states(), &included);
-        assert!(pattern.contains("#TODO"));
-        assert!(pattern.contains("#IN_PROGRESS"));
-        assert!(!pattern.contains("#DONE"));
+        let regex = Regex::new(&pattern).unwrap();
+        assert!(regex.is_match("- a #TODO"));
+        assert!(regex.is_match("- a #IN_PROGRESS"));
+        assert!(!regex.is_match("- a #DONE"));
+    }
+
+    #[test]
+    fn a_state_pattern_skips_a_tag_glued_to_a_word() {
+        let regex = Regex::new(&pattern_get(&default_states(), None)).unwrap();
+        assert!(regex.is_match("#TODO at the start"));
+        assert!(regex.is_match("- end #DONE"));
+        assert!(regex.is_match("- pay #TODO, then"));
+        assert!(!regex.is_match("- x.org/#TODO"));
+        assert!(!regex.is_match("- glued#TODO"));
+        assert!(!regex.is_match("- #TODOLIST"));
     }
 
     #[test]

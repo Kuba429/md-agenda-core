@@ -5006,7 +5006,13 @@ mod change_tokens_scenario {
 
         run(
             &dir,
-            &["change", "--task-id", "tasks.md:1", "--remove-tag", "urgent"],
+            &[
+                "change",
+                "--task-id",
+                "tasks.md:1",
+                "--remove-tag",
+                "urgent",
+            ],
         );
 
         assert_eq!(line(&dir, 1), before);
@@ -5096,5 +5102,28 @@ mod change_tokens_scenario {
         );
 
         assert_eq!(line(&dir, 5), "- Ship `@due(x)` notes #TODO");
+    }
+
+    #[test]
+    fn a_tag_follows_whitespace() {
+        let dir = copy("tag-boundaries");
+
+        let tasks = run(&dir, &["get"]);
+        let ids: Vec<&str> = tasks
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["id"].as_str().unwrap())
+            .collect();
+        let fragment = run(&dir, &["task", "--task-id", "tasks.md:2"]);
+        let punctuated = run(&dir, &["task", "--task-id", "tasks.md:3"]);
+
+        assert_eq!(ids, vec!["tasks.md:2", "tasks.md:3"]);
+        assert_eq!(fragment["task"]["tags"], serde_json::json!([]));
+        assert_eq!(punctuated["task"]["tags"], serde_json::json!(["urgent"]));
+        assert_eq!(
+            run(&dir, &["get", "--query", "tag:ops"]),
+            serde_json::json!([])
+        );
     }
 }

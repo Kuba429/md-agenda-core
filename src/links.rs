@@ -15,7 +15,7 @@ use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::search::{TextMatch, search_bullet_links};
-use crate::task::{INLINE_CODE_RE, TAG_RE, Task, body_end, compute_line_indent};
+use crate::task::{INLINE_CODE_RE, Task, body_end, compute_line_indent, tag_ranges};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
@@ -524,9 +524,9 @@ fn targets(line: &str) -> Vec<Target<'_>> {
 fn line_tags(config: &AgendaConfig, prose: &str) -> Vec<String> {
     let without_wikilinks = WIKILINK_RE.replace_all(prose, " ");
     let without_links = MARKDOWN_LINK_RE.replace_all(&without_wikilinks, "$1");
-    TAG_RE
-        .find_iter(&without_links)
-        .map(|m| m.as_str()[1..].to_string())
+    tag_ranges(&without_links)
+        .into_iter()
+        .map(|range| without_links[range.start + 1..range.end].to_string())
         .filter(|tag| !config.is_valid_state(tag))
         .collect()
 }

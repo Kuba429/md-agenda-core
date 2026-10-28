@@ -10,10 +10,10 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-pub static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
+static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
 pub static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
 pub static IS_ONLY_META_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)\s*)+$").unwrap());
+    Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)(\s+|$))+$").unwrap());
 pub static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
 pub static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
@@ -54,6 +54,26 @@ fn written_properties(line: &str) -> Vec<WrittenProperty<'_>> {
         .collect()
 }
 
+/// Where each `#tag` sits in `text`. A tag starts the line or follows whitespace, and ends
+/// the line or meets whitespace or closing punctuation, so `x.org/#a` and `a#b` are text.
+pub fn tag_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    TAG_RE
+        .find_iter(text)
+        .filter(|found| {
+            let opens = text[..found.start()]
+                .chars()
+                .next_back()
+                .is_none_or(char::is_whitespace);
+            let closes = text[found.end()..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || ".,;:!?)]".contains(c));
+            opens && closes
+        })
+        .map(|found| found.range())
+        .collect()
+}
+
 /// A `#tag` written on a line: where it sits, and its name without the `#`.
 struct WrittenTag<'a> {
     range: std::ops::Range<usize>,
@@ -65,11 +85,11 @@ struct WrittenTag<'a> {
 /// index the line as written.
 fn written_tags(line: &str) -> Vec<WrittenTag<'_>> {
     let prose = without_inline_code(line);
-    TAG_RE
-        .find_iter(&prose)
-        .map(|found| WrittenTag {
-            range: found.range(),
-            name: &line[found.start() + 1..found.end()],
+    tag_ranges(&prose)
+        .into_iter()
+        .map(|range| WrittenTag {
+            name: &line[range.start + 1..range.end],
+            range,
         })
         .collect()
 }
@@ -1082,10 +1102,7 @@ fn line_without_tag(line: &str, tag: &str) -> String {
 /// the one after it when it opens the line or follows other whitespace. A
 /// token glued to a word goes alone, or the word would be glued to what
 /// follows. Every other space stays.
-fn line_without_tokens(
-    line: &str,
-    tokens: impl Iterator<Item = std::ops::Range<usize>>,
-) -> String {
+fn line_without_tokens(line: &str, tokens: impl Iterator<Item = std::ops::Range<usize>>) -> String {
     let mut kept = String::new();
     let mut from = 0;
     for found in tokens {
@@ -1252,7 +1269,7 @@ mod tests {
         assert_eq!(line_without_tag("- a #TODO #x", "x"), "- a #TODO");
         assert_eq!(line_without_tag("#x #x #TODO a", "x"), "#TODO a");
         assert_eq!(line_without_tag("- a #x #x #TODO", "x"), "- a #TODO");
-        assert_eq!(line_without_tag("- a#x #TODO", "x"), "- a #TODO");
+        assert_eq!(line_without_tag("- a#x #TODO", "x"), "- a#x #TODO");
         assert_eq!(line_without_tag("- a #xy #TODO", "x"), "- a #xy #TODO");
     }
 

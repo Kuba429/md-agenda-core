@@ -15,7 +15,7 @@ A task is a bullet line in an ordinary markdown file:
 - **Properties** — `@key(value)`. Typed pairs, which is what makes sorting, date
   grouping and comparison possible. A new queryable attribute should almost
   always be a property rather than a tag.
-- **Tags** — `#tag`. Free labels with no built-in meaning.
+- **Tags** — `#tag`. Free labels with no built-in meaning. A tag (a state too) starts the line or follows whitespace, and ends the line or meets whitespace or `.,;:!?)]`, so `x.org/#a` and `a#b` are text.
 - **Body** — the lines indented beneath, which may themselves be tasks. A blank
   line inside a body is content; the body ends where the indentation does.
 - **Identity** — `@id(...)`, written by `agenda-core index` and lifted out of the

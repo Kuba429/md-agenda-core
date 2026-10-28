@@ -668,6 +668,7 @@ mod tests {
     }
 
     use super::*;
+    use regex::Regex;
     use std::collections::HashSet;
 
     use crate::task::Task;
@@ -1426,7 +1427,10 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         let regex = strategy_regex(&strategy, &states);
-        assert!(regex.contains("#TODO"), "union regex must grep open states");
+        assert!(
+            Regex::new(&regex).unwrap().is_match("- a #TODO"),
+            "union regex must grep open states"
+        );
         for day in ["2026-07-06", "2026-07-07"] {
             let day_regex = strategy_regex(
                 &GrepStrategy::Property {
