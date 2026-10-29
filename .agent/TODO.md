@@ -39,6 +39,20 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ## AI Suggestions — pending
 
+- #TODO suspicions left by the `line.rs` review (2026-10-29) @effort(low) @priority(C)
+    - `search_bullet_links` (`search.rs:17`, behind `file-references`) reads `[[id:…]]` with its
+      own regex, inline code included, while `backlinks` reads links through `line::links`,
+      which skips code: the two disagree on ``use `[[id:7]]` ``. Kept literal on purpose so
+      far (`one_pass_finds_what_a_search_per_id_does` pins it to `search_text`): decide
+      whether a quoted link is a reference before deleting a bullet.
+    - `dedent_lines` with tabs and spaces mixed in one body can still flatten nesting:
+      `   z` / `\t\tx` / `     y` dedents by 3, the overshooting tab stays (`\tx`, 2 columns)
+      and `y` lands at 2 too, a sibling of `x`. Rare; a fix is a rule (round up? re-indent?).
+    - `line.rs` has two indent alphabets: `indent`/`strip_indent` count space and tab,
+      `split_indent`/`is_bullet`/`bullet_text`/`is_heading` trim any Unicode whitespace. A
+      bullet indented with a no-break space is a bullet at 0 columns: `body_end` and
+      `compute_parent` read it top-level, `set` keeps its indent. Pick one alphabet.
+
 - #TODO a non-bullet line with a state tag is listed as a task by `get` @effort(low) @priority(B)
     - Found 2026-10-09 writing the `overlay` scenario: a prose line in a `.md` file,
       `and a file … #TODO`, came back from `get --query state:TODO` (and plain `get`) on a
@@ -229,6 +243,9 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       stop. So `- A #TODO / ## B / - B #TODO` (B indented): `parent B` = A, `children A` = [].
       The bullet tree disagrees again: `bullet` puts `  later prose` after a blank into a bullet's
       text, `search-bullets` answers it as its own line.
+    - A fourth: `subtask_insert_index` (`task.rs:570`) stops at any `trim_start().starts_with('#')`,
+      so a body line opening with a tag (`  #later follow up`) makes `add` insert mid-body,
+      before the existing children. Found in the `line.rs` review (2026-10-29).
     - Pick one rule (recommended: any non-blank non-code line pops ancestors at its indent or
       deeper, any heading ends the outline — what `body_end` does), check it against the web's
       `parseMarkdownIntoTree`, pin with scenarios, re-run `make-bullet-fixtures.ts`.
