@@ -14,9 +14,7 @@ use std::collections::HashSet;
 use std::process::Command;
 use std::sync::Arc;
 
-use once_cell::sync::Lazy;
 use rayon::prelude::*;
-use regex::Regex;
 use serde::Serialize;
 
 use crate::bullet::bullet_path;
@@ -26,8 +24,6 @@ use crate::config::AgendaConfig;
 use crate::line;
 use crate::source::VaultSource;
 use crate::task::{Task, has_state};
-
-static ID_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r" ?@id\([^)]*\)").unwrap());
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct TrailStep {
@@ -369,7 +365,9 @@ pub(crate) fn without_id(text: &str) -> String {
     if !text.contains("@id(") {
         return text.trim_end().to_string();
     }
-    ID_RE.replace_all(text, "").trim_end().to_string()
+    line::without_property(text, line::ID_PROPERTY)
+        .trim_end()
+        .to_string()
 }
 
 /// Every occurrence of every word in `text`, as UTF-16 ranges sorted by start,
@@ -493,6 +491,17 @@ fn to_match(config: &AgendaConfig, found: Found) -> BulletMatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_id_in_inline_code_stays_in_the_text() {
+        assert_eq!(without_id("run `@id(x)` now @id(7)"), "run `@id(x)` now");
+    }
+
+    #[test]
+    fn an_id_that_opens_the_text_takes_the_space_after_it() {
+        assert_eq!(without_id("@id(1) text"), "text");
+        assert_eq!(without_id("text @id(1)"), "text");
+    }
 
     /// The budget from the plan: under 100 ms on 2 000 files of 100 lines.
     /// `cargo test --lib bullet_search -- --ignored --nocapture`.

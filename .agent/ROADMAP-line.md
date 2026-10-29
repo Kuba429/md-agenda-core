@@ -93,17 +93,14 @@ fixtures pin `bullet.rs`.
   code is text (the task gets a fresh `@id`), and with several the *last* is replaced. A
   reissued duplicate settles. The web client has no `@id` writer; its reader
   (`task/grammar.ts::uidOn`) already takes the last outside code, so W needs nothing here.
+- `search-bullets`, `backlinks` and `file-references` strip a bullet's `@id` with the line
+  grammar: an `@id(` in inline code stays in the text, and an id that opens the text takes the
+  space after it (`@id(1) text` reads `text`, not ` text`). The returned `text` and its UTF-16
+  match ranges move for those lines only.
 
 Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
-
-### 9. Remove the last `@id` reader
-
-`bullet_search.rs::ID_RE` / `without_id` becomes `line::without_property(text, "id")` over the
-same grammar (inline code kept, one space removed as `change` does). This is a
-**BEHAVIOUR CHANGE** if `search-bullets` answered text differently for an `@id(` in code; add
-the scenario first. Delete `ID_RE`.
 
 ### 10. Close out
 
