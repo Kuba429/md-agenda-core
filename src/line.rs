@@ -8,6 +8,7 @@ static MARKDOWN_LINK_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"!?\[([^\]]*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)"#).unwrap()
 });
 static WIKILINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"!?\[\[([^\]]*)\]\]").unwrap());
+static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
 static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
 
 /// How many columns a tab counts as when indentation is measured. `AgendaConfig::tab_width`
@@ -187,6 +188,16 @@ pub(crate) fn without_links(prose: &str) -> String {
         .into_owned()
 }
 
+/// The line without a leading heading marker: `## Title` reads as `Title`.
+pub(crate) fn strip_heading(line: &str) -> String {
+    HEADING_RE.replace(line, "").to_string()
+}
+
+/// A level-one heading, which ends a task's body.
+pub(crate) fn is_heading(line: &str) -> bool {
+    line.trim_start().starts_with("# ")
+}
+
 /// Where each `#tag` sits in `text`. A tag starts the line or follows whitespace, and ends
 /// the line or meets whitespace or closing punctuation, so `x.org/#a` and `a#b` are text.
 pub(crate) fn tag_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
@@ -349,6 +360,21 @@ mod tests {
     #[test]
     fn a_markdown_destination_holding_a_wikilink_is_one_link() {
         assert_eq!(targets("[x](<[[a]]>)").len(), 1);
+    }
+
+    #[test]
+    fn a_heading_marker_is_stripped() {
+        assert_eq!(strip_heading("# Title"), "Title");
+        assert_eq!(strip_heading("## Subtitle"), "Subtitle");
+        assert_eq!(strip_heading("No heading"), "No heading");
+    }
+
+    #[test]
+    fn only_a_level_one_heading_ends_a_body() {
+        assert!(is_heading("# a"));
+        assert!(is_heading("  # a"));
+        assert!(!is_heading("## a"));
+        assert!(!is_heading("#a"));
     }
 
     #[test]

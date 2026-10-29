@@ -11,7 +11,6 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-pub static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
 pub static IS_ONLY_META_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)(\s+|$))+$").unwrap());
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
@@ -73,7 +72,7 @@ impl Task {
     }
 
     pub fn from_string(config: &AgendaConfig, line: &str, id: &str) -> Task {
-        let line = line_strip(line);
+        let line = line::strip_heading(line);
         let mut t = Task {
             tags: vec![],
             state: "".to_string(),
@@ -124,10 +123,6 @@ impl PartialEq for Task {
 }
 
 impl Eq for Task {}
-
-pub fn line_strip(line: &str) -> String {
-    HEADING_RE.replace(line, "").to_string()
-}
 
 pub fn has_state(config: &AgendaConfig, line: &str) -> bool {
     state_tag(config, line).is_some()
@@ -188,7 +183,7 @@ pub fn compute_parent(
         }
         let line = &file_lines[i];
 
-        if is_line_heading(line) {
+        if line::is_heading(line) {
             break;
         }
 
@@ -636,10 +631,6 @@ pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, V
     }
 
     acc
-}
-
-fn is_line_heading(line: &str) -> bool {
-    line.trim_start().starts_with("# ")
 }
 
 pub fn task_get_from_lines(
@@ -1410,13 +1401,6 @@ mod tests {
             task.properties.get("scheduled"),
             Some(&"2024-01-15".to_string())
         );
-    }
-
-    #[test]
-    fn test_line_strip() {
-        assert_eq!(line_strip("# Title"), "Title");
-        assert_eq!(line_strip("## Subtitle"), "Subtitle");
-        assert_eq!(line_strip("No heading"), "No heading");
     }
 
     #[test]

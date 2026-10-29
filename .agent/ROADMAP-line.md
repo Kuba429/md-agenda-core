@@ -94,13 +94,6 @@ Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
 
-### 5d. Move the leftover line grammar
-
-`HEADING_RE`, `line_strip` and `is_line_heading` in `task.rs` read a line and need no config:
-move them to `line.rs`. `IS_ONLY_META_RE` and `is_only_meta` need `has_state`, so they stay;
-re-express `IS_ONLY_META_RE` through `line::tags` / `line::properties` only if that is a plain
-simplification, otherwise leave it and say why in `LOG.md`. No behaviour change.
-
 ### 6. Add `line::uid` and use it where only a uid is wanted
 
 `uid(line) -> Option<&str>` over `properties`, last match wins, outside code. Replace the
@@ -137,6 +130,10 @@ same grammar (inline code kept, one space removed as `change` does). This is a
 the scenario first. Delete `ID_RE`.
 
 ### 10. Close out
+
+Also decide `task.rs::IS_ONLY_META_RE` / `is_only_meta` (reads tags and properties by regex, outside
+`line.rs`): re-express through `line::tags` / `line::properties` if that is a plain
+simplification and a test pins it, otherwise leave it and say why in `LOG.md`.
 
 `grep -n "INLINE_CODE_RE\|compute_line_indent\|trim_start().len()\|\"@id(\"" src/*.rs`: every
 remaining hit is inside `line.rs` or is a deliberate non-line use, named in a comment-free way
