@@ -23,6 +23,11 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ## Planned
 
+- #TODO **IN PROGRESS on branch `refactor/line`: `line.rs`, one module for what a bullet line says** @effort(high) @priority(A)
+    - The roadmap (`core/.agent/ROADMAP-line.md`) exists only on that branch. To work on it:
+      `git checkout refactor/line`, read the roadmap, do the first step, commit there, and go back
+      to `vibe` for anything else, without being told either way. Never commit this work to `vibe`.
+      Merge only when the user says. The merge deletes this item.
 
 - #TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
     - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
