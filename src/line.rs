@@ -173,20 +173,9 @@ pub(crate) fn links(line: &str) -> Vec<WrittenLink<'_>> {
     found
 }
 
-/// The link targets on a line of prose, wikilinks first, then markdown links.
+/// The targets of the links on a line of prose, in the order they are written.
 pub(crate) fn targets(line: &str) -> Vec<Target<'_>> {
-    let mut found = Vec::new();
-    for captures in WIKILINK_RE.captures_iter(line) {
-        if let Some(inner) = captures.get(1) {
-            found.push(Target::Wiki(inner.as_str()));
-        }
-    }
-    for captures in MARKDOWN_LINK_RE.captures_iter(line) {
-        if let Some(target) = captures.get(2) {
-            found.push(Target::Markdown(target.as_str()));
-        }
-    }
-    found
+    links(line).into_iter().map(|link| link.target).collect()
 }
 
 /// The prose with each link reduced to what it shows: a wikilink to a space, a markdown
@@ -343,6 +332,23 @@ mod tests {
             .map(|link| &line[link.name.clone()])
             .collect();
         assert_eq!(spans, vec!["b", "c.md#h"]);
+    }
+
+    #[test]
+    fn targets_are_the_links_in_written_order() {
+        let found: Vec<String> = targets("[c](c.md) then [[b|x]]")
+            .into_iter()
+            .map(|target| match target {
+                Target::Markdown(raw) => format!("md:{raw}"),
+                Target::Wiki(raw) => format!("wiki:{raw}"),
+            })
+            .collect();
+        assert_eq!(found, ["md:c.md", "wiki:b|x"]);
+    }
+
+    #[test]
+    fn a_markdown_destination_holding_a_wikilink_is_one_link() {
+        assert_eq!(targets("[x](<[[a]]>)").len(), 1);
     }
 
     #[test]

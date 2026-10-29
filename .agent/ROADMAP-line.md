@@ -85,18 +85,14 @@ fixtures pin `bullet.rs`.
 - `dedent_lines` removes columns of indent, not bytes (`line::strip_indent`): a body indented
   with tabs keeps its relative nesting. Moves `bullet-text.json` and `task.body` for such bodies;
   the web's `bullet-text.ts` dedent must follow in W2.
+- Link reading is one reader: `line::targets` is `line::links` mapped to targets. A markdown link
+  whose destination holds a wikilink is read once (the wikilink wins), and `resolve-link` of a
+  text holding both kinds answers the first by position, not the first wikilink. Neither reaches
+  a fixture; no client reads links itself, as far as the fixtures show.
 
 Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
-
-### 5c. One link reader **BEHAVIOUR CHANGE**
-
-`line::targets` (moved with 5b) becomes `links(line)` mapped to targets, so the overlap rule and the order are
-written once. First find, with a failing scenario, whether any input makes the two disagree
-(`[[a]](b)`, nested brackets, a markdown link inside a wikilink alias). If none does, this is
-a pure simplification; if one does, record the line under *Behaviour changes made so far*.
-Delete `targets`.
 
 ### 5d. Move the leftover line grammar
 
