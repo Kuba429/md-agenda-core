@@ -5127,3 +5127,49 @@ mod change_tokens_scenario {
         );
     }
 }
+
+/// A task indented with a tab is still the child it was written as: `set`,
+/// `change` and `add` measure and keep the whitespace they find.
+#[cfg(test)]
+mod tab_indent_scenario {
+    use super::scenarios::*;
+    use crate::cli::{Args, CliOutput, output_for};
+    use clap::Parser;
+
+    fn copy() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            vault_path("tab-indent").join("tasks.md"),
+            dir.path().join("tasks.md"),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn run(dir: &tempfile::TempDir, args: &[&str]) -> serde_json::Value {
+        let vault = dir.path().to_string_lossy().to_string();
+        let mut argv = vec!["agenda-core", "--vault-dir", vault.as_str()];
+        argv.extend_from_slice(args);
+        match output_for(&Args::parse_from(argv)) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        }
+    }
+
+    fn line(dir: &tempfile::TempDir, number: usize) -> String {
+        let content = std::fs::read_to_string(dir.path().join("tasks.md")).unwrap();
+        content.lines().nth(number - 1).unwrap().to_string()
+    }
+
+    #[test]
+    fn set_keeps_a_tab_indent_and_the_parent() {
+        let dir = copy();
+
+        let answer = run(&dir, &["set", "--id", "tasks.md:2", "--title", "renamed"]);
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(line(&dir, 2), "\t- #TODO renamed");
+        let task = run(&dir, &["task", "--task-id", "tasks.md:2"]);
+        assert_eq!(task["task"]["parent"], "tasks.md:1");
+    }
+}

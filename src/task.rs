@@ -846,9 +846,7 @@ pub fn task_set_fields(
     let original_line = file.task_line();
     let task_indent = line::indent(original_line);
 
-    let indent: String = original_line.chars().take_while(|c| *c == ' ').collect();
-
-    let trimmed = original_line.trim_start();
+    let (indent, trimmed) = line::split_indent(original_line);
     let bullet = if trimmed.starts_with("- ") {
         "-"
     } else if trimmed.starts_with("+ ") {

@@ -20,6 +20,11 @@ pub(crate) fn indent(line: &str) -> usize {
     columns
 }
 
+/// The line split into its leading whitespace and the rest, at a byte boundary.
+pub(crate) fn split_indent(line: &str) -> (&str, &str) {
+    line.split_at(line.len() - line.trim_start().len())
+}
+
 /// The line with its inline code blanked byte for byte: what an annotation or a
 /// link is read from, so `` `#x` `` and `` `@k(v)` `` stay text and every range
 /// found still indexes the line as written.
@@ -51,6 +56,15 @@ mod tests {
     #[test]
     fn spaces_and_tabs_mix() {
         assert_eq!(indent(" \thello"), 3);
+    }
+
+    #[test]
+    fn split_indent_cuts_at_the_first_non_whitespace() {
+        assert_eq!(split_indent("\t  - a"), ("\t  ", "- a"));
+        assert_eq!(split_indent("- a"), ("", "- a"));
+        assert_eq!(split_indent("   "), ("   ", ""));
+        assert_eq!(split_indent("ż"), ("", "ż"));
+        assert_eq!(split_indent("\u{a0}- a"), ("\u{a0}", "- a"));
     }
 
     #[test]
