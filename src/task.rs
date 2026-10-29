@@ -63,8 +63,7 @@ impl Task {
         for written in line::properties(&self.raw) {
             props.insert(written.key.to_string(), written.value.to_string());
         }
-        props.shift_remove(line::ID_PROPERTY);
-        self.uid = line::uid(&self.raw).map(String::from);
+        self.uid = props.shift_remove(line::ID_PROPERTY);
         self.properties = props;
     }
 

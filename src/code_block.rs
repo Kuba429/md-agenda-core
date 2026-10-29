@@ -6,6 +6,8 @@
 //! that reads structure out of indentation has to step over these lines, or a
 //! code block ends its task's subtree early and hides every subtask below it.
 
+use crate::line;
+
 /// For each line, whether it is inside a fenced code block — its content and
 /// its closing fence.
 ///
@@ -74,10 +76,8 @@ fn opening_fence(line: &str) -> Option<Fence> {
 }
 
 fn strip_list_marker(line: &str) -> Option<&str> {
-    for bullet in ["- ", "* ", "+ "] {
-        if let Some(item_text) = line.strip_prefix(bullet) {
-            return Some(item_text);
-        }
+    if let Some(marker) = line::bullet_marker(line) {
+        return Some(&line[marker.len() + 1..]);
     }
 
     let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();

@@ -283,7 +283,7 @@ pub fn bullet_set(
 
     let line = lines[index].clone();
     let indent = line::indent(&line);
-    let indent_text: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+    let indent_text = line::split_indent(&line).0.to_string();
     let marker = line::bullet_marker(&line).unwrap_or("-");
     // Read before the subtree is drained — it is the subtree that says how deep
     // a child sits in this file.
