@@ -1,8 +1,13 @@
 use once_cell::sync::Lazy;
 use regex::Regex;
+use std::ops::Range;
 
 static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
 static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
+static MARKDOWN_LINK_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"!?\[([^\]]*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)"#).unwrap()
+});
+static WIKILINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"!?\[\[([^\]]*)\]\]").unwrap());
 static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
 
 /// How many columns a tab counts as when indentation is measured. `AgendaConfig::tab_width`
@@ -110,6 +115,87 @@ pub(crate) fn properties(line: &str) -> Vec<WrittenProperty<'_>> {
             }
         })
         .collect()
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Target<'a> {
+    Markdown(&'a str),
+    Wiki(&'a str),
+}
+
+/// One link as written on a line. `name` is the part naming the file — a
+/// wikilink's name before any `|alias` or `#heading`, a markdown link's
+/// destination — and `whole` the link itself, both byte ranges into the line.
+pub(crate) struct WrittenLink<'a> {
+    pub(crate) whole: Range<usize>,
+    pub(crate) name: Range<usize>,
+    pub(crate) target: Target<'a>,
+}
+
+/// Every link on a line of prose, with where it sits. Inline code is not
+/// prose: it is blanked out before reading, byte for byte, so the ranges still
+/// index the line as written.
+pub(crate) fn links(line: &str) -> Vec<WrittenLink<'_>> {
+    let prose = prose(line);
+
+    let mut found: Vec<WrittenLink> = Vec::new();
+    for captures in WIKILINK_RE.captures_iter(&prose) {
+        let (Some(whole), Some(inner)) = (captures.get(0), captures.get(1)) else {
+            continue;
+        };
+        let written = &line[inner.range()];
+        let before_suffix = written.split(['|', '#']).next().unwrap_or("");
+        let leading = before_suffix.len() - before_suffix.trim_start().len();
+        let start = inner.start() + leading;
+        found.push(WrittenLink {
+            whole: whole.range(),
+            name: start..start + before_suffix.trim().len(),
+            target: Target::Wiki(written),
+        });
+    }
+    for captures in MARKDOWN_LINK_RE.captures_iter(&prose) {
+        let (Some(whole), Some(destination)) = (captures.get(0), captures.get(2)) else {
+            continue;
+        };
+        let overlaps_a_wikilink = found
+            .iter()
+            .any(|wiki| wiki.whole.start < whole.end() && whole.start() < wiki.whole.end);
+        if overlaps_a_wikilink {
+            continue;
+        }
+        found.push(WrittenLink {
+            whole: whole.range(),
+            name: destination.range(),
+            target: Target::Markdown(&line[destination.range()]),
+        });
+    }
+    found.sort_by_key(|link| link.whole.start);
+    found
+}
+
+/// The link targets on a line of prose, wikilinks first, then markdown links.
+pub(crate) fn targets(line: &str) -> Vec<Target<'_>> {
+    let mut found = Vec::new();
+    for captures in WIKILINK_RE.captures_iter(line) {
+        if let Some(inner) = captures.get(1) {
+            found.push(Target::Wiki(inner.as_str()));
+        }
+    }
+    for captures in MARKDOWN_LINK_RE.captures_iter(line) {
+        if let Some(target) = captures.get(2) {
+            found.push(Target::Markdown(target.as_str()));
+        }
+    }
+    found
+}
+
+/// The prose with each link reduced to what it shows: a wikilink to a space, a markdown
+/// link to its label, so a `#heading` anchor inside one is not read as a tag.
+pub(crate) fn without_links(prose: &str) -> String {
+    let without_wikilinks = WIKILINK_RE.replace_all(prose, " ");
+    MARKDOWN_LINK_RE
+        .replace_all(&without_wikilinks, "$1")
+        .into_owned()
 }
 
 /// Where each `#tag` sits in `text`. A tag starts the line or follows whitespace, and ends
@@ -247,6 +333,16 @@ mod tests {
         let line = "- a @k(v) `@c(d)` @e(f g)";
         let pairs: Vec<(&str, &str)> = properties(line).iter().map(|p| (p.key, p.value)).collect();
         assert_eq!(pairs, [("k", "v"), ("e", "f g")]);
+    }
+
+    #[test]
+    fn inline_code_hides_a_link_but_keeps_the_offsets_of_the_rest() {
+        let line = "`[[a]]` then [[b|x]] and [c](c.md#h)";
+        let spans: Vec<&str> = links(line)
+            .iter()
+            .map(|link| &line[link.name.clone()])
+            .collect();
+        assert_eq!(spans, vec!["b", "c.md#h"]);
     }
 
     #[test]

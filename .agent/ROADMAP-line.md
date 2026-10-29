@@ -90,20 +90,9 @@ Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
 
-### 5b. Move the link reader
-
-Found while doing 5a (tags and properties moved, trajectory kept): link reading is split
-across `links.rs`: `written_links` (ranges, wikilinks and markdown links, overlap-filtered,
-sorted), `targets` (no ranges, wikilinks then markdown, no overlap filter) and `line_tags`
-(strips links with the same two regexes before reading tags). Move `WIKILINK_RE`,
-`MARKDOWN_LINK_RE`, `Target`, the `WrittenLink` struct and `written_links` into `line.rs` as
-`line::links`; `WrittenLink::resolve` stays in `links.rs` as an inherent impl (the vault lookup
-is not the line's business). `line_tags` calls a `line::without_links(prose)` that owns the
-strip. Pure move, no behaviour change.
-
 ### 5c. One link reader **BEHAVIOUR CHANGE**
 
-`targets` becomes `links(line)` mapped to targets, so the overlap rule and the order are
+`line::targets` (moved with 5b) becomes `links(line)` mapped to targets, so the overlap rule and the order are
 written once. First find, with a failing scenario, whether any input makes the two disagree
 (`[[a]](b)`, nested brackets, a markdown link inside a wikilink alias). If none does, this is
 a pure simplification; if one does, record the line under *Behaviour changes made so far*.
