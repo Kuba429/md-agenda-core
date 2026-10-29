@@ -65,7 +65,9 @@ holds the mechanical workflow and outranks this file for that.
   (`code_block.rs`, a rule over many lines), state (`AgendaConfig` owns the vocabulary, so
   `state_tag` and `line_with_state` stay in `task.rs`), and resolving a link against the vault
   (`links.rs`). A tab counts two columns when measured and `tab_width` (four) when a body is
-  written; they are different things on purpose, and the web counts a tab as one.
+  written; they are different things on purpose, and the web's `lineIndent`/`stripIndent`
+  count and cut the same two. A link inside inline code is text too: `resolve-link` answers
+  nothing for `` `[[a]]` ``, and of several links it answers the first by position.
 - **A `#tag` inside inline code is text** (R21, 2026-10-12). `line::tags` is the one
   reader of a line's tags — state, tags, title, `change`'s tag edits — and blanks code spans
   first. A tag edit that emptied `` `#x` `` and a query counting it both broke "a menu act
