@@ -88,7 +88,8 @@ fixtures pin `bullet.rs`.
 - Link reading is one reader: `line::targets` is `line::links` mapped to targets. A markdown link
   whose destination holds a wikilink is read once (the wikilink wins), and `resolve-link` of a
   text holding both kinds answers the first by position, not the first wikilink. Neither reaches
-  a fixture; no client reads links itself, as far as the fixtures show.
+  a fixture; no client reads links itself, as far as the fixtures show. The reader reads
+  prose, so `resolve-link` of a link inside inline code (`` `[[a]]` ``) answers nothing.
 - `index` and `bullet-set` write an `@id` only where the reader sees one: an `@id(` in inline
   code is text (the task gets a fresh `@id`), and with several the *last* is replaced. A
   reissued duplicate settles. The web client has no `@id` writer; its reader

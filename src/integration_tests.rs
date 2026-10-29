@@ -3272,6 +3272,22 @@ mod portals {
         );
     }
 
+    /// An `@id(` in inline code is text: the stamp goes on the line, not into the code.
+    #[test]
+    fn a_text_quoting_an_id_in_code_keeps_the_bullet_its_own() {
+        let (dir, config) = copy();
+
+        let bullet = bullet_set(&config, "c1", Some("run `@id(x)` now"), None).unwrap();
+
+        assert_eq!(bullet.uid.as_deref(), Some("c1"));
+        assert_eq!(
+            read(&dir, "a.md"),
+            a_md_with_second_line_block(
+                "  - run `@id(x)` now @id(c1)\n    - grandchild #TODO @id(t1)"
+            )
+        );
+    }
+
     #[test]
     fn an_empty_body_removes_the_subtree_and_keeps_the_continuation() {
         let (dir, config) = copy();
@@ -4061,6 +4077,16 @@ mod backlinks_scenario {
         );
 
         assert!(resolve_link(&config, "index.md", "[web](https://example.com)").is_none());
+    }
+
+    #[test]
+    fn a_written_link_is_the_first_in_prose() {
+        let config = AgendaConfig::new(vault_path("backlinks"));
+
+        let first = resolve_link(&config, "index.md", "[x](other.md) then [[target]]").unwrap();
+        assert_eq!(first.to, "other.md");
+
+        assert!(resolve_link(&config, "index.md", "`[[target]]`").is_none());
     }
 }
 
