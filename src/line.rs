@@ -250,6 +250,96 @@ pub(crate) fn tags(line: &str) -> Vec<WrittenTag<'_>> {
         .collect()
 }
 
+/// The line without these tokens, each with one space: the one before it, or
+/// the one after it when it opens the line or follows other whitespace. A
+/// token glued to a word goes alone, or the word would be glued to what
+/// follows. Every other space stays.
+fn without_tokens(line: &str, tokens: impl Iterator<Item = std::ops::Range<usize>>) -> String {
+    let mut kept = String::new();
+    let mut from = 0;
+    for found in tokens {
+        let before = &line[from..found.start];
+        let (start, end) = if before.ends_with(' ') {
+            (found.start - 1, found.end)
+        } else if opens_a_word(&kept, before) && line[found.end..].starts_with(' ') {
+            (found.start, found.end + 1)
+        } else {
+            (found.start, found.end)
+        };
+        kept.push_str(&line[from..start]);
+        from = end;
+    }
+    kept.push_str(&line[from..]);
+    kept
+}
+
+/// Whether what is kept so far, followed by `before`, ends where a word may
+/// start: nothing yet, or whitespace.
+fn opens_a_word(kept: &str, before: &str) -> bool {
+    let preceding = if before.is_empty() { kept } else { before };
+    preceding.is_empty() || preceding.ends_with(char::is_whitespace)
+}
+
+pub(crate) fn carries_tag(line: &str, tag: &str) -> bool {
+    tags(line).iter().any(|written| written.name == tag)
+}
+
+pub(crate) fn with_tag(line: &str, tag: &str) -> String {
+    if carries_tag(line, tag) {
+        return line.to_string();
+    }
+    if line.ends_with(' ') {
+        return format!("{}#{}", line, tag);
+    }
+    format!("{} #{}", line, tag)
+}
+
+/// Every `#tag` written as this tag, whole — `#work` is not in `#work-life` —
+/// with one space beside it.
+pub(crate) fn without_tag(line: &str, tag: &str) -> String {
+    let named = tags(line)
+        .into_iter()
+        .filter(|written| written.name == tag)
+        .map(|written| written.range);
+    without_tokens(line, named)
+}
+
+/// The line with `@key(value)` set: every `@key(...)` it carries rewritten in place, or the
+/// property appended when it has none. The indent is not part of what is edited.
+pub(crate) fn with_property(line: &str, key: &str, value: &str) -> String {
+    let (indent, content) = split_indent(line);
+    let written = format!("@{}({})", key, value);
+    let carried = property_ranges(content, key);
+    if carried.is_empty() {
+        let separator = if content.ends_with(' ') { "" } else { " " };
+        return format!("{indent}{content}{separator}{written}");
+    }
+    let mut edited = String::new();
+    let mut from = 0;
+    for range in &carried {
+        edited.push_str(&content[from..range.start]);
+        edited.push_str(&written);
+        from = range.end;
+    }
+    edited.push_str(&content[from..]);
+    format!("{indent}{edited}")
+}
+
+/// The line without every `@key(...)` it carries, each with one space beside it.
+pub(crate) fn without_property(line: &str, key: &str) -> String {
+    let (indent, content) = split_indent(line);
+    let carried = property_ranges(content, key);
+    format!("{indent}{}", without_tokens(content, carried.into_iter()))
+}
+
+fn property_ranges(content: &str, key: &str) -> Vec<Range<usize>> {
+    properties(content)
+        .into_iter()
+        .filter(|written| written.key == key)
+        .map(|written| written.range)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,6 +486,47 @@ mod tests {
         assert_eq!(uid("- a `@id(x)`"), None);
         assert_eq!(uid("- a `@id(x)` @id(2)"), Some("2"));
         assert_eq!(uid("- a @identity(x)"), None);
+    }
+
+    #[test]
+    fn a_removed_tag_takes_exactly_one_space_wherever_it_sits() {
+        assert_eq!(without_tag("- a #x b #TODO", "x"), "- a b #TODO");
+        assert_eq!(without_tag("- a #TODO #x", "x"), "- a #TODO");
+        assert_eq!(without_tag("#x #x #TODO a", "x"), "#TODO a");
+        assert_eq!(without_tag("- a #x #x #TODO", "x"), "- a #TODO");
+        assert_eq!(without_tag("- a#x #TODO", "x"), "- a#x #TODO");
+        assert_eq!(without_tag("- a #xy #TODO", "x"), "- a #xy #TODO");
+    }
+
+    #[test]
+    fn an_added_tag_keeps_the_line_as_it_ends() {
+        assert_eq!(with_tag("- a #TODO", "x"), "- a #TODO #x");
+        assert_eq!(with_tag("- a #TODO ", "x"), "- a #TODO #x");
+        assert_eq!(with_tag("- a #TODO #xy", "x"), "- a #TODO #xy #x");
+        assert_eq!(with_tag("- a #x #TODO", "x"), "- a #x #TODO");
+    }
+
+    #[test]
+    fn a_property_is_set_in_place_or_appended() {
+        assert_eq!(with_property("- a @k(1) b", "k", "2"), "- a @k(2) b");
+        assert_eq!(
+            with_property("- a @k(1) @k(3)", "k", "2"),
+            "- a @k(2) @k(2)"
+        );
+        assert_eq!(with_property("- a", "k", "2"), "- a @k(2)");
+        assert_eq!(with_property("- a ", "k", "2"), "- a @k(2)");
+        assert_eq!(
+            with_property("\t- a `@k(1)`", "k", "2"),
+            "\t- a `@k(1)` @k(2)"
+        );
+    }
+
+    #[test]
+    fn a_property_is_removed_with_one_space() {
+        assert_eq!(without_property("\t- a @k(1) b", "k"), "\t- a b");
+        assert_eq!(without_property("- a @k(1)", "k"), "- a");
+        assert_eq!(without_property("  @k(1) b", "k"), "  b");
+        assert_eq!(without_property("- a @other(1)", "k"), "- a @other(1)");
     }
 
     #[test]

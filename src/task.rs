@@ -951,67 +951,13 @@ pub fn task_change_tags(
 
     let mut line = file.task_line().clone();
     for tag in tags.remove {
-        line = line_without_tag(&line, tag);
+        line = line::without_tag(&line, tag);
     }
     for tag in tags.add {
-        line = line_with_tag(&line, tag);
+        line = line::with_tag(&line, tag);
     }
     file.lines[file.line_nr - 1] = line;
     file.write(config)
-}
-
-fn carries_tag(line: &str, tag: &str) -> bool {
-    line::tags(line).iter().any(|written| written.name == tag)
-}
-
-fn line_with_tag(line: &str, tag: &str) -> String {
-    if carries_tag(line, tag) {
-        return line.to_string();
-    }
-    if line.ends_with(' ') {
-        return format!("{}#{}", line, tag);
-    }
-    format!("{} #{}", line, tag)
-}
-
-/// Every `#tag` written as this tag, whole — `#work` is not in `#work-life` —
-/// with one space beside it.
-fn line_without_tag(line: &str, tag: &str) -> String {
-    let named = line::tags(line)
-        .into_iter()
-        .filter(|written| written.name == tag)
-        .map(|written| written.range);
-    line_without_tokens(line, named)
-}
-
-/// The line without these tokens, each with one space: the one before it, or
-/// the one after it when it opens the line or follows other whitespace. A
-/// token glued to a word goes alone, or the word would be glued to what
-/// follows. Every other space stays.
-fn line_without_tokens(line: &str, tokens: impl Iterator<Item = std::ops::Range<usize>>) -> String {
-    let mut kept = String::new();
-    let mut from = 0;
-    for found in tokens {
-        let before = &line[from..found.start];
-        let (start, end) = if before.ends_with(' ') {
-            (found.start - 1, found.end)
-        } else if opens_a_word(&kept, before) && line[found.end..].starts_with(' ') {
-            (found.start, found.end + 1)
-        } else {
-            (found.start, found.end)
-        };
-        kept.push_str(&line[from..start]);
-        from = end;
-    }
-    kept.push_str(&line[from..]);
-    kept
-}
-
-/// Whether what is kept so far, followed by `before`, ends where a word may
-/// start: nothing yet, or whitespace.
-fn opens_a_word(kept: &str, before: &str) -> bool {
-    let preceding = if before.is_empty() { kept } else { before };
-    preceding.is_empty() || preceding.ends_with(char::is_whitespace)
 }
 
 pub fn task_change_property(
@@ -1024,38 +970,12 @@ pub fn task_change_property(
 
     let original_line = file.task_line();
 
-    let (indent, content) = line::split_indent(original_line);
+    let new_line = match value {
+        Some(value) => line::with_property(original_line, key, value),
+        None => line::without_property(original_line, key),
+    };
 
-    let mut new_content = content.to_string();
-
-    let carried: Vec<std::ops::Range<usize>> = line::properties(content)
-        .into_iter()
-        .filter(|written| written.key == key)
-        .map(|written| written.range)
-        .collect();
-
-    if let Some(val) = value {
-        let written = format!("@{}({})", key, val);
-        if !carried.is_empty() {
-            new_content = String::new();
-            let mut from = 0;
-            for range in &carried {
-                new_content.push_str(&content[from..range.start]);
-                new_content.push_str(&written);
-                from = range.end;
-            }
-            new_content.push_str(&content[from..]);
-        } else if new_content.ends_with(' ') {
-            new_content.push_str(&written);
-        } else {
-            new_content.push(' ');
-            new_content.push_str(&written);
-        }
-    } else {
-        new_content = line_without_tokens(content, carried.into_iter());
-    }
-
-    file.lines[file.line_nr - 1] = format!("{}{}", indent, new_content);
+    file.lines[file.line_nr - 1] = new_line;
     file.write(config)
 }
 
@@ -1143,24 +1063,6 @@ fn capture_into_file(
 mod tests {
     use super::*;
     use std::path::PathBuf;
-
-    #[test]
-    fn a_removed_tag_takes_exactly_one_space_wherever_it_sits() {
-        assert_eq!(line_without_tag("- a #x b #TODO", "x"), "- a b #TODO");
-        assert_eq!(line_without_tag("- a #TODO #x", "x"), "- a #TODO");
-        assert_eq!(line_without_tag("#x #x #TODO a", "x"), "#TODO a");
-        assert_eq!(line_without_tag("- a #x #x #TODO", "x"), "- a #TODO");
-        assert_eq!(line_without_tag("- a#x #TODO", "x"), "- a#x #TODO");
-        assert_eq!(line_without_tag("- a #xy #TODO", "x"), "- a #xy #TODO");
-    }
-
-    #[test]
-    fn an_added_tag_keeps_the_line_as_it_ends() {
-        assert_eq!(line_with_tag("- a #TODO", "x"), "- a #TODO #x");
-        assert_eq!(line_with_tag("- a #TODO ", "x"), "- a #TODO #x");
-        assert_eq!(line_with_tag("- a #TODO #xy", "x"), "- a #TODO #xy #x");
-        assert_eq!(line_with_tag("- a #x #TODO", "x"), "- a #x #TODO");
-    }
 
     fn test_config() -> AgendaConfig {
         AgendaConfig::new(PathBuf::from("."))

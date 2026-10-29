@@ -94,14 +94,6 @@ Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
 
-### 7. Move the token writers
-
-`line_with_state`, `line_with_tag`, `line_without_tag`, `line_without_tokens`,
-`opens_a_word`, `carries_tag`, and the property edit inside `task_change_property` (extract a
-`line::with_property(line, key, value)` / `line::without_property(line, key)` first, in its
-own commit, then move). Callers keep the file I/O; `line.rs` does the text. Move their tests.
-No behaviour change.
-
 ### 8. One owner for the `@id` writer **BEHAVIOUR CHANGE**
 
 Write the failing scenarios first under `test-vault/`: `` `@id(x)` `` in inline code is left
