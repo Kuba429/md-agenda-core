@@ -2,6 +2,7 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::grep::{TaskAddress, tasks_grep};
+use crate::line::prose;
 use crate::query::GrepStrategy;
 use crate::repository::TaskRepository;
 use indexmap::IndexMap;
@@ -16,18 +17,6 @@ pub static IS_ONLY_META_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)(\s+|$))+$").unwrap());
 pub static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
-pub static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
-
-/// The line with its inline code blanked byte for byte: what an annotation is
-/// read from, so `` `#x` `` and `` `@k(v)` `` stay text and every range found
-/// still indexes the line as written.
-fn without_inline_code(line: &str) -> String {
-    let mut prose = line.to_string();
-    for code in INLINE_CODE_RE.find_iter(line) {
-        prose.replace_range(code.range(), &" ".repeat(code.len()));
-    }
-    prose
-}
 
 /// An `@key(value)` written on a line, outside inline code.
 struct WrittenProperty<'a> {
@@ -38,7 +27,7 @@ struct WrittenProperty<'a> {
 
 /// Every property on a line, in order — never one inside inline code.
 fn written_properties(line: &str) -> Vec<WrittenProperty<'_>> {
-    let prose = without_inline_code(line);
+    let prose = prose(line);
     PROP_RE
         .captures_iter(&prose)
         .map(|found| {
@@ -84,7 +73,7 @@ struct WrittenTag<'a> {
 /// `` `#x` `` is text. The code is blanked byte for byte, so the ranges still
 /// index the line as written.
 fn written_tags(line: &str) -> Vec<WrittenTag<'_>> {
-    let prose = without_inline_code(line);
+    let prose = prose(line);
     tag_ranges(&prose)
         .into_iter()
         .map(|range| WrittenTag {

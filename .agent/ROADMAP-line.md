@@ -78,13 +78,6 @@ fixtures pin `bullet.rs`.
 
 ## Steps
 
-### 1. Create `line.rs` with the code-blanking rule
-
-Add `src/line.rs` (register in `lib.rs`) holding `INLINE_CODE_RE` and `prose(line)`, moved out
-of `task.rs` (`without_inline_code`). `task.rs`, `links.rs` (its three sites, including
-`written_links`) call `line::prose`. Unit tests in `line.rs`: code blanked byte for byte,
-multi-byte text around code, unmatched backtick, adjacent spans. No behaviour change.
-
 ### 2. Move indent into `line.rs`
 
 Move `compute_line_indent` to `line::indent`; add `split_indent`. Replace every caller (all four

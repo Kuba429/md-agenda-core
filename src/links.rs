@@ -14,8 +14,9 @@ use crate::bullet::{
 use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
+use crate::line::prose;
 use crate::search::{TextMatch, search_bullet_links};
-use crate::task::{INLINE_CODE_RE, Task, body_end, compute_line_indent, tag_ranges};
+use crate::task::{Task, body_end, compute_line_indent, tag_ranges};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
@@ -136,7 +137,7 @@ pub fn vault_links(config: &AgendaConfig) -> VaultLinks {
             if is_code {
                 continue;
             }
-            let prose = INLINE_CODE_RE.replace_all(line, " ");
+            let prose = prose(line);
             for target in targets(&prose) {
                 if let Some(link) = resolve(&lookup, path, target)
                     && link.to != *path
@@ -229,7 +230,7 @@ fn referring_bullets(
                 continue;
             }
             let bullet = bullet_at(config, file, &lines, index);
-            let prose = INLINE_CODE_RE.replace_all(&bullet.text, " ");
+            let prose = prose(&bullet.text);
             if !refers(file, index, &prose) {
                 index += 1;
                 continue;
@@ -340,10 +341,7 @@ impl WrittenLink<'_> {
 /// prose: it is blanked out before reading, byte for byte, so the ranges still
 /// index the line as written.
 pub(crate) fn written_links(line: &str) -> Vec<WrittenLink<'_>> {
-    let mut prose = line.to_string();
-    for code in INLINE_CODE_RE.find_iter(line) {
-        prose.replace_range(code.range(), &" ".repeat(code.len()));
-    }
+    let prose = prose(line);
 
     let mut found: Vec<WrittenLink> = Vec::new();
     for captures in WIKILINK_RE.captures_iter(&prose) {
