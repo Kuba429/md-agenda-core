@@ -5,11 +5,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::bullet::bullet_text;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
-use crate::task::{ID_PROPERTY, Task, has_state, is_line_bullet};
+use crate::line;
+use crate::task::{ID_PROPERTY, Task, has_state};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct IndexReport {
@@ -147,7 +147,7 @@ fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
         };
         let code = code_lines(&lines);
         for (line, is_code) in lines.iter().zip(code) {
-            if is_code || !is_line_bullet(line) {
+            if is_code || !line::is_bullet(line) {
                 continue;
             }
             if let Some(uid) = Task::from_string(config, line, "").uid {
@@ -178,7 +178,7 @@ pub fn mint_id(config: &AgendaConfig) -> Option<String> {
 }
 
 fn is_task_line(config: &AgendaConfig, line: &str) -> bool {
-    is_line_bullet(line) && has_state(config, line)
+    line::is_bullet(line) && has_state(config, line)
 }
 
 /// A text edit, not a re-render: re-rendering would reformat every task an
@@ -265,7 +265,7 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
     };
     let address = format!("{}:{}", filename, index + 1);
     let line = &lines[index];
-    if code_lines(&lines)[index] || !is_line_bullet(line) {
+    if code_lines(&lines)[index] || !line::is_bullet(line) {
         return Err(format!("No bullet at {}", address));
     }
 
@@ -274,7 +274,7 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
             uid,
             written: false,
             address,
-            text: bullet_text(line),
+            text: line::bullet_text(line),
         });
     }
 
@@ -283,7 +283,7 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
     let fresh = sequence.allocate();
 
     lines[index] = line_with_id(&lines[index], &fresh);
-    let text = bullet_text(&lines[index]);
+    let text = line::bullet_text(&lines[index]);
     config
         .source
         .write_file(&filename, &lines_content(&lines))?;
@@ -328,7 +328,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
     for (file_index, (_, lines)) in files.iter().enumerate() {
         let code = code_lines(lines);
         for (line_index, line) in lines.iter().enumerate() {
-            if code[line_index] || !is_line_bullet(line) {
+            if code[line_index] || !line::is_bullet(line) {
                 continue;
             }
             let is_task = is_task_line(config, line);

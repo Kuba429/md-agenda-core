@@ -41,6 +41,34 @@ pub(crate) fn strip_indent(line: &str, columns: usize) -> &str {
     ""
 }
 
+/// Whether the line is a bullet: `-`, `*` or `+` and a space, after any indent.
+pub(crate) fn is_bullet(line: &str) -> bool {
+    bullet_marker(line).is_some()
+}
+
+/// The bullet marker a line was written with, so a rewrite keeps it.
+pub(crate) fn bullet_marker(line: &str) -> Option<&'static str> {
+    let trimmed = line.trim_start();
+    ["-", "*", "+"].into_iter().find(|marker| {
+        trimmed
+            .strip_prefix(marker)
+            .is_some_and(|rest| rest.starts_with(' '))
+    })
+}
+
+/// The line's text as a client sees it: indent and bullet marker gone, the
+/// rest — `@id` included — as written.
+pub(crate) fn bullet_text(line: &str) -> String {
+    let trimmed = line.trim_start();
+    trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("+ "))
+        .unwrap_or(trimmed)
+        .trim_end()
+        .to_string()
+}
+
 /// The line split into its leading whitespace and the rest, at a byte boundary.
 pub(crate) fn split_indent(line: &str) -> (&str, &str) {
     line.split_at(line.len() - line.trim_start().len())
@@ -106,6 +134,31 @@ mod tests {
     fn strip_indent_stops_at_the_text() {
         assert_eq!(strip_indent(" a", 4), "a");
         assert_eq!(strip_indent("  ", 4), "");
+    }
+
+    #[test]
+    fn a_bullet_is_a_marker_and_a_space() {
+        for line in ["- a", "* a", "+ a", "\t- a", "  * a"] {
+            assert!(is_bullet(line), "{line}");
+        }
+        for line in ["-a", "a - b", "#TODO", "", "-", "1. a"] {
+            assert!(!is_bullet(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_marker_is_the_one_written() {
+        assert_eq!(bullet_marker("  * a"), Some("*"));
+        assert_eq!(bullet_marker("+ a"), Some("+"));
+        assert_eq!(bullet_marker("\t- a"), Some("-"));
+        assert_eq!(bullet_marker("a"), None);
+    }
+
+    #[test]
+    fn bullet_text_drops_indent_marker_and_trailing_space() {
+        assert_eq!(bullet_text("\t- a #TODO @id(1)  "), "a #TODO @id(1)");
+        assert_eq!(bullet_text("* b"), "b");
+        assert_eq!(bullet_text("plain"), "plain");
     }
 
     #[test]

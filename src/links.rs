@@ -8,8 +8,7 @@
 //! anything with a scheme — `https:`, `mailto:`, `id:` — is not a link here.
 
 use crate::bullet::{
-    BulletRef, bullet_line_by_uid, bullet_path, bullet_text, is_node, parent_bullet_line,
-    resolve as bullet_at,
+    BulletRef, bullet_line_by_uid, bullet_path, is_node, parent_bullet_line, resolve as bullet_at,
 };
 use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
@@ -308,7 +307,7 @@ pub fn file_references(config: &AgendaConfig, path: &str) -> FileReferences {
                 true => None,
                 false => Some(ReferencedBullet {
                     uid,
-                    text: without_id(&bullet_text(&lines[index])),
+                    text: without_id(&line::bullet_text(&lines[index])),
                     references,
                 }),
             }
@@ -491,7 +490,7 @@ fn trail_of(
     while let Some(parent) = parent_bullet_line(lines, code, at) {
         let line = &lines[parent];
         trail.push(TrailStep {
-            text: without_id(&bullet_text(line)),
+            text: without_id(&line::bullet_text(line)),
             uid: Task::from_string(config, line, "").uid,
             path: bullet_path(lines, parent),
         });

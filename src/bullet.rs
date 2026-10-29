@@ -22,9 +22,7 @@ use crate::files::resolve_vault_path;
 use crate::fs_utils::lines_content;
 use crate::index::line_with_id;
 use crate::line;
-use crate::task::{
-    Task, body_end, child_indent, dedent_lines, has_state, is_line_bullet, task_get_by_id,
-};
+use crate::task::{Task, body_end, child_indent, dedent_lines, has_state, task_get_by_id};
 
 /// One bullet, resolved: where it is, what it says, and what hangs under it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -65,26 +63,13 @@ fn split_text_and_body(lines: &[String], index: usize) -> (String, String) {
     );
     let body = dedent_lines(&lines[first_child..end], &code[first_child..end]);
 
-    let own = bullet_text(&lines[index]);
+    let own = line::bullet_text(&lines[index]);
     let text = if continuation.trim().is_empty() {
         own
     } else {
         format!("{}\n{}", own, continuation.trim_end())
     };
     (text, body)
-}
-
-/// The line's text as a client sees it: indent and bullet marker gone, the
-/// rest — `@id` included — as written.
-pub(crate) fn bullet_text(line: &str) -> String {
-    let trimmed = line.trim_start();
-    trimmed
-        .strip_prefix("- ")
-        .or_else(|| trimmed.strip_prefix("* "))
-        .or_else(|| trimmed.strip_prefix("+ "))
-        .unwrap_or(trimmed)
-        .trim_end()
-        .to_string()
 }
 
 pub(crate) fn resolve(
@@ -165,7 +150,7 @@ pub fn bullet_line_by_uid(config: &AgendaConfig, uid: &str) -> Option<(String, u
 
 /// Whether line `i` is a node of the outline: a bullet, and not inside a fence.
 pub(crate) fn is_node(lines: &[String], code: &[bool], i: usize) -> bool {
-    !code[i] && is_line_bullet(&lines[i])
+    !code[i] && line::is_bullet(&lines[i])
 }
 
 /// The 0-based indexes of the bullet lines that are direct children of the
@@ -272,18 +257,6 @@ pub fn parse_path(path: &str) -> Result<Vec<usize>, String> {
         .collect()
 }
 
-/// The bullet marker a line was written with, so a rewrite keeps it.
-fn marker_of(line: &str) -> &'static str {
-    let trimmed = line.trim_start();
-    if trimmed.starts_with("* ") {
-        "*"
-    } else if trimmed.starts_with("+ ") {
-        "+"
-    } else {
-        "-"
-    }
-}
-
 /// Rewrites the bullet wearing `uid`: its text, its subtree, or both — the
 /// write behind a portal, which is why it is addressed by id and not by line.
 ///
@@ -312,7 +285,7 @@ pub fn bullet_set(
     let line = lines[index].clone();
     let indent = line::indent(&line);
     let indent_text: String = line.chars().take_while(|c| c.is_whitespace()).collect();
-    let marker = marker_of(&line);
+    let marker = line::bullet_marker(&line).unwrap_or("-");
     // Read before the subtree is drained — it is the subtree that says how deep
     // a child sits in this file.
     let base = " ".repeat(child_indent(&lines, index, indent, config));
@@ -387,7 +360,12 @@ pub fn bullet_add(
     let line = &lines[index];
     let indent = line::indent(line);
     let base = " ".repeat(child_indent(&lines, index, indent, config));
-    let new_line = format!("{}{} {}", base, marker_of(line), text);
+    let new_line = format!(
+        "{}{} {}",
+        base,
+        line::bullet_marker(line).unwrap_or("-"),
+        text
+    );
 
     let end = body_end(&lines, index + 1, indent);
     let at = match position {

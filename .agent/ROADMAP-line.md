@@ -90,14 +90,6 @@ Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
 
-### 4. Move the bullet marker and bullet text
-
-`is_line_bullet` (task.rs), `bullet.rs::marker_of`, `bullet.rs::bullet_text` become
-`line::is_bullet`, `line::bullet_marker`, `line::bullet_text`. Callers updated, including
-`index.rs::is_task_line`, and `bullet.rs::indent_child_line` moves with them if it reads
-naturally there. Unit tests for `*`, `-`, `+`, no marker, `-x` (not a bullet), tabs. No
-behaviour change.
-
 ### 5. Move the token readers
 
 `tag_ranges`, `written_tags`, `written_properties` and their structs into `line.rs`, exposed

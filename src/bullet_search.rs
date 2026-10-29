@@ -20,12 +20,12 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::bullet::bullet_path;
-use crate::bullet::bullet_text;
+
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::line;
 use crate::source::VaultSource;
-use crate::task::{Task, has_state, is_line_bullet};
+use crate::task::{Task, has_state};
 
 static ID_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r" ?@id\([^)]*\)").unwrap());
 
@@ -306,7 +306,7 @@ fn search_file(config: &AgendaConfig, file: &str, needles: &[String], phrase: &s
         }
         let indent = line::indent(line);
 
-        if !is_line_bullet(line) {
+        if !line::is_bullet(line) {
             if let Some(unit) = reading.as_mut()
                 && unit.bullet
                 && indent > unit.indent
@@ -350,7 +350,7 @@ fn search_file(config: &AgendaConfig, file: &str, needles: &[String], phrase: &s
             step,
             children: 0,
         });
-        let text = without_id(&bullet_text(line));
+        let text = without_id(&line::bullet_text(line));
         reading = Some(Unit {
             line: i,
             indent,
@@ -472,7 +472,7 @@ fn to_match(config: &AgendaConfig, found: Found) -> BulletMatch {
         .ancestors
         .iter()
         .map(|&index| TrailStep {
-            text: without_id(&bullet_text(&lines[index])),
+            text: without_id(&line::bullet_text(&lines[index])),
             uid: Task::from_string(config, &lines[index], "").uid,
             path: bullet_path(&lines, index),
         })

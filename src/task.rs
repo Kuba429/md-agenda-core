@@ -215,7 +215,7 @@ pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
     let file = TaskFileRef::load(config, address).ok()?;
     let line = file.task_line();
     let in_code = code_lines(&file.lines)[file.line_nr - 1];
-    if in_code || !is_line_bullet(line) || !has_state(config, line) {
+    if in_code || !line::is_bullet(line) || !has_state(config, line) {
         return None;
     }
     Some(resolve_task_tree(config, address))
@@ -242,7 +242,7 @@ pub fn compute_parent(
 
     let current_line = &file_lines[line_nr - 1];
     let code = code_lines(file_lines);
-    if code[line_nr - 1] || !is_line_bullet(current_line) {
+    if code[line_nr - 1] || !line::is_bullet(current_line) {
         return None;
     }
 
@@ -259,7 +259,7 @@ pub fn compute_parent(
             break;
         }
 
-        if !is_line_bullet(line) {
+        if !line::is_bullet(line) {
             continue;
         }
 
@@ -628,7 +628,7 @@ fn scan_direct_child_lines(
             break;
         }
 
-        if is_line_bullet(line) && has_state(config, line) {
+        if line::is_bullet(line) && has_state(config, line) {
             child_indexes.push(i);
 
             // skip past this child's subtree
@@ -662,7 +662,7 @@ fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usiz
             return i;
         }
 
-        if is_line_bullet(line) && line::indent(line) <= parent_indent {
+        if line::is_bullet(line) && line::indent(line) <= parent_indent {
             return i;
         }
     }
@@ -686,7 +686,7 @@ pub(crate) fn child_indent(
         if indent <= parent_indent {
             break; // left the parent's subtree
         }
-        if is_line_bullet(line) {
+        if line::is_bullet(line) {
             return indent;
         }
     }
@@ -703,11 +703,6 @@ pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, V
     }
 
     acc
-}
-
-pub fn is_line_bullet(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    trimmed.starts_with("* ") || trimmed.starts_with("- ") || trimmed.starts_with("+ ")
 }
 
 fn is_line_heading(line: &str) -> bool {
@@ -846,13 +841,7 @@ pub fn task_set_fields(
     let task_indent = line::indent(original_line);
 
     let (indent, trimmed) = line::split_indent(original_line);
-    let bullet = if trimmed.starts_with("- ") {
-        "-"
-    } else if trimmed.starts_with("+ ") {
-        "+"
-    } else {
-        "*"
-    };
+    let bullet = line::bullet_marker(trimmed).unwrap_or("*");
 
     let mut task = Task::from_string(config, original_line, task_id);
 
@@ -1194,7 +1183,7 @@ fn capture_as_subtask(
     })?;
 
     // Any bullet, not only a task: a destination is a path of plain bullets.
-    if !is_line_bullet(file.task_line()) {
+    if !line::is_bullet(file.task_line()) {
         return Err(format!("Target is not a bullet: {}", parent_id));
     }
 
