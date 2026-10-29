@@ -5,6 +5,28 @@ successive agents. **Delete a step from this file in the commit that finishes it
 rule for finished work); when the last step goes, delete the file and fold the lasting *why*
 into `LOG.md`.
 
+**Branch: `refactor/line`**, cut from `vibe`. All steps are committed there, never on `vibe`.
+This file exists only on that branch. The user does not say which branch to be on: an agent
+told to work on this refactor checks out `refactor/line` itself; an agent asked for anything
+else goes back to `vibe` first. `vibe` carries a pointer in `core/.agent/TODO.md`. Merging
+into `vibe` happens only when the user says so.
+
+## Decisions (grilled 2026-10-29)
+
+- **Tab width stays a constant.** `line::indent` counts a tab as `TAB_WIDTH = 2` (today's
+  literal); `AgendaConfig::tab_width` (default 4) stays what a body indents by. Measuring tabs
+  differently would re-nest existing vaults and the web parser mirrors the current rule, so it
+  is its own decision. The GLOSSARY claim that `tab_width` is "what a tab counts as when
+  indentation is measured" is wrong; step 2 corrects it.
+- **`line.rs` knows no config.** `state_tag`, `has_state`, `line_with_state` stay in `task.rs`
+  and call `line::tags`. `line.rs` is testable on plain strings.
+- **Duplicate `@id`**: the reader keeps the last, so `with_uid` replaces only the last and leaves
+  the others. A second `index` run then answers `written: 0`.
+- **Core first, web last.** Core steps never regenerate fixtures, never touch `web/` or `nvim/`,
+  and never `cargo install` (the installed `agenda-core` is the one the user's servers run).
+  The web client follows in the final phase, once core is done.
+- **The tab-indent fixes (step 3) are in scope**, each its own commit with its scenario first.
+
 ## Why
 
 No module owns "a line". Each consumer re-derives a slice of it:
@@ -51,13 +73,8 @@ fixtures pin `bullet.rs`.
 - Before committing: `cargo build`, `cargo clippy --all-targets`,
   `AGENDA_VAULT_DIR=test-vault cargo test --lib -- --test-threads=1` from `core/`,
   `cargo fmt --check`. Do not rebuild or `cargo install` core while another suite runs.
-- Steps marked **FIXTURES** end with: `cargo install --path .` then, in `web/frontend`,
-  `bun unit/fixtures/make-line-token-fixtures.ts` and `unit/LineTokens.test.ts`; run
-  `bun unit/fixtures/make-bullet-fixtures.ts` and `unit/BulletText.test.ts` when `bullet.rs`
-  parsing moved. The fixtures must not change unless the step is a BEHAVIOUR CHANGE; if they do,
-  the frontend `line-tokens.ts` gets its own commit in the web subtree (its commit format and
-  review rule apply).
-- Do not touch `web/` or `nvim/` source in a core step except for regenerated fixtures.
+- Core steps 1 to 10 touch nothing outside `core/`. The web suite is allowed to be stale on this
+  branch until phase W.
 
 ## Steps
 
@@ -83,7 +100,7 @@ No behaviour change.
 in `split_at`). Each one in its own commit, each with a scenario under `test-vault/` first
 (`\t- child` under a parent: `set` keeps the indent and the parent, `change --property`
 keeps it, `add` inserts at the right line). This closes the TODO item "`set` drops a tab indent
-and moves the task to the top level". Delete that TODO item with the last commit. **FIXTURES.**
+and moves the task to the top level". Delete that TODO item with the last commit.
 
 ### 4. Move the bullet marker and bullet text
 
@@ -91,14 +108,14 @@ and moves the task to the top level". Delete that TODO item with the last commit
 `line::is_bullet`, `line::bullet_marker`, `line::bullet_text`. Callers updated, including
 `index.rs::is_task_line`, and `bullet.rs::indent_child_line` moves with them if it reads
 naturally there. Unit tests for `*`, `-`, `+`, no marker, `-x` (not a bullet), tabs. No
-behaviour change. **FIXTURES** (bullet-text).
+behaviour change.
 
 ### 5. Move the token readers
 
 `tag_ranges`, `written_tags`, `written_properties` and their structs into `line.rs`, exposed
 as `line::tags` and `line::properties`; `state_tag` and `has_state` stay in `task.rs` (they need
 the config) and call them. `links::written_links` moves too (`line::links`) with its regexes.
-Pure move: same bodies, same tests moved with them. No behaviour change. **FIXTURES.**
+Pure move: same bodies, same tests moved with them. No behaviour change.
 
 ### 6. Add `line::uid` and use it where only a uid is wanted
 
@@ -115,7 +132,7 @@ in the commit only if measured.
 `opens_a_word`, `carries_tag`, and the property edit inside `task_change_property` (extract a
 `line::with_property(line, key, value)` / `line::without_property(line, key)` first, in its
 own commit, then move). Callers keep the file I/O; `line.rs` does the text. Move their tests.
-No behaviour change. **FIXTURES.**
+No behaviour change.
 
 ### 8. One owner for the `@id` writer **BEHAVIOUR CHANGE**
 
@@ -124,7 +141,7 @@ alone and the task gets a fresh `@id`; a line with `@id(5) ... @id(1)` rewrites 
 reports, so a second `index` run reports `written: 0`. Then `line::with_uid(line, uid)` built on
 `line::properties` (replace the last real match, else append), and `index.rs::line_with_id`
 becomes a call to it (delete the old body). `bullet_set` and `index` share it. Delete the
-TODO item "`index` rewrites `@id(` inside inline code, and never settles". **FIXTURES.** Check
+TODO item "`index` rewrites `@id(` inside inline code, and never settles". Check
 `web/frontend/src/repository/line-tokens.ts` for the same first-match and file what you find
 rather than editing it here.
 
@@ -142,5 +159,35 @@ remaining hit is inside `line.rs` or is a deliberate non-line use, named in a co
 (a `LOG.md` line). Update `GLOSSARY.md` (add **Line**: `line.rs`, the one owner of indent,
 bullet marker, prose, tokens and their edits; point the **Task** entry at it), `README.md`'s
 module map, and `AGENTS.md` if it names moved symbols. Add to `LOG.md`: the web
-`line-tokens.ts` mirrors `line.rs`, and its fixtures are the pin. Remove this file and the TODO
-item "Split `task.rs`" gets its `line.rs` half struck (the outline half stays).
+`line-tokens.ts` mirrors `line.rs`, and its fixtures are the pin. The TODO item "Split
+`task.rs`" gets its `line.rs` half struck (the outline half stays). List the behaviour changes
+made (steps 3, 8, 9) at the top of phase W as the exact set of fixture diffs to expect. Do not
+delete this file yet: phase W follows.
+
+## Phase W: the web client follows
+
+Only after step 10. Work in `web/frontend` under its own rules (`AGENTS.md`, `CODING_STANDARDS.md`,
+the `.agent/LOG.md` sections for the repository; commit format `AI: verb: context - description`;
+run `frontend-reviewer` on the range at the end).
+
+### W1. Regenerate the fixtures against the branch's binary, and read the diff
+
+`cargo build --release` in `core/`, then run both generators with that binary first on `PATH`
+(`PATH=<abs>/core/target/release:$PATH bun unit/fixtures/make-line-token-fixtures.ts`, same for
+`make-bullet-fixtures.ts`). Never `cargo install`. The diff of `line-tokens.json` and
+`bullet-text.json` must be exactly the behaviour changes of steps 3, 8 and 9, nothing else.
+Any other difference is a regression in a core move step: fix it in core first, on this branch.
+Commit the fixtures alone.
+
+### W2. Bring `line-tokens.ts` and `bullet-text.ts` to the fixtures
+
+Make `unit/LineTokens.test.ts` and `unit/BulletText.test.ts` pass again: the same `@id` rule
+(outside code, last match, collapse nothing), the tab-indent rule, whatever W1 showed. One
+commit per rule. Check `line-tokens.ts` for a first-match `@id` reader and fix it here.
+
+### W3. Full web suites, once, fail-fast
+
+`yarn lint`, `yarn test`, then `./test-e2e --bail` from `web/` (ports and `DISPLAY=:0` per the
+memory rules; no edits during the run). Then close out: delete this file, remove the pointer in
+`vibe`'s `core/.agent/TODO.md` as part of the merge, and ask the user whether to merge
+`refactor/line` into `vibe`.
