@@ -346,8 +346,7 @@ pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
             if line.trim().is_empty() {
                 String::new()
             } else {
-                let leading = line.len() - line.trim_start().len();
-                line[min_indent.min(leading)..].to_string()
+                line::strip_indent(line, min_indent).to_string()
             }
         })
         .collect::<Vec<_>>()
@@ -1305,6 +1304,16 @@ mod tests {
             .map(|l| l.to_string())
             .collect();
         assert_eq!(subtask_insert_index(&lines, 0, 0), 3);
+    }
+
+    #[test]
+    fn test_dedent_lines_removes_columns_not_bytes() {
+        let raw: Vec<String> = ["\t\ta", "\t\t\tb", "    c"]
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        let code = vec![false; raw.len()];
+        assert_eq!(dedent_lines(&raw, &code), "a\n\tb\nc");
     }
 
     #[test]

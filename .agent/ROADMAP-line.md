@@ -76,20 +76,19 @@ fixtures pin `bullet.rs`.
 - Core steps 1 to 10 touch nothing outside `core/`. The web suite is allowed to be stale on this
   branch until phase W.
 
+## Behaviour changes made so far (phase W expects exactly these fixture diffs, no others)
+
+- `set` keeps a tab (or any) indent and the task's parent. (`line-tokens` fixtures don't cover
+  `set`; the web does not re-implement it.)
+- `change --property` splits the indent at a character, so a multi-byte indent no longer panics.
+- `add` inserts after the last tab-indented child (`subtask_insert_index` measures columns).
+- `dedent_lines` removes columns of indent, not bytes (`line::strip_indent`): a body indented
+  with tabs keeps its relative nesting. Moves `bullet-text.json` and `task.body` for such bodies;
+  the web's `bullet-text.ts` dedent must follow in W2.
+
+Each later BEHAVIOUR CHANGE step appends its line here.
+
 ## Steps
-
-### 3. Add `line::split_indent` and adopt it in the three places that disagree **BEHAVIOUR CHANGE**
-
-`split_indent(line) -> (&str, &str)` (leading whitespace, the rest, cut at a byte boundary) is
-added by the first commit that uses it, with its unit tests; it was held back from step 2 so no
-commit carries a dead-code warning.
-
-`dedent_lines` and `written_links` (`trim_start` length), `task_set_fields` and
-`subtask_insert_index` (spaces only), `task_change_property` (char index used as a byte index
-in `split_at`). Each one in its own commit, each with a scenario under `test-vault/` first
-(`\t- child` under a parent: `set` keeps the indent and the parent, `change --property`
-keeps it, `add` inserts at the right line). This closes the TODO item "`set` drops a tab indent
-and moves the task to the top level". Delete that TODO item with the last commit.
 
 ### 4. Move the bullet marker and bullet text
 
@@ -149,8 +148,8 @@ remaining hit is inside `line.rs` or is a deliberate non-line use, named in a co
 bullet marker, prose, tokens and their edits; point the **Task** entry at it), `README.md`'s
 module map, and `AGENTS.md` if it names moved symbols. Add to `LOG.md`: the web
 `line-tokens.ts` mirrors `line.rs`, and its fixtures are the pin. The TODO item "Split
-`task.rs`" gets its `line.rs` half struck (the outline half stays). List the behaviour changes
-made (steps 3, 8, 9) at the top of phase W as the exact set of fixture diffs to expect. Do not
+`task.rs`" gets its `line.rs` half struck (the outline half stays). The list of
+behaviour changes above is phase W's exact set of fixture diffs to expect. Do not
 delete this file yet: phase W follows.
 
 ## Phase W: the web client follows
@@ -164,7 +163,7 @@ run `frontend-reviewer` on the range at the end).
 `cargo build --release` in `core/`, then run both generators with that binary first on `PATH`
 (`PATH=<abs>/core/target/release:$PATH bun unit/fixtures/make-line-token-fixtures.ts`, same for
 `make-bullet-fixtures.ts`). Never `cargo install`. The diff of `line-tokens.json` and
-`bullet-text.json` must be exactly the behaviour changes of steps 3, 8 and 9, nothing else.
+`bullet-text.json` must be exactly the behaviour changes listed above, nothing else.
 Any other difference is a regression in a core move step: fix it in core first, on this branch.
 Commit the fixtures alone.
 
