@@ -5198,4 +5198,19 @@ mod tab_indent_scenario {
         assert_eq!(answer["code"], 200, "{}", answer);
         assert_eq!(line(&dir, 5), "\u{a0}- no-break indent #TODO @k(v)");
     }
+
+    #[test]
+    fn add_inserts_after_the_last_tab_indented_child() {
+        let dir = copy();
+
+        let answer = run(
+            &dir,
+            &["add", "--title", "new one", "--task-id", "tasks.md:1"],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(line(&dir, 3).trim(), "- child two #TODO");
+        assert!(line(&dir, 4).contains("new one"), "{}", line(&dir, 4));
+        assert_eq!(line(&dir, 5), "- Sibling #TODO");
+    }
 }

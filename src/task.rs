@@ -663,7 +663,7 @@ fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usiz
             return i;
         }
 
-        if is_line_bullet(line) && line.chars().take_while(|c| *c == ' ').count() <= parent_indent {
+        if is_line_bullet(line) && line::indent(line) <= parent_indent {
             return i;
         }
     }
@@ -1296,6 +1296,15 @@ mod tests {
 
         assert_eq!(task.state, "OPEN");
         assert_eq!(task.tags, vec!["TODO"]);
+    }
+
+    #[test]
+    fn test_subtask_insert_index_counts_a_tab_as_indent() {
+        let lines: Vec<String> = ["- p", "\t- a", "\t- b", "- q"]
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        assert_eq!(subtask_insert_index(&lines, 0, 0), 3);
     }
 
     #[test]
