@@ -2,7 +2,7 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::grep::{TaskAddress, tasks_grep};
-use crate::line::{self, prose};
+use crate::line;
 use crate::query::GrepStrategy;
 use crate::repository::TaskRepository;
 use indexmap::IndexMap;
@@ -11,82 +11,15 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
 pub static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
 pub static IS_ONLY_META_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)(\s+|$))+$").unwrap());
-pub static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
-
-/// An `@key(value)` written on a line, outside inline code.
-struct WrittenProperty<'a> {
-    range: std::ops::Range<usize>,
-    key: &'a str,
-    value: &'a str,
-}
-
-/// Every property on a line, in order — never one inside inline code.
-fn written_properties(line: &str) -> Vec<WrittenProperty<'_>> {
-    let prose = prose(line);
-    PROP_RE
-        .captures_iter(&prose)
-        .map(|found| {
-            let whole = found.get(0).unwrap();
-            let key = found.get(1).unwrap();
-            let value = found.get(2).unwrap();
-            WrittenProperty {
-                range: whole.range(),
-                key: &line[key.range()],
-                value: &line[value.range()],
-            }
-        })
-        .collect()
-}
-
-/// Where each `#tag` sits in `text`. A tag starts the line or follows whitespace, and ends
-/// the line or meets whitespace or closing punctuation, so `x.org/#a` and `a#b` are text.
-pub fn tag_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
-    TAG_RE
-        .find_iter(text)
-        .filter(|found| {
-            let opens = text[..found.start()]
-                .chars()
-                .next_back()
-                .is_none_or(char::is_whitespace);
-            let closes = text[found.end()..]
-                .chars()
-                .next()
-                .is_none_or(|c| c.is_whitespace() || ".,;:!?)]".contains(c));
-            opens && closes
-        })
-        .map(|found| found.range())
-        .collect()
-}
-
-/// A `#tag` written on a line: where it sits, and its name without the `#`.
-struct WrittenTag<'a> {
-    range: std::ops::Range<usize>,
-    name: &'a str,
-}
-
-/// Every tag on a line, in order — never one inside inline code, where
-/// `` `#x` `` is text. The code is blanked byte for byte, so the ranges still
-/// index the line as written.
-fn written_tags(line: &str) -> Vec<WrittenTag<'_>> {
-    let prose = prose(line);
-    tag_ranges(&prose)
-        .into_iter()
-        .map(|range| WrittenTag {
-            name: &line[range.start + 1..range.end],
-            range,
-        })
-        .collect()
-}
 
 /// The first tag `config.states` recognises; never "any uppercase tag", which
 /// made `#TODOLIST` a state.
 pub fn state_tag(config: &AgendaConfig, line: &str) -> Option<String> {
-    written_tags(line)
+    line::tags(line)
         .into_iter()
         .map(|tag| tag.name.to_string())
         .find(|tag| config.is_valid_state(tag))
@@ -120,7 +53,7 @@ pub struct Task {
 impl Task {
     pub fn tags_populate(&mut self, config: &AgendaConfig) {
         let mut state_taken = false;
-        for written in written_tags(&self.raw) {
+        for written in line::tags(&self.raw) {
             let tag = written.name.to_string();
             // The first recognised state wins; a second is an ordinary tag.
             if !state_taken && config.is_valid_state(&tag) {
@@ -132,7 +65,7 @@ impl Task {
         }
 
         let mut props = IndexMap::new();
-        for written in written_properties(&self.raw) {
+        for written in line::properties(&self.raw) {
             props.insert(written.key.to_string(), written.value.to_string());
         }
         self.uid = props.shift_remove(ID_PROPERTY);
@@ -156,10 +89,10 @@ impl Task {
         };
         t.tags_populate(config);
 
-        let mut annotations: Vec<std::ops::Range<usize>> = written_tags(&line)
+        let mut annotations: Vec<std::ops::Range<usize>> = line::tags(&line)
             .into_iter()
             .map(|tag| tag.range)
-            .chain(written_properties(&line).into_iter().map(|prop| prop.range))
+            .chain(line::properties(&line).into_iter().map(|prop| prop.range))
             .collect();
         annotations.sort_by_key(|range| range.start);
         let mut cleaned = String::new();
@@ -949,7 +882,7 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
 
 /// Matched as a whole tag: a substring match turns `#TODOLIST` into `#DONELIST`.
 fn line_with_state(config: &AgendaConfig, line: &str, new_state: &str) -> String {
-    let tags = written_tags(line);
+    let tags = line::tags(line);
     let existing = tags.iter().find(|tag| config.is_valid_state(tag.name));
 
     if let Some(found) = existing {
@@ -1035,7 +968,7 @@ pub fn task_change_tags(
 }
 
 fn carries_tag(line: &str, tag: &str) -> bool {
-    written_tags(line).iter().any(|written| written.name == tag)
+    line::tags(line).iter().any(|written| written.name == tag)
 }
 
 fn line_with_tag(line: &str, tag: &str) -> String {
@@ -1051,7 +984,7 @@ fn line_with_tag(line: &str, tag: &str) -> String {
 /// Every `#tag` written as this tag, whole — `#work` is not in `#work-life` —
 /// with one space beside it.
 fn line_without_tag(line: &str, tag: &str) -> String {
-    let named = written_tags(line)
+    let named = line::tags(line)
         .into_iter()
         .filter(|written| written.name == tag)
         .map(|written| written.range);
@@ -1102,7 +1035,7 @@ pub fn task_change_property(
 
     let mut new_content = content.to_string();
 
-    let carried: Vec<std::ops::Range<usize>> = written_properties(content)
+    let carried: Vec<std::ops::Range<usize>> = line::properties(content)
         .into_iter()
         .filter(|written| written.key == key)
         .map(|written| written.range)

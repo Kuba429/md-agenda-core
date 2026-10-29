@@ -8,9 +8,9 @@ use regex::Regex;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::split_lines_lossy;
+use crate::line::tag_ranges;
 use crate::query::{GrepStrategy, strategy_regex};
 use crate::source::VaultSource;
-use crate::task::tag_ranges;
 
 pub const TASK_STATES: &[&str] = &[
     "TODO",

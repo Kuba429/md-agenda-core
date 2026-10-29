@@ -90,12 +90,31 @@ Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
 
-### 5. Move the token readers
+### 5b. Move the link reader
 
-`tag_ranges`, `written_tags`, `written_properties` and their structs into `line.rs`, exposed
-as `line::tags` and `line::properties`; `state_tag` and `has_state` stay in `task.rs` (they need
-the config) and call them. `links::written_links` moves too (`line::links`) with its regexes.
-Pure move: same bodies, same tests moved with them. No behaviour change.
+Found while doing 5a (tags and properties moved, trajectory kept): link reading is split
+across `links.rs`: `written_links` (ranges, wikilinks and markdown links, overlap-filtered,
+sorted), `targets` (no ranges, wikilinks then markdown, no overlap filter) and `line_tags`
+(strips links with the same two regexes before reading tags). Move `WIKILINK_RE`,
+`MARKDOWN_LINK_RE`, `Target`, the `WrittenLink` struct and `written_links` into `line.rs` as
+`line::links`; `WrittenLink::resolve` stays in `links.rs` as an inherent impl (the vault lookup
+is not the line's business). `line_tags` calls a `line::without_links(prose)` that owns the
+strip. Pure move, no behaviour change.
+
+### 5c. One link reader **BEHAVIOUR CHANGE**
+
+`targets` becomes `links(line)` mapped to targets, so the overlap rule and the order are
+written once. First find, with a failing scenario, whether any input makes the two disagree
+(`[[a]](b)`, nested brackets, a markdown link inside a wikilink alias). If none does, this is
+a pure simplification; if one does, record the line under *Behaviour changes made so far*.
+Delete `targets`.
+
+### 5d. Move the leftover line grammar
+
+`HEADING_RE`, `line_strip` and `is_line_heading` in `task.rs` read a line and need no config:
+move them to `line.rs`. `IS_ONLY_META_RE` and `is_only_meta` need `has_state`, so they stay;
+re-express `IS_ONLY_META_RE` through `line::tags` / `line::properties` only if that is a plain
+simplification, otherwise leave it and say why in `LOG.md`. No behaviour change.
 
 ### 6. Add `line::uid` and use it where only a uid is wanted
 

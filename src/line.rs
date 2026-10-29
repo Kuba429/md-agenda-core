@@ -1,6 +1,8 @@
 use once_cell::sync::Lazy;
 use regex::Regex;
 
+static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
+static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
 
 /// How many columns a tab counts as when indentation is measured. `AgendaConfig::tab_width`
@@ -85,6 +87,71 @@ pub(crate) fn prose(line: &str) -> String {
     prose
 }
 
+/// An `@key(value)` written on a line, outside inline code.
+pub(crate) struct WrittenProperty<'a> {
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) key: &'a str,
+    pub(crate) value: &'a str,
+}
+
+/// Every property on a line, in order — never one inside inline code.
+pub(crate) fn properties(line: &str) -> Vec<WrittenProperty<'_>> {
+    let prose = prose(line);
+    PROP_RE
+        .captures_iter(&prose)
+        .map(|found| {
+            let whole = found.get(0).unwrap();
+            let key = found.get(1).unwrap();
+            let value = found.get(2).unwrap();
+            WrittenProperty {
+                range: whole.range(),
+                key: &line[key.range()],
+                value: &line[value.range()],
+            }
+        })
+        .collect()
+}
+
+/// Where each `#tag` sits in `text`. A tag starts the line or follows whitespace, and ends
+/// the line or meets whitespace or closing punctuation, so `x.org/#a` and `a#b` are text.
+pub(crate) fn tag_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    TAG_RE
+        .find_iter(text)
+        .filter(|found| {
+            let opens = text[..found.start()]
+                .chars()
+                .next_back()
+                .is_none_or(char::is_whitespace);
+            let closes = text[found.end()..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || ".,;:!?)]".contains(c));
+            opens && closes
+        })
+        .map(|found| found.range())
+        .collect()
+}
+
+/// A `#tag` written on a line: where it sits, and its name without the `#`.
+pub(crate) struct WrittenTag<'a> {
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) name: &'a str,
+}
+
+/// Every tag on a line, in order — never one inside inline code, where
+/// `` `#x` `` is text. The code is blanked byte for byte, so the ranges still
+/// index the line as written.
+pub(crate) fn tags(line: &str) -> Vec<WrittenTag<'_>> {
+    let prose = prose(line);
+    tag_ranges(&prose)
+        .into_iter()
+        .map(|range| WrittenTag {
+            name: &line[range.start + 1..range.end],
+            range,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,6 +226,27 @@ mod tests {
         assert_eq!(bullet_text("\t- a #TODO @id(1)  "), "a #TODO @id(1)");
         assert_eq!(bullet_text("* b"), "b");
         assert_eq!(bullet_text("plain"), "plain");
+    }
+
+    #[test]
+    fn tags_are_read_from_prose_only() {
+        let line = "- a #one `#two` b #three-x. x.org/#no a#no";
+        let names: Vec<&str> = tags(line).iter().map(|tag| tag.name).collect();
+        assert_eq!(names, ["one", "three-x"]);
+    }
+
+    #[test]
+    fn tag_ranges_index_the_line_as_written() {
+        let line = "żółć `#x` #tag";
+        let found = tags(line);
+        assert_eq!(&line[found[0].range.clone()], "#tag");
+    }
+
+    #[test]
+    fn properties_are_read_from_prose_only() {
+        let line = "- a @k(v) `@c(d)` @e(f g)";
+        let pairs: Vec<(&str, &str)> = properties(line).iter().map(|p| (p.key, p.value)).collect();
+        assert_eq!(pairs, [("k", "v"), ("e", "f g")]);
     }
 
     #[test]
