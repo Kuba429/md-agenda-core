@@ -11,8 +11,6 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-pub static IS_ONLY_META_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)(\s+|$))+$").unwrap());
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
 
 /// The first tag `config.states` recognises; never "any uppercase tag", which
@@ -101,16 +99,7 @@ impl Task {
         }
         cleaned.push_str(&line[from..]);
 
-        let mut title = cleaned.trim_start().to_string();
-        if let Some(stripped) = title
-            .strip_prefix("* ")
-            .or_else(|| title.strip_prefix("- "))
-            .or_else(|| title.strip_prefix("+ "))
-        {
-            title = stripped.to_string();
-        }
-
-        t.title = title.trim().to_string();
+        t.title = line::bullet_text(&cleaned).trim().to_string();
         t
     }
 }
@@ -125,13 +114,6 @@ impl Eq for Task {}
 
 pub fn has_state(config: &AgendaConfig, line: &str) -> bool {
     state_tag(config, line).is_some()
-}
-
-pub fn is_only_meta(config: &AgendaConfig, line: &str) -> bool {
-    if has_state(config, line) {
-        return false;
-    }
-    IS_ONLY_META_RE.is_match(line)
 }
 
 pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
@@ -1340,15 +1322,6 @@ mod tests {
         assert!(has_state(&config, "#DONE #something"));
         assert!(!has_state(&config, "#todo"));
         assert!(!has_state(&config, "#tag"));
-    }
-
-    #[test]
-    fn test_is_only_meta() {
-        assert!(!is_only_meta(&test_config(), "#TODO @priority(1)")); // has state, so false
-        assert!(is_only_meta(&test_config(), "#tag1 #tag2"));
-        assert!(is_only_meta(&test_config(), "@scheduled(2024-01-01)"));
-        assert!(!is_only_meta(&test_config(), "* Actual task #TODO"));
-        assert!(!is_only_meta(&test_config(), "Just text"));
     }
 
     #[test]

@@ -102,25 +102,9 @@ Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
 
-### 10. Close out
-
-Also decide `task.rs::IS_ONLY_META_RE` / `is_only_meta` (reads tags and properties by regex, outside
-`line.rs`): re-express through `line::tags` / `line::properties` if that is a plain
-simplification and a test pins it, otherwise leave it and say why in `LOG.md`.
-
-`grep -n "INLINE_CODE_RE\|compute_line_indent\|trim_start().len()\|\"@id(\"" src/*.rs`: every
-remaining hit is inside `line.rs` or is a deliberate non-line use, named in a comment-free way
-(a `LOG.md` line). Update `GLOSSARY.md` (add **Line**: `line.rs`, the one owner of indent,
-bullet marker, prose, tokens and their edits; point the **Task** entry at it), `README.md`'s
-module map, and `AGENTS.md` if it names moved symbols. Add to `LOG.md`: the web
-`line-tokens.ts` mirrors `line.rs`, and its fixtures are the pin. The TODO item "Split
-`task.rs`" gets its `line.rs` half struck (the outline half stays). The list of
-behaviour changes above is phase W's exact set of fixture diffs to expect. Do not
-delete this file yet: phase W follows.
-
 ## Phase W: the web client follows
 
-Only after step 10. Work in `web/frontend` under its own rules (`AGENTS.md`, `CODING_STANDARDS.md`,
+Core steps 1 to 10 are done. Work in `web/frontend` under its own rules (`AGENTS.md`, `CODING_STANDARDS.md`,
 the `.agent/LOG.md` sections for the repository; commit format `AI: verb: context - description`;
 run `frontend-reviewer` on the range at the end).
 

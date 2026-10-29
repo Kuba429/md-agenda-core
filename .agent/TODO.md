@@ -162,7 +162,7 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
     - `lib.rs`: only `main.rs` uses the library. `pub(crate)` everything but `cli` and
       `#[cfg(test)] mod integration_tests` → 15 dead items, among them `state_next/prev/step`,
       `evaluate`/`filter_tasks`/`parse_and_filter` (tests only), `tasks_get`, `tasks_ids_get`,
-      `tasks_group_by_filename`, `flatten_and_collect`, `is_only_meta`, `TaskAddress::id`,
+      `tasks_group_by_filename`, `flatten_and_collect`, `TaskAddress::id`,
       `index.rs` `changed`/`address`, `task_get_by_id` (an alias of `resolve_task_tree` that
       answers a fake empty `Task` for a bad address), `files_list` (pass-through), and the unused
       `grep = "0.3.2"` crate.
@@ -277,12 +277,16 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       decodes lossily (C1 already normalises on write) — `file_content_swap` must hash exactly
       what was returned. **API.**
 - #TODO Split `task.rs`; make `repository.rs` the deep read module @effort(high) @priority(C)
-    - 1,898 lines, five jobs (line grammar, outline, trees, sort, write commands); reads spread
+    - 1,690 lines, four jobs (outline, trees, sort, write commands; the line grammar left for
+      `line.rs`, 2026-10-29); reads spread
       over `cli.rs:667`, `task_at`, `task_parent_get`, `task_get_direct_children`.
       `MarkdownTaskRepository<'a>` borrowing the config with `tasks(strategy, Include)`, `task`,
-      `task_by_uid`, `children`, `parent` over the outline; the line grammar (`written_*`,
-      `line_without_tokens`, `line_with_*`) into `line.rs` — what the web's `line-tokens.ts`
-      mirrors. After the outline, in-process search and `TaskAddress` items.
+      `task_by_uid`, `children`, `parent` over the outline. After the outline, in-process search and `TaskAddress` items.
+- #TODO Three rules for "a heading" @effort(low) @priority(C)
+    - `line::is_heading` is `# ` only (it ends a task's body), `line::strip_heading` strips `#+`
+      and whitespace from any level, and `task.rs::subtask_insert_index` stops a new subtask at
+      any line starting with `#`, `#tag` included. A suspicion, not a reproduced bug: decide
+      which a heading is, put it in `line.rs`, and let the three call it.
 - #TODO `add` duplicates `capture` @effort(low) @priority(D) @blocks(decision: remove `add`?)
     - `task_add` (`task.rs:936`) re-implements `capture_as_subtask`/`capture_into_file` and accepts
       a non-bullet parent `capture` refuses; no client calls `add`. Implement it through

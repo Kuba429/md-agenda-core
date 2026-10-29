@@ -48,6 +48,7 @@ meant to be stable — everything else is internal and moves:
 | `config` | `AgendaConfig` — the vault dir, the state vocabulary, the default files. **Every entry point takes one**; nothing reads a global. |
 | `grep` | Searching the vault (`tasks_grep*`), and the regex strategy behind it. |
 | `query` | The filter DSL: `parse_query` → `FilterExpr` → `evaluate`, plus `analyze_query` for the pre-filter plan. |
+| `line` | What one bullet line says, as plain text with no config and no I/O: indent, bullet marker, inline code, tags, properties, `@id`, links, and the edits that put a token on or take it off. |
 | `task` | Parsing a line into a `Task`, and every mutation of one (`task_add`, `task_capture`, `task_change_state`, `task_change_property`, `task_set_fields`). |
 | `repository` | `TaskRepository` / `MarkdownTaskRepository` — the seam a caller goes through instead of composing the three above by hand. |
 | `index` | Durable ids: `index_vault` for the whole vault, `mint_id` for one new task. |
