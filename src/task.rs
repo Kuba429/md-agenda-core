@@ -1110,12 +1110,7 @@ pub fn task_change_property(
 
     let original_line = file.task_line();
 
-    let (indent, content) = original_line
-        .chars()
-        .enumerate()
-        .find(|(_, c)| !c.is_whitespace())
-        .map(|(idx, _)| original_line.split_at(idx))
-        .unwrap_or(("", original_line));
+    let (indent, content) = line::split_indent(original_line);
 
     let mut new_content = content.to_string();
 

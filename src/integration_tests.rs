@@ -5172,4 +5172,30 @@ mod tab_indent_scenario {
         let task = run(&dir, &["task", "--task-id", "tasks.md:2"]);
         assert_eq!(task["task"]["parent"], "tasks.md:1");
     }
+
+    #[test]
+    fn change_property_keeps_a_tab_indent() {
+        let dir = copy();
+
+        let answer = run(
+            &dir,
+            &["change", "--task-id", "tasks.md:2", "--property", "k", "v"],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(line(&dir, 2), "\t- child one #TODO @k(v)");
+    }
+
+    #[test]
+    fn change_property_splits_a_multibyte_indent_at_a_character() {
+        let dir = copy();
+
+        let answer = run(
+            &dir,
+            &["change", "--task-id", "tasks.md:5", "--property", "k", "v"],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(line(&dir, 5), "\u{a0}- no-break indent #TODO @k(v)");
+    }
 }
