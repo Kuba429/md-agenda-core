@@ -1954,6 +1954,41 @@ mod index_vault {
     }
 
     #[test]
+    fn an_id_written_in_inline_code_is_text() {
+        let dir = vault(&[("notes.md", "- Run `@id(x)` on the box #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_vault(&config).unwrap();
+
+        assert_eq!(report.written, 1);
+        assert_eq!(
+            read(&dir, "notes.md"),
+            "- Run `@id(x)` on the box #TODO @id(1)\n"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_is_reissued_on_the_id_the_reader_sees_and_settles() {
+        let dir = vault(&[(
+            "notes.md",
+            "- A #TODO @id(1)\n- Two #TODO @id(5) x @id(1)\n",
+        )]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let first = index_vault(&config).unwrap();
+        let after_first = read(&dir, "notes.md");
+        let second = index_vault(&config).unwrap();
+
+        assert_eq!(first.reassigned, 1);
+        assert_eq!(
+            after_first,
+            "- A #TODO @id(1)\n- Two #TODO @id(5) x @id(2)\n"
+        );
+        assert_eq!((second.written, second.reassigned), (0, 0));
+        assert_eq!(read(&dir, "notes.md"), after_first);
+    }
+
+    #[test]
     fn every_task_gains_an_id_and_nothing_else_does() {
         let dir = vault(&[(
             "notes.md",

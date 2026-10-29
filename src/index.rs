@@ -9,7 +9,6 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::line;
-use crate::line::ID_PROPERTY;
 use crate::task::has_state;
 
 #[derive(Debug, Default, PartialEq)]
@@ -182,21 +181,6 @@ fn is_task_line(config: &AgendaConfig, line: &str) -> bool {
     line::is_bullet(line) && has_state(config, line)
 }
 
-/// A text edit, not a re-render: re-rendering would reformat every task an
-/// index pass touches.
-pub(crate) fn line_with_id(line: &str, uid: &str) -> String {
-    let stamp = format!("@{}({})", ID_PROPERTY, uid);
-    let existing = format!("@{}(", ID_PROPERTY);
-
-    let Some(start) = line.find(&existing) else {
-        return format!("{} {}", line.trim_end(), stamp);
-    };
-    let Some(end) = line[start..].find(')') else {
-        return format!("{} {}", line.trim_end(), stamp);
-    };
-    format!("{}{}{}", &line[..start], stamp, &line[start + end + 1..])
-}
-
 pub struct TaskIndexReport {
     pub uid: String,
     pub written: bool,
@@ -283,7 +267,7 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
     let mut sequence = IdSequence::from_start(taken_ids(config));
     let fresh = sequence.allocate();
 
-    lines[index] = line_with_id(&lines[index], &fresh);
+    lines[index] = line::with_uid(&lines[index], &fresh);
     let text = line::bullet_text(&lines[index]);
     config
         .source
@@ -360,7 +344,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
     for (file_index, line_index) in needs_id {
         let fresh = sequence.allocate();
         let line = &mut files[file_index].1[line_index];
-        *line = line_with_id(line, &fresh);
+        *line = line::with_uid(line, &fresh);
         touched.insert(file_index);
     }
 
@@ -381,32 +365,6 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_id_is_appended_when_the_line_has_none() {
-        assert_eq!(
-            line_with_id("- Buy milk #TODO @priority(A)", "abc123"),
-            "- Buy milk #TODO @priority(A) @id(abc123)"
-        );
-    }
-
-    #[test]
-    fn an_existing_id_is_replaced_where_it_stands() {
-        assert_eq!(
-            line_with_id("- Buy milk #TODO @id(old) @priority(A)", "new999"),
-            "- Buy milk #TODO @id(new999) @priority(A)"
-        );
-    }
-
-    #[test]
-    fn nothing_else_on_the_line_is_touched() {
-        let line = "    + Odd   spacing #TODO @z(1) @a(2) #tag";
-
-        assert_eq!(
-            line_with_id(line, "x"),
-            "    + Odd   spacing #TODO @z(1) @a(2) #tag @id(x)"
-        );
-    }
 
     #[test]
     fn ids_are_handed_out_in_order() {

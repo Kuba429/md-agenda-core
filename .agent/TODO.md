@@ -85,14 +85,6 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       `parent: null`, its body stranded. Same family: `task_change_property` (`:1124`) uses a char
       index as a byte index in `split_at`; `subtask_insert_index` (`:672`) counts spaces only.
     - One `split_indent(line) -> (&str, &str)` used by all three.
-- #TODO `index` rewrites `@id(` inside inline code, and never settles ✓ @effort(low) @priority(A)
-    - `index.rs:186` `line_with_id` takes the *first* `@id(`; the reader (`written_properties`)
-      blanks inline code and keeps the *last*. `` `@id(x)` `` became `` `@id(1)` `` — the user's
-      code text edited, the task still unindexed; a duplicate `@id(5) … @id(1)` rewrites the wrong
-      one, so every run reports `written:1, reassigned:1`. `bullet_set` shares the function.
-    - One owner beside `written_properties`: `line_uid(line)` and `line_with_uid(line, uid)`,
-      used by `index.rs`, `bullet.rs`, `bullet_search.rs:461,475`, `links.rs:291,497`. Re-run
-      `make-line-token-fixtures.ts`; check the web's `line-tokens.ts` for the same first-match.
 - #TODO A missing vault, or a failing grep, answers an empty agenda ✓ @effort(low) @priority(A)
     - `AGENDA_VAULT_DIR=/nonexistent get` answers `[]`, exit 0. `config.rs:85` never checks the
       vault exists; `cli.rs:688` retries through the same grep and `unwrap_or_default()`s;

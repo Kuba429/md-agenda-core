@@ -210,6 +210,25 @@ pub(crate) fn uid(line: &str) -> Option<&str> {
         .map(|property| property.value)
 }
 
+/// The line stamped with `@id(uid)`: the one `uid` reads replaced where it stands, else the
+/// stamp appended after the line's trailing space is trimmed. A text edit, not a re-render:
+/// re-rendering would reformat every task an index pass touches.
+pub(crate) fn with_uid(line: &str, uid: &str) -> String {
+    let stamp = format!("@{}({})", ID_PROPERTY, uid);
+    let read = properties(line)
+        .into_iter()
+        .rfind(|property| property.key == ID_PROPERTY);
+    match read {
+        Some(found) => format!(
+            "{}{}{}",
+            &line[..found.range.start],
+            stamp,
+            &line[found.range.end..]
+        ),
+        None => format!("{} {}", line.trim_end(), stamp),
+    }
+}
+
 /// Where each `#tag` sits in `text`. A tag starts the line or follows whitespace, and ends
 /// the line or meets whitespace or closing punctuation, so `x.org/#a` and `a#b` are text.
 pub(crate) fn tag_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
@@ -527,6 +546,43 @@ mod tests {
         assert_eq!(without_property("- a @k(1)", "k"), "- a");
         assert_eq!(without_property("  @k(1) b", "k"), "  b");
         assert_eq!(without_property("- a @other(1)", "k"), "- a @other(1)");
+    }
+
+    #[test]
+    fn a_uid_is_appended_when_the_line_has_none() {
+        assert_eq!(
+            with_uid("- Buy milk #TODO @priority(A)  ", "abc"),
+            "- Buy milk #TODO @priority(A) @id(abc)"
+        );
+    }
+
+    #[test]
+    fn a_uid_replaces_the_one_the_reader_sees() {
+        assert_eq!(
+            with_uid("- a @id(old) @priority(A)", "new"),
+            "- a @id(new) @priority(A)"
+        );
+        assert_eq!(with_uid("- a @id(5) x @id(1)", "2"), "- a @id(5) x @id(2)");
+    }
+
+    #[test]
+    fn a_uid_in_inline_code_is_not_replaced() {
+        assert_eq!(
+            with_uid("- Run `@id(x)` #TODO", "1"),
+            "- Run `@id(x)` #TODO @id(1)"
+        );
+        assert_eq!(
+            with_uid("- `@id(x)` #TODO @id(7)", "1"),
+            "- `@id(x)` #TODO @id(1)"
+        );
+    }
+
+    #[test]
+    fn nothing_else_on_the_line_is_touched() {
+        assert_eq!(
+            with_uid("    + Odd   spacing #TODO @z(1) @a(2) #tag", "x"),
+            "    + Odd   spacing #TODO @z(1) @a(2) #tag @id(x)"
+        );
     }
 
     #[test]

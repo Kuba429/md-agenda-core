@@ -20,7 +20,6 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::files::resolve_vault_path;
 use crate::fs_utils::lines_content;
-use crate::index::line_with_id;
 use crate::line;
 use crate::task::{Task, body_end, child_indent, dedent_lines, has_state, task_get_by_id};
 
@@ -305,7 +304,7 @@ pub fn bullet_set(
             let mut parts = text.split('\n');
             let first = parts.next().unwrap_or("").trim();
             let own = format!("{}{} {}", indent_text, marker, first);
-            lines[index] = line_with_id(&own, uid);
+            lines[index] = line::with_uid(&own, uid);
             for continuation in parts {
                 inserted.push(indent_child_line(&base, continuation));
             }

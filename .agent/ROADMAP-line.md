@@ -89,21 +89,14 @@ fixtures pin `bullet.rs`.
   whose destination holds a wikilink is read once (the wikilink wins), and `resolve-link` of a
   text holding both kinds answers the first by position, not the first wikilink. Neither reaches
   a fixture; no client reads links itself, as far as the fixtures show.
+- `index` and `bullet-set` write an `@id` only where the reader sees one: an `@id(` in inline
+  code is text (the task gets a fresh `@id`), and with several the *last* is replaced. A
+  reissued duplicate settles. The web client has no `@id` writer; its reader
+  (`task/grammar.ts::uidOn`) already takes the last outside code, so W needs nothing here.
 
 Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
-
-### 8. One owner for the `@id` writer **BEHAVIOUR CHANGE**
-
-Write the failing scenarios first under `test-vault/`: `` `@id(x)` `` in inline code is left
-alone and the task gets a fresh `@id`; a line with `@id(5) ... @id(1)` rewrites the one the reader
-reports, so a second `index` run reports `written: 0`. Then `line::with_uid(line, uid)` built on
-`line::properties` (replace the last real match, else append), and `index.rs::line_with_id`
-becomes a call to it (delete the old body). `bullet_set` and `index` share it. Delete the
-TODO item "`index` rewrites `@id(` inside inline code, and never settles". Check
-`web/frontend/src/repository/line-tokens.ts` for the same first-match and file what you find
-rather than editing it here.
 
 ### 9. Remove the last `@id` reader
 
