@@ -16,7 +16,7 @@ holds the mechanical workflow and outranks this file for that.
   non-Markdown backend is possible — never reach into `MarkdownTaskRepository` from outside
   `repository.rs`.
 - **A new CLI flag should need nothing in `cli.rs` but plumbing.** `grep.rs` search, `query.rs`
-  DSL + strategy, `task.rs` parse/mutate/group, `repository.rs` wiring, `cli.rs` argv → output.
+  DSL + strategy, `line.rs` what one line says, `task.rs` parse/mutate/group, `repository.rs` wiring, `cli.rs` argv → output.
 - **MVP, but never at the cost of correctness in vault-touching parsing or mutation.** Test-vault
   mistakes are cheap; vault-corrupting ones are not.
 
@@ -55,11 +55,24 @@ holds the mechanical workflow and outranks this file for that.
   can look like a heading or a task. `code_block::code_lines` is the one definition of which lines
   are code — grep, index, parent, children, body, insert index and child indent all read it. An
   unclosed fence is not a fence.
-- **A `#tag` inside inline code is text** (R21, 2026-10-12). `task.rs::written_tags` is the one
+- **A line is read and edited in `line.rs`, and nowhere else** (2026-10-29). Inline-code blanking,
+  indent, bullet marker, tags, properties, `@id` and links each had two to four copies, and the
+  copies disagreed: the `@id` reader kept the last match outside code while the writer replaced
+  the first inside it, so `index` rewrote the user's code span and never settled; `set` and
+  `add` lost a tab indent; a body of tabs was dedented by bytes. A rule about a line goes there,
+  as text in and text out (no config, no vault), and a reader and its writer are written
+  together. `Task::from_string` is one consumer. What stays out on purpose: fences
+  (`code_block.rs`, a rule over many lines), state (`AgendaConfig` owns the vocabulary, so
+  `state_tag` and `line_with_state` stay in `task.rs`), and resolving a link against the vault
+  (`links.rs`). A tab counts two columns when measured and `tab_width` (four) when a body is
+  written; they are different things on purpose, and the web's `lineIndent`/`stripIndent`
+  count and cut the same two. A link inside inline code is text too: `resolve-link` answers
+  nothing for `` `[[a]]` ``, and of several links it answers the first by position.
+- **A `#tag` inside inline code is text** (R21, 2026-10-12). `line::tags` is the one
   reader of a line's tags — state, tags, title, `change`'s tag edits — and blanks code spans
   first. A tag edit that emptied `` `#x` `` and a query counting it both broke "a menu act
   changes only the token it names". A removed token takes one space beside it
-  (`line_without_tokens`), never every double space on the line.
+  (`line::without_tokens`), never every double space on the line.
 - **The state list is config, not a constant.** `AgendaConfig` owns `states` and `done_states`;
   `grep::TASK_STATES` survives only as `new()`'s seed. Never read the state list out of a README —
   read the config, or ask `agenda-core states`.
@@ -121,7 +134,7 @@ holds the mechanical workflow and outranks this file for that.
 - **A path is how a client names a bullet it cannot address.** The outline editor's document has no
   blank lines and its own indent width, so a `path:line` from it is a guess. `bullet.rs`'s walk
   mirrors `markdown.ts::parseMarkdownIntoTree` and the answer carries the line's `text` so the
-  caller verifies before trusting the id. They can still disagree on tabs (`compute_line_indent`
+  caller verifies before trusting the id. They can still disagree on tabs (`line::indent`
   counts one as two, the web as one) and odd indents (the web floors to levels of two).
 
 ## Query, grep and the state vocabulary

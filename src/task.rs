@@ -2,6 +2,7 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::grep::{TaskAddress, tasks_grep};
+use crate::line;
 use crate::query::GrepStrategy;
 use crate::repository::TaskRepository;
 use indexmap::IndexMap;
@@ -10,94 +11,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
-pub static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
-pub static IS_ONLY_META_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?m)^\s*((@\w+\(.*\)|#\w+)(\s+|$))+$").unwrap());
-pub static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
-pub static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
-
-/// The line with its inline code blanked byte for byte: what an annotation is
-/// read from, so `` `#x` `` and `` `@k(v)` `` stay text and every range found
-/// still indexes the line as written.
-fn without_inline_code(line: &str) -> String {
-    let mut prose = line.to_string();
-    for code in INLINE_CODE_RE.find_iter(line) {
-        prose.replace_range(code.range(), &" ".repeat(code.len()));
-    }
-    prose
-}
-
-/// An `@key(value)` written on a line, outside inline code.
-struct WrittenProperty<'a> {
-    range: std::ops::Range<usize>,
-    key: &'a str,
-    value: &'a str,
-}
-
-/// Every property on a line, in order — never one inside inline code.
-fn written_properties(line: &str) -> Vec<WrittenProperty<'_>> {
-    let prose = without_inline_code(line);
-    PROP_RE
-        .captures_iter(&prose)
-        .map(|found| {
-            let whole = found.get(0).unwrap();
-            let key = found.get(1).unwrap();
-            let value = found.get(2).unwrap();
-            WrittenProperty {
-                range: whole.range(),
-                key: &line[key.range()],
-                value: &line[value.range()],
-            }
-        })
-        .collect()
-}
-
-/// Where each `#tag` sits in `text`. A tag starts the line or follows whitespace, and ends
-/// the line or meets whitespace or closing punctuation, so `x.org/#a` and `a#b` are text.
-pub fn tag_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
-    TAG_RE
-        .find_iter(text)
-        .filter(|found| {
-            let opens = text[..found.start()]
-                .chars()
-                .next_back()
-                .is_none_or(char::is_whitespace);
-            let closes = text[found.end()..]
-                .chars()
-                .next()
-                .is_none_or(|c| c.is_whitespace() || ".,;:!?)]".contains(c));
-            opens && closes
-        })
-        .map(|found| found.range())
-        .collect()
-}
-
-/// A `#tag` written on a line: where it sits, and its name without the `#`.
-struct WrittenTag<'a> {
-    range: std::ops::Range<usize>,
-    name: &'a str,
-}
-
-/// Every tag on a line, in order — never one inside inline code, where
-/// `` `#x` `` is text. The code is blanked byte for byte, so the ranges still
-/// index the line as written.
-fn written_tags(line: &str) -> Vec<WrittenTag<'_>> {
-    let prose = without_inline_code(line);
-    tag_ranges(&prose)
-        .into_iter()
-        .map(|range| WrittenTag {
-            name: &line[range.start + 1..range.end],
-            range,
-        })
-        .collect()
-}
 
 /// The first tag `config.states` recognises; never "any uppercase tag", which
 /// made `#TODOLIST` a state.
 pub fn state_tag(config: &AgendaConfig, line: &str) -> Option<String> {
-    written_tags(line)
+    line::tags(line)
         .into_iter()
         .map(|tag| tag.name.to_string())
         .find(|tag| config.is_valid_state(tag))
@@ -106,8 +25,6 @@ pub fn state_tag(config: &AgendaConfig, line: &str) -> Option<String> {
 pub fn is_false(v: &bool) -> bool {
     !v
 }
-
-pub const ID_PROPERTY: &str = "id";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Task {
@@ -131,7 +48,7 @@ pub struct Task {
 impl Task {
     pub fn tags_populate(&mut self, config: &AgendaConfig) {
         let mut state_taken = false;
-        for written in written_tags(&self.raw) {
+        for written in line::tags(&self.raw) {
             let tag = written.name.to_string();
             // The first recognised state wins; a second is an ordinary tag.
             if !state_taken && config.is_valid_state(&tag) {
@@ -143,15 +60,15 @@ impl Task {
         }
 
         let mut props = IndexMap::new();
-        for written in written_properties(&self.raw) {
+        for written in line::properties(&self.raw) {
             props.insert(written.key.to_string(), written.value.to_string());
         }
-        self.uid = props.shift_remove(ID_PROPERTY);
+        self.uid = props.shift_remove(line::ID_PROPERTY);
         self.properties = props;
     }
 
     pub fn from_string(config: &AgendaConfig, line: &str, id: &str) -> Task {
-        let line = line_strip(line);
+        let line = line::strip_heading(line);
         let mut t = Task {
             tags: vec![],
             state: "".to_string(),
@@ -167,10 +84,10 @@ impl Task {
         };
         t.tags_populate(config);
 
-        let mut annotations: Vec<std::ops::Range<usize>> = written_tags(&line)
+        let mut annotations: Vec<std::ops::Range<usize>> = line::tags(&line)
             .into_iter()
             .map(|tag| tag.range)
-            .chain(written_properties(&line).into_iter().map(|prop| prop.range))
+            .chain(line::properties(&line).into_iter().map(|prop| prop.range))
             .collect();
         annotations.sort_by_key(|range| range.start);
         let mut cleaned = String::new();
@@ -181,16 +98,7 @@ impl Task {
         }
         cleaned.push_str(&line[from..]);
 
-        let mut title = cleaned.trim_start().to_string();
-        if let Some(stripped) = title
-            .strip_prefix("* ")
-            .or_else(|| title.strip_prefix("- "))
-            .or_else(|| title.strip_prefix("+ "))
-        {
-            title = stripped.to_string();
-        }
-
-        t.title = title.trim().to_string();
+        t.title = line::bullet_text(&cleaned).trim().to_string();
         t
     }
 }
@@ -203,19 +111,8 @@ impl PartialEq for Task {
 
 impl Eq for Task {}
 
-pub fn line_strip(line: &str) -> String {
-    HEADING_RE.replace(line, "").to_string()
-}
-
 pub fn has_state(config: &AgendaConfig, line: &str) -> bool {
     state_tag(config, line).is_some()
-}
-
-pub fn is_only_meta(config: &AgendaConfig, line: &str) -> bool {
-    if has_state(config, line) {
-        return false;
-    }
-    IS_ONLY_META_RE.is_match(line)
 }
 
 pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
@@ -226,7 +123,7 @@ pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
     let file = TaskFileRef::load(config, address).ok()?;
     let line = file.task_line();
     let in_code = code_lines(&file.lines)[file.line_nr - 1];
-    if in_code || !is_line_bullet(line) || !has_state(config, line) {
+    if in_code || !line::is_bullet(line) || !has_state(config, line) {
         return None;
     }
     Some(resolve_task_tree(config, address))
@@ -253,11 +150,11 @@ pub fn compute_parent(
 
     let current_line = &file_lines[line_nr - 1];
     let code = code_lines(file_lines);
-    if code[line_nr - 1] || !is_line_bullet(current_line) {
+    if code[line_nr - 1] || !line::is_bullet(current_line) {
         return None;
     }
 
-    let current_indent = compute_line_indent(current_line);
+    let current_indent = line::indent(current_line);
     let mut search_indent = current_indent;
 
     for i in (0..(line_nr - 1)).rev() {
@@ -266,15 +163,15 @@ pub fn compute_parent(
         }
         let line = &file_lines[i];
 
-        if is_line_heading(line) {
+        if line::is_heading(line) {
             break;
         }
 
-        if !is_line_bullet(line) {
+        if !line::is_bullet(line) {
             continue;
         }
 
-        let indent = compute_line_indent(line);
+        let indent = line::indent(line);
 
         if indent < search_indent {
             if has_state(config, line) {
@@ -295,20 +192,6 @@ pub fn task_parent_get(config: &AgendaConfig, child_id: &str) -> Option<Task> {
     Some(task_get_by_id(config, &parent_id))
 }
 
-pub fn compute_line_indent(line: &str) -> usize {
-    let mut indent = 0;
-    for c in line.chars() {
-        if c == ' ' {
-            indent += 1;
-        } else if c == '\t' {
-            indent += 2; // TODO: make tab width configurable
-        } else {
-            break;
-        }
-    }
-    indent
-}
-
 /// Exclusive end of the body starting at 0-based `body_start`. Trailing blank
 /// lines belong to the file; fenced code is the task's whatever its indent.
 /// The reader and `task_set_fields` must both use this, or a `--body` write
@@ -326,7 +209,7 @@ pub fn body_end(file_lines: &[String], body_start: usize, task_indent: usize) ->
             continue;
         }
 
-        if !code[i] && compute_line_indent(line) <= task_indent {
+        if !code[i] && line::indent(line) <= task_indent {
             break;
         }
 
@@ -344,7 +227,7 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
     }
 
     let task_line = &file_lines[line_nr - 1];
-    let task_indent = compute_line_indent(task_line);
+    let task_indent = line::indent(task_line);
 
     let end = body_end(file_lines, line_nr, task_indent);
     let code = code_lines(file_lines);
@@ -361,7 +244,7 @@ pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
         .iter()
         .zip(code)
         .filter(|(line, is_code)| !**is_code && !line.trim().is_empty())
-        .map(|(line, _)| compute_line_indent(line))
+        .map(|(line, _)| line::indent(line))
         .min()
         .unwrap_or(0);
 
@@ -371,8 +254,7 @@ pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
             if line.trim().is_empty() {
                 String::new()
             } else {
-                let leading = line.len() - line.trim_start().len();
-                line[min_indent.min(leading)..].to_string()
+                line::strip_indent(line, min_indent).to_string()
             }
         })
         .collect::<Vec<_>>()
@@ -604,7 +486,7 @@ fn task_line_render<'a>(
     let mut line = format!("{} #{} {}", bullet, state, title);
 
     if let Some(uid) = uid {
-        line.push_str(&format!(" @{}({})", ID_PROPERTY, uid));
+        line.push_str(&format!(" @{}({})", line::ID_PROPERTY, uid));
     }
 
     let mut sorted_props: Vec<(&str, &str)> =
@@ -636,7 +518,7 @@ fn scan_direct_child_lines(
     lines: &[String],
     parent_line_nr: usize,
 ) -> Vec<usize> {
-    let parent_indent = compute_line_indent(&lines[parent_line_nr - 1]);
+    let parent_indent = line::indent(&lines[parent_line_nr - 1]);
     let code = code_lines(lines);
     let mut child_indexes = Vec::new();
     let mut i = parent_line_nr; // 0-based index of the line after the parent
@@ -648,21 +530,20 @@ fn scan_direct_child_lines(
         }
 
         let line = &lines[i];
-        let line_indent = compute_line_indent(line);
+        let line_indent = line::indent(line);
 
         if line_indent <= parent_indent {
             break;
         }
 
-        if is_line_bullet(line) && has_state(config, line) {
+        if line::is_bullet(line) && has_state(config, line) {
             child_indexes.push(i);
 
             // skip past this child's subtree
             let child_indent = line_indent;
             i += 1;
             while i < lines.len()
-                && (!shapes_outline(lines, &code, i)
-                    || compute_line_indent(&lines[i]) > child_indent)
+                && (!shapes_outline(lines, &code, i) || line::indent(&lines[i]) > child_indent)
             {
                 i += 1;
             }
@@ -689,7 +570,7 @@ fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usiz
             return i;
         }
 
-        if is_line_bullet(line) && line.chars().take_while(|c| *c == ' ').count() <= parent_indent {
+        if line::is_bullet(line) && line::indent(line) <= parent_indent {
             return i;
         }
     }
@@ -709,11 +590,11 @@ pub(crate) fn child_indent(
         if !shapes_outline(lines, &code, i) {
             continue;
         }
-        let indent = compute_line_indent(line);
+        let indent = line::indent(line);
         if indent <= parent_indent {
             break; // left the parent's subtree
         }
-        if is_line_bullet(line) {
+        if line::is_bullet(line) {
             return indent;
         }
     }
@@ -730,15 +611,6 @@ pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, V
     }
 
     acc
-}
-
-pub fn is_line_bullet(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    trimmed.starts_with("* ") || trimmed.starts_with("- ") || trimmed.starts_with("+ ")
-}
-
-fn is_line_heading(line: &str) -> bool {
-    line.trim_start().starts_with("# ")
 }
 
 pub fn task_get_from_lines(
@@ -870,18 +742,10 @@ pub fn task_set_fields(
     let mut file = TaskFileRef::load_task(config, task_id)?;
 
     let original_line = file.task_line();
-    let task_indent = compute_line_indent(original_line);
+    let task_indent = line::indent(original_line);
 
-    let indent: String = original_line.chars().take_while(|c| *c == ' ').collect();
-
-    let trimmed = original_line.trim_start();
-    let bullet = if trimmed.starts_with("- ") {
-        "-"
-    } else if trimmed.starts_with("+ ") {
-        "+"
-    } else {
-        "*"
-    };
+    let (indent, trimmed) = line::split_indent(original_line);
+    let bullet = line::bullet_marker(trimmed).unwrap_or("*");
 
     let mut task = Task::from_string(config, original_line, task_id);
 
@@ -957,7 +821,10 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
     let line_to_insert = match crate::index::mint_id(config) {
         Some(uid) => format!(
             "* #{} {} @{}({})",
-            config.default_state, title, ID_PROPERTY, uid
+            config.default_state,
+            title,
+            line::ID_PROPERTY,
+            uid
         ),
         None => format!("* #{} {}", config.default_state, title),
     };
@@ -967,7 +834,7 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
             .map_err(|e| format!("failed to add subtask: {}", e))?;
 
         let parent_idx = file.line_nr - 1;
-        let parent_indent = compute_line_indent(file.task_line());
+        let parent_indent = line::indent(file.task_line());
         let subtask_indent = child_indent(&file.lines, parent_idx, parent_indent, config);
 
         let indented_line = format!("{}{}", " ".repeat(subtask_indent), line_to_insert);
@@ -989,7 +856,7 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
 
 /// Matched as a whole tag: a substring match turns `#TODOLIST` into `#DONELIST`.
 fn line_with_state(config: &AgendaConfig, line: &str, new_state: &str) -> String {
-    let tags = written_tags(line);
+    let tags = line::tags(line);
     let existing = tags.iter().find(|tag| config.is_valid_state(tag.name));
 
     if let Some(found) = existing {
@@ -1065,67 +932,13 @@ pub fn task_change_tags(
 
     let mut line = file.task_line().clone();
     for tag in tags.remove {
-        line = line_without_tag(&line, tag);
+        line = line::without_tag(&line, tag);
     }
     for tag in tags.add {
-        line = line_with_tag(&line, tag);
+        line = line::with_tag(&line, tag);
     }
     file.lines[file.line_nr - 1] = line;
     file.write(config)
-}
-
-fn carries_tag(line: &str, tag: &str) -> bool {
-    written_tags(line).iter().any(|written| written.name == tag)
-}
-
-fn line_with_tag(line: &str, tag: &str) -> String {
-    if carries_tag(line, tag) {
-        return line.to_string();
-    }
-    if line.ends_with(' ') {
-        return format!("{}#{}", line, tag);
-    }
-    format!("{} #{}", line, tag)
-}
-
-/// Every `#tag` written as this tag, whole — `#work` is not in `#work-life` —
-/// with one space beside it.
-fn line_without_tag(line: &str, tag: &str) -> String {
-    let named = written_tags(line)
-        .into_iter()
-        .filter(|written| written.name == tag)
-        .map(|written| written.range);
-    line_without_tokens(line, named)
-}
-
-/// The line without these tokens, each with one space: the one before it, or
-/// the one after it when it opens the line or follows other whitespace. A
-/// token glued to a word goes alone, or the word would be glued to what
-/// follows. Every other space stays.
-fn line_without_tokens(line: &str, tokens: impl Iterator<Item = std::ops::Range<usize>>) -> String {
-    let mut kept = String::new();
-    let mut from = 0;
-    for found in tokens {
-        let before = &line[from..found.start];
-        let (start, end) = if before.ends_with(' ') {
-            (found.start - 1, found.end)
-        } else if opens_a_word(&kept, before) && line[found.end..].starts_with(' ') {
-            (found.start, found.end + 1)
-        } else {
-            (found.start, found.end)
-        };
-        kept.push_str(&line[from..start]);
-        from = end;
-    }
-    kept.push_str(&line[from..]);
-    kept
-}
-
-/// Whether what is kept so far, followed by `before`, ends where a word may
-/// start: nothing yet, or whitespace.
-fn opens_a_word(kept: &str, before: &str) -> bool {
-    let preceding = if before.is_empty() { kept } else { before };
-    preceding.is_empty() || preceding.ends_with(char::is_whitespace)
 }
 
 pub fn task_change_property(
@@ -1138,43 +951,12 @@ pub fn task_change_property(
 
     let original_line = file.task_line();
 
-    let (indent, content) = original_line
-        .chars()
-        .enumerate()
-        .find(|(_, c)| !c.is_whitespace())
-        .map(|(idx, _)| original_line.split_at(idx))
-        .unwrap_or(("", original_line));
+    let new_line = match value {
+        Some(value) => line::with_property(original_line, key, value),
+        None => line::without_property(original_line, key),
+    };
 
-    let mut new_content = content.to_string();
-
-    let carried: Vec<std::ops::Range<usize>> = written_properties(content)
-        .into_iter()
-        .filter(|written| written.key == key)
-        .map(|written| written.range)
-        .collect();
-
-    if let Some(val) = value {
-        let written = format!("@{}({})", key, val);
-        if !carried.is_empty() {
-            new_content = String::new();
-            let mut from = 0;
-            for range in &carried {
-                new_content.push_str(&content[from..range.start]);
-                new_content.push_str(&written);
-                from = range.end;
-            }
-            new_content.push_str(&content[from..]);
-        } else if new_content.ends_with(' ') {
-            new_content.push_str(&written);
-        } else {
-            new_content.push(' ');
-            new_content.push_str(&written);
-        }
-    } else {
-        new_content = line_without_tokens(content, carried.into_iter());
-    }
-
-    file.lines[file.line_nr - 1] = format!("{}{}", indent, new_content);
+    file.lines[file.line_nr - 1] = new_line;
     file.write(config)
 }
 
@@ -1228,12 +1010,12 @@ fn capture_as_subtask(
     })?;
 
     // Any bullet, not only a task: a destination is a path of plain bullets.
-    if !is_line_bullet(file.task_line()) {
+    if !line::is_bullet(file.task_line()) {
         return Err(format!("Target is not a bullet: {}", parent_id));
     }
 
     let parent_idx = file.line_nr - 1;
-    let parent_indent = compute_line_indent(file.task_line());
+    let parent_indent = line::indent(file.task_line());
     let subtask_indent = child_indent(&file.lines, parent_idx, parent_indent, config);
 
     let indented_line = format!("{}{}", " ".repeat(subtask_indent), task_line);
@@ -1262,24 +1044,6 @@ fn capture_into_file(
 mod tests {
     use super::*;
     use std::path::PathBuf;
-
-    #[test]
-    fn a_removed_tag_takes_exactly_one_space_wherever_it_sits() {
-        assert_eq!(line_without_tag("- a #x b #TODO", "x"), "- a b #TODO");
-        assert_eq!(line_without_tag("- a #TODO #x", "x"), "- a #TODO");
-        assert_eq!(line_without_tag("#x #x #TODO a", "x"), "#TODO a");
-        assert_eq!(line_without_tag("- a #x #x #TODO", "x"), "- a #TODO");
-        assert_eq!(line_without_tag("- a#x #TODO", "x"), "- a#x #TODO");
-        assert_eq!(line_without_tag("- a #xy #TODO", "x"), "- a #xy #TODO");
-    }
-
-    #[test]
-    fn an_added_tag_keeps_the_line_as_it_ends() {
-        assert_eq!(line_with_tag("- a #TODO", "x"), "- a #TODO #x");
-        assert_eq!(line_with_tag("- a #TODO ", "x"), "- a #TODO #x");
-        assert_eq!(line_with_tag("- a #TODO #xy", "x"), "- a #TODO #xy #x");
-        assert_eq!(line_with_tag("- a #x #TODO", "x"), "- a #x #TODO");
-    }
 
     fn test_config() -> AgendaConfig {
         AgendaConfig::new(PathBuf::from("."))
@@ -1332,21 +1096,22 @@ mod tests {
     }
 
     #[test]
-    fn test_compute_line_indent_spaces() {
-        assert_eq!(compute_line_indent("  hello"), 2);
-        assert_eq!(compute_line_indent("    hello"), 4);
-        assert_eq!(compute_line_indent("hello"), 0);
+    fn test_subtask_insert_index_counts_a_tab_as_indent() {
+        let lines: Vec<String> = ["- p", "\t- a", "\t- b", "- q"]
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        assert_eq!(subtask_insert_index(&lines, 0, 0), 3);
     }
 
     #[test]
-    fn test_compute_line_indent_tabs() {
-        assert_eq!(compute_line_indent("\thello"), 2);
-        assert_eq!(compute_line_indent("\t\thello"), 4);
-    }
-
-    #[test]
-    fn test_compute_line_indent_mixed() {
-        assert_eq!(compute_line_indent(" \thello"), 3);
+    fn test_dedent_lines_removes_columns_not_bytes() {
+        let raw: Vec<String> = ["\t\ta", "\t\t\tb", "    c"]
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        let code = vec![false; raw.len()];
+        assert_eq!(dedent_lines(&raw, &code), "a\n\tb\nc");
     }
 
     #[test]
@@ -1524,10 +1289,28 @@ mod tests {
     }
 
     #[test]
-    fn test_line_strip() {
-        assert_eq!(line_strip("# Title"), "Title");
-        assert_eq!(line_strip("## Subtitle"), "Subtitle");
-        assert_eq!(line_strip("No heading"), "No heading");
+    fn test_uid_is_what_line_uid_reads_on_every_vault_line() {
+        let config = test_config();
+        let mut lines = 0;
+        for scenario in std::fs::read_dir("test-vault").unwrap().flatten() {
+            let Ok(files) = std::fs::read_dir(scenario.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let Ok(text) = std::fs::read_to_string(file.path()) else {
+                    continue;
+                };
+                for line in text.lines() {
+                    lines += 1;
+                    assert_eq!(
+                        Task::from_string(&config, line, "").uid.as_deref(),
+                        line::uid(line),
+                        "{line}"
+                    );
+                }
+            }
+        }
+        assert!(lines > 100);
     }
 
     #[test]
@@ -1538,15 +1321,6 @@ mod tests {
         assert!(has_state(&config, "#DONE #something"));
         assert!(!has_state(&config, "#todo"));
         assert!(!has_state(&config, "#tag"));
-    }
-
-    #[test]
-    fn test_is_only_meta() {
-        assert!(!is_only_meta(&test_config(), "#TODO @priority(1)")); // has state, so false
-        assert!(is_only_meta(&test_config(), "#tag1 #tag2"));
-        assert!(is_only_meta(&test_config(), "@scheduled(2024-01-01)"));
-        assert!(!is_only_meta(&test_config(), "* Actual task #TODO"));
-        assert!(!is_only_meta(&test_config(), "Just text"));
     }
 
     #[test]

@@ -1954,6 +1954,41 @@ mod index_vault {
     }
 
     #[test]
+    fn an_id_written_in_inline_code_is_text() {
+        let dir = vault(&[("notes.md", "- Run `@id(x)` on the box #TODO\n")]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let report = index_vault(&config).unwrap();
+
+        assert_eq!(report.written, 1);
+        assert_eq!(
+            read(&dir, "notes.md"),
+            "- Run `@id(x)` on the box #TODO @id(1)\n"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_is_reissued_on_the_id_the_reader_sees_and_settles() {
+        let dir = vault(&[(
+            "notes.md",
+            "- A #TODO @id(1)\n- Two #TODO @id(5) x @id(1)\n",
+        )]);
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+
+        let first = index_vault(&config).unwrap();
+        let after_first = read(&dir, "notes.md");
+        let second = index_vault(&config).unwrap();
+
+        assert_eq!(first.reassigned, 1);
+        assert_eq!(
+            after_first,
+            "- A #TODO @id(1)\n- Two #TODO @id(5) x @id(2)\n"
+        );
+        assert_eq!((second.written, second.reassigned), (0, 0));
+        assert_eq!(read(&dir, "notes.md"), after_first);
+    }
+
+    #[test]
     fn every_task_gains_an_id_and_nothing_else_does() {
         let dir = vault(&[(
             "notes.md",
@@ -3237,6 +3272,22 @@ mod portals {
         );
     }
 
+    /// An `@id(` in inline code is text: the stamp goes on the line, not into the code.
+    #[test]
+    fn a_text_quoting_an_id_in_code_keeps_the_bullet_its_own() {
+        let (dir, config) = copy();
+
+        let bullet = bullet_set(&config, "c1", Some("run `@id(x)` now"), None).unwrap();
+
+        assert_eq!(bullet.uid.as_deref(), Some("c1"));
+        assert_eq!(
+            read(&dir, "a.md"),
+            a_md_with_second_line_block(
+                "  - run `@id(x)` now @id(c1)\n    - grandchild #TODO @id(t1)"
+            )
+        );
+    }
+
     #[test]
     fn an_empty_body_removes_the_subtree_and_keeps_the_continuation() {
         let (dir, config) = copy();
@@ -4026,6 +4077,16 @@ mod backlinks_scenario {
         );
 
         assert!(resolve_link(&config, "index.md", "[web](https://example.com)").is_none());
+    }
+
+    #[test]
+    fn a_written_link_is_the_first_in_prose() {
+        let config = AgendaConfig::new(vault_path("backlinks"));
+
+        let first = resolve_link(&config, "index.md", "[x](other.md) then [[target]]").unwrap();
+        assert_eq!(first.to, "other.md");
+
+        assert!(resolve_link(&config, "index.md", "`[[target]]`").is_none());
     }
 }
 
@@ -5125,5 +5186,92 @@ mod change_tokens_scenario {
             run(&dir, &["get", "--query", "tag:ops"]),
             serde_json::json!([])
         );
+    }
+}
+
+/// A task indented with a tab is still the child it was written as: `set`,
+/// `change` and `add` measure and keep the whitespace they find.
+#[cfg(test)]
+mod tab_indent_scenario {
+    use super::scenarios::*;
+    use crate::cli::{Args, CliOutput, output_for};
+    use clap::Parser;
+
+    fn copy() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            vault_path("tab-indent").join("tasks.md"),
+            dir.path().join("tasks.md"),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn run(dir: &tempfile::TempDir, args: &[&str]) -> serde_json::Value {
+        let vault = dir.path().to_string_lossy().to_string();
+        let mut argv = vec!["agenda-core", "--vault-dir", vault.as_str()];
+        argv.extend_from_slice(args);
+        match output_for(&Args::parse_from(argv)) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        }
+    }
+
+    fn line(dir: &tempfile::TempDir, number: usize) -> String {
+        let content = std::fs::read_to_string(dir.path().join("tasks.md")).unwrap();
+        content.lines().nth(number - 1).unwrap().to_string()
+    }
+
+    #[test]
+    fn set_keeps_a_tab_indent_and_the_parent() {
+        let dir = copy();
+
+        let answer = run(&dir, &["set", "--id", "tasks.md:2", "--title", "renamed"]);
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(line(&dir, 2), "\t- #TODO renamed");
+        let task = run(&dir, &["task", "--task-id", "tasks.md:2"]);
+        assert_eq!(task["task"]["parent"], "tasks.md:1");
+    }
+
+    #[test]
+    fn change_property_keeps_a_tab_indent() {
+        let dir = copy();
+
+        let answer = run(
+            &dir,
+            &["change", "--task-id", "tasks.md:2", "--property", "k", "v"],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(line(&dir, 2), "\t- child one #TODO @k(v)");
+    }
+
+    #[test]
+    fn change_property_splits_a_multibyte_indent_at_a_character() {
+        let dir = copy();
+
+        let answer = run(
+            &dir,
+            &["change", "--task-id", "tasks.md:5", "--property", "k", "v"],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(line(&dir, 5), "\u{a0}- no-break indent #TODO @k(v)");
+    }
+
+    #[test]
+    fn add_inserts_after_the_last_tab_indented_child() {
+        let dir = copy();
+
+        let answer = run(
+            &dir,
+            &["add", "--title", "new one", "--task-id", "tasks.md:1"],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(line(&dir, 3).trim(), "- child two #TODO");
+        assert!(line(&dir, 4).contains("new one"), "{}", line(&dir, 4));
+        assert_eq!(line(&dir, 5), "- Sibling #TODO");
     }
 }

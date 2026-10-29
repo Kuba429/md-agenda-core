@@ -14,19 +14,16 @@ use std::collections::HashSet;
 use std::process::Command;
 use std::sync::Arc;
 
-use once_cell::sync::Lazy;
 use rayon::prelude::*;
-use regex::Regex;
 use serde::Serialize;
 
 use crate::bullet::bullet_path;
-use crate::bullet::bullet_text;
+
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
+use crate::line;
 use crate::source::VaultSource;
-use crate::task::{Task, compute_line_indent, has_state, is_line_bullet};
-
-static ID_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r" ?@id\([^)]*\)").unwrap());
+use crate::task::{Task, has_state};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct TrailStep {
@@ -303,9 +300,9 @@ fn search_file(config: &AgendaConfig, file: &str, needles: &[String], phrase: &s
             }
             continue;
         }
-        let indent = compute_line_indent(line);
+        let indent = line::indent(line);
 
-        if !is_line_bullet(line) {
+        if !line::is_bullet(line) {
             if let Some(unit) = reading.as_mut()
                 && unit.bullet
                 && indent > unit.indent
@@ -349,7 +346,7 @@ fn search_file(config: &AgendaConfig, file: &str, needles: &[String], phrase: &s
             step,
             children: 0,
         });
-        let text = without_id(&bullet_text(line));
+        let text = without_id(&line::bullet_text(line));
         reading = Some(Unit {
             line: i,
             indent,
@@ -368,7 +365,9 @@ pub(crate) fn without_id(text: &str) -> String {
     if !text.contains("@id(") {
         return text.trim_end().to_string();
     }
-    ID_RE.replace_all(text, "").trim_end().to_string()
+    line::without_property(text, line::ID_PROPERTY)
+        .trim_end()
+        .to_string()
 }
 
 /// Every occurrence of every word in `text`, as UTF-16 ranges sorted by start,
@@ -471,8 +470,8 @@ fn to_match(config: &AgendaConfig, found: Found) -> BulletMatch {
         .ancestors
         .iter()
         .map(|&index| TrailStep {
-            text: without_id(&bullet_text(&lines[index])),
-            uid: Task::from_string(config, &lines[index], "").uid,
+            text: without_id(&line::bullet_text(&lines[index])),
+            uid: line::uid(&lines[index]).map(String::from),
             path: bullet_path(&lines, index),
         })
         .collect();
@@ -492,6 +491,17 @@ fn to_match(config: &AgendaConfig, found: Found) -> BulletMatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_id_in_inline_code_stays_in_the_text() {
+        assert_eq!(without_id("run `@id(x)` now @id(7)"), "run `@id(x)` now");
+    }
+
+    #[test]
+    fn an_id_that_opens_the_text_takes_the_space_after_it() {
+        assert_eq!(without_id("@id(1) text"), "text");
+        assert_eq!(without_id("text @id(1)"), "text");
+    }
 
     /// The budget from the plan: under 100 ms on 2 000 files of 100 lines.
     /// `cargo test --lib bullet_search -- --ignored --nocapture`.

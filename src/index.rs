@@ -5,11 +5,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::bullet::bullet_text;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
-use crate::task::{ID_PROPERTY, Task, has_state, is_line_bullet};
+use crate::line;
+use crate::task::has_state;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct IndexReport {
@@ -147,10 +147,10 @@ fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
         };
         let code = code_lines(&lines);
         for (line, is_code) in lines.iter().zip(code) {
-            if is_code || !is_line_bullet(line) {
+            if is_code || !line::is_bullet(line) {
                 continue;
             }
-            if let Some(uid) = Task::from_string(config, line, "").uid {
+            if let Some(uid) = line::uid(line).map(String::from) {
                 taken.insert(uid);
             }
         }
@@ -178,22 +178,7 @@ pub fn mint_id(config: &AgendaConfig) -> Option<String> {
 }
 
 fn is_task_line(config: &AgendaConfig, line: &str) -> bool {
-    is_line_bullet(line) && has_state(config, line)
-}
-
-/// A text edit, not a re-render: re-rendering would reformat every task an
-/// index pass touches.
-pub(crate) fn line_with_id(line: &str, uid: &str) -> String {
-    let stamp = format!("@{}({})", ID_PROPERTY, uid);
-    let existing = format!("@{}(", ID_PROPERTY);
-
-    let Some(start) = line.find(&existing) else {
-        return format!("{} {}", line.trim_end(), stamp);
-    };
-    let Some(end) = line[start..].find(')') else {
-        return format!("{} {}", line.trim_end(), stamp);
-    };
-    format!("{}{}{}", &line[..start], stamp, &line[start + end + 1..])
+    line::is_bullet(line) && has_state(config, line)
 }
 
 pub struct TaskIndexReport {
@@ -265,16 +250,16 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
     };
     let address = format!("{}:{}", filename, index + 1);
     let line = &lines[index];
-    if code_lines(&lines)[index] || !is_line_bullet(line) {
+    if code_lines(&lines)[index] || !line::is_bullet(line) {
         return Err(format!("No bullet at {}", address));
     }
 
-    if let Some(uid) = Task::from_string(config, line, "").uid {
+    if let Some(uid) = line::uid(line).map(String::from) {
         return Ok(TaskIndexReport {
             uid,
             written: false,
             address,
-            text: bullet_text(line),
+            text: line::bullet_text(line),
         });
     }
 
@@ -282,8 +267,8 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
     let mut sequence = IdSequence::from_start(taken_ids(config));
     let fresh = sequence.allocate();
 
-    lines[index] = line_with_id(&lines[index], &fresh);
-    let text = bullet_text(&lines[index]);
+    lines[index] = line::with_uid(&lines[index], &fresh);
+    let text = line::bullet_text(&lines[index]);
     config
         .source
         .write_file(&filename, &lines_content(&lines))?;
@@ -328,7 +313,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
     for (file_index, (_, lines)) in files.iter().enumerate() {
         let code = code_lines(lines);
         for (line_index, line) in lines.iter().enumerate() {
-            if code[line_index] || !is_line_bullet(line) {
+            if code[line_index] || !line::is_bullet(line) {
                 continue;
             }
             let is_task = is_task_line(config, line);
@@ -337,7 +322,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
             }
 
             // A plain bullet's duplicate is reissued; one without an id is left alone.
-            match Task::from_string(config, line, "").uid {
+            match line::uid(line).map(String::from) {
                 Some(uid) if taken.insert(uid.clone()) => continue,
                 Some(_) => report.reassigned += 1,
                 None if is_task => report.written += 1,
@@ -359,7 +344,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
     for (file_index, line_index) in needs_id {
         let fresh = sequence.allocate();
         let line = &mut files[file_index].1[line_index];
-        *line = line_with_id(line, &fresh);
+        *line = line::with_uid(line, &fresh);
         touched.insert(file_index);
     }
 
@@ -380,32 +365,6 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_id_is_appended_when_the_line_has_none() {
-        assert_eq!(
-            line_with_id("- Buy milk #TODO @priority(A)", "abc123"),
-            "- Buy milk #TODO @priority(A) @id(abc123)"
-        );
-    }
-
-    #[test]
-    fn an_existing_id_is_replaced_where_it_stands() {
-        assert_eq!(
-            line_with_id("- Buy milk #TODO @id(old) @priority(A)", "new999"),
-            "- Buy milk #TODO @id(new999) @priority(A)"
-        );
-    }
-
-    #[test]
-    fn nothing_else_on_the_line_is_touched() {
-        let line = "    + Odd   spacing #TODO @z(1) @a(2) #tag";
-
-        assert_eq!(
-            line_with_id(line, "x"),
-            "    + Odd   spacing #TODO @z(1) @a(2) #tag @id(x)"
-        );
-    }
 
     #[test]
     fn ids_are_handed_out_in_order() {

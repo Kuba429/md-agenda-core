@@ -44,6 +44,20 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ## AI Suggestions — pending
 
+- #TODO suspicions left by the `line.rs` review (2026-10-29) @effort(low) @priority(C)
+    - `search_bullet_links` (`search.rs:17`, behind `file-references`) reads `[[id:…]]` with its
+      own regex, inline code included, while `backlinks` reads links through `line::links`,
+      which skips code: the two disagree on ``use `[[id:7]]` ``. Kept literal on purpose so
+      far (`one_pass_finds_what_a_search_per_id_does` pins it to `search_text`): decide
+      whether a quoted link is a reference before deleting a bullet.
+    - `dedent_lines` with tabs and spaces mixed in one body can still flatten nesting:
+      `   z` / `\t\tx` / `     y` dedents by 3, the overshooting tab stays (`\tx`, 2 columns)
+      and `y` lands at 2 too, a sibling of `x`. Rare; a fix is a rule (round up? re-indent?).
+    - `line.rs` has two indent alphabets: `indent`/`strip_indent` count space and tab,
+      `split_indent`/`is_bullet`/`bullet_text`/`is_heading` trim any Unicode whitespace. A
+      bullet indented with a no-break space is a bullet at 0 columns: `body_end` and
+      `compute_parent` read it top-level, `set` keeps its indent. Pick one alphabet.
+
 - #TODO a non-bullet line with a state tag is listed as a task by `get` @effort(low) @priority(B)
     - Found 2026-10-09 writing the `overlay` scenario: a prose line in a `.md` file,
       `and a file … #TODO`, came back from `get --query state:TODO` (and plain `get`) on a
@@ -86,19 +100,10 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       `change --state BOGUS` writes `#BOGUS`, answers 200, and `get` stops listing the task.
     - Refuse with `config.is_valid_state` before writing (or in the one `task_change` below).
       Scenario under `test-vault/`.
-- #TODO `set` drops a tab indent and moves the task to the top level ✓ @effort(low) @priority(A)
-    - `task.rs:855` keeps leading spaces only: `\t- child` under a parent became `- #TODO renamed`,
+- #TODO renamed`,
       `parent: null`, its body stranded. Same family: `task_change_property` (`:1124`) uses a char
       index as a byte index in `split_at`; `subtask_insert_index` (`:672`) counts spaces only.
     - One `split_indent(line) -> (&str, &str)` used by all three.
-- #TODO `index` rewrites `@id(` inside inline code, and never settles ✓ @effort(low) @priority(A)
-    - `index.rs:186` `line_with_id` takes the *first* `@id(`; the reader (`written_properties`)
-      blanks inline code and keeps the *last*. `` `@id(x)` `` became `` `@id(1)` `` — the user's
-      code text edited, the task still unindexed; a duplicate `@id(5) … @id(1)` rewrites the wrong
-      one, so every run reports `written:1, reassigned:1`. `bullet_set` shares the function.
-    - One owner beside `written_properties`: `line_uid(line)` and `line_with_uid(line, uid)`,
-      used by `index.rs`, `bullet.rs`, `bullet_search.rs:461,475`, `links.rs:291,497`. Re-run
-      `make-line-token-fixtures.ts`; check the web's `line-tokens.ts` for the same first-match.
 - #TODO A missing vault, or a failing grep, answers an empty agenda ✓ @effort(low) @priority(A)
     - `AGENDA_VAULT_DIR=/nonexistent get` answers `[]`, exit 0. `config.rs:85` never checks the
       vault exists; `cli.rs:688` retries through the same grep and `unwrap_or_default()`s;
@@ -176,7 +181,7 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
     - `lib.rs`: only `main.rs` uses the library. `pub(crate)` everything but `cli` and
       `#[cfg(test)] mod integration_tests` → 15 dead items, among them `state_next/prev/step`,
       `evaluate`/`filter_tasks`/`parse_and_filter` (tests only), `tasks_get`, `tasks_ids_get`,
-      `tasks_group_by_filename`, `flatten_and_collect`, `is_only_meta`, `TaskAddress::id`,
+      `tasks_group_by_filename`, `flatten_and_collect`, `TaskAddress::id`,
       `index.rs` `changed`/`address`, `task_get_by_id` (an alias of `resolve_task_tree` that
       answers a fake empty `Task` for a bad address), `files_list` (pass-through), and the unused
       `grep = "0.3.2"` crate.
@@ -243,6 +248,9 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       stop. So `- A #TODO / ## B / - B #TODO` (B indented): `parent B` = A, `children A` = [].
       The bullet tree disagrees again: `bullet` puts `  later prose` after a blank into a bullet's
       text, `search-bullets` answers it as its own line.
+    - A fourth: `subtask_insert_index` (`task.rs:570`) stops at any `trim_start().starts_with('#')`,
+      so a body line opening with a tag (`  #later follow up`) makes `add` insert mid-body,
+      before the existing children. Found in the `line.rs` review (2026-10-29).
     - Pick one rule (recommended: any non-blank non-code line pops ancestors at its indent or
       deeper, any heading ends the outline — what `body_end` does), check it against the web's
       `parseMarkdownIntoTree`, pin with scenarios, re-run `make-bullet-fixtures.ts`.
@@ -291,12 +299,16 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       decodes lossily (C1 already normalises on write) — `file_content_swap` must hash exactly
       what was returned. **API.**
 - #TODO Split `task.rs`; make `repository.rs` the deep read module @effort(high) @priority(C)
-    - 1,898 lines, five jobs (line grammar, outline, trees, sort, write commands); reads spread
+    - 1,690 lines, four jobs (outline, trees, sort, write commands; the line grammar left for
+      `line.rs`, 2026-10-29); reads spread
       over `cli.rs:667`, `task_at`, `task_parent_get`, `task_get_direct_children`.
       `MarkdownTaskRepository<'a>` borrowing the config with `tasks(strategy, Include)`, `task`,
-      `task_by_uid`, `children`, `parent` over the outline; the line grammar (`written_*`,
-      `line_without_tokens`, `line_with_*`) into `line.rs` — what the web's `line-tokens.ts`
-      mirrors. After the outline, in-process search and `TaskAddress` items.
+      `task_by_uid`, `children`, `parent` over the outline. After the outline, in-process search and `TaskAddress` items.
+- #TODO Three rules for "a heading" @effort(low) @priority(C)
+    - `line::is_heading` is `# ` only (it ends a task's body), `line::strip_heading` strips `#+`
+      and whitespace from any level, and `task.rs::subtask_insert_index` stops a new subtask at
+      any line starting with `#`, `#tag` included. A suspicion, not a reproduced bug: decide
+      which a heading is, put it in `line.rs`, and let the three call it.
 - #TODO `add` duplicates `capture` @effort(low) @priority(D) @blocks(decision: remove `add`?)
     - `task_add` (`task.rs:936`) re-implements `capture_as_subtask`/`capture_into_file` and accepts
       a non-bullet parent `capture` refuses; no client calls `add`. Implement it through

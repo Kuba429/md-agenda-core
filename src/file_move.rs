@@ -7,7 +7,8 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::files::resolve_vault_path;
 use crate::fs_utils::write_atomic;
-use crate::links::{Lookup, rewritten, written_links};
+use crate::line;
+use crate::links::{Lookup, rewritten};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -185,7 +186,7 @@ fn plan(config: &AgendaConfig, moves: &[(String, String)]) -> Vec<FileEdits> {
                 continue;
             }
             let mut replacements = Vec::new();
-            for link in written_links(line) {
+            for link in line::links(line) {
                 let Some(landed) = link.resolve(&before, file) else {
                     continue;
                 };
@@ -232,7 +233,7 @@ fn described(config: &AgendaConfig, moves: &[(String, String)], file: &FileEdits
     let mut described = Vec::new();
     for (&index, replacements) in &file.lines {
         let line = &lines[index];
-        for link in written_links(line) {
+        for link in line::links(line) {
             let Some(replacement) = replacements.iter().find(|r| r.range == link.name) else {
                 continue;
             };

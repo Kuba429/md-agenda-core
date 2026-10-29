@@ -11,12 +11,20 @@ The user's directory of markdown files where tasks live. `--vault-dir`, falling 
 ## AgendaConfig
 
 `config.rs` — `vault_dir`, `states`/`done_states`, `default_file`, `capture_file`, `tab_width`
-(how far a body indents under its task line, and what a tab counts as when indentation is
-measured). Loaded from `.agenda/config.json`, every key optional.
+(how far a body indents under its task line; not what a tab counts as when indentation is
+measured, which is `line::TAB_WIDTH`, two). Loaded from `.agenda/config.json`, every key optional.
+
+## Line
+
+`line.rs` — the one owner of what a bullet line says: indent (a tab counts `TAB_WIDTH`, two, which is
+not `AgendaConfig::tab_width`), bullet marker and text, `prose` (inline code blanked byte for
+byte), the tag, property, `@id` and link readers, and the writers that edit one token and leave
+the rest of the line alone. Text in, text out: no config, no vault. The web's
+`line-tokens.ts` mirrors it.
 
 ## Task
 
-One bullet line with a state tag, parsed (`task.rs`): `title` (state, tags and properties lifted
+One bullet line with a state tag, parsed (`task.rs`, reading through `line.rs`): `title` (state, tags and properties lifted
 out), `state`, `tags`, `raw` (the line verbatim), `body` (the lines nested under it), `id`
 (`"filename:line"`), `parent`/`children`, `properties` (insertion-ordered `IndexMap`, so order
 round-trips) and `uid` (only once indexed). A bullet with only non-state tags, or a non-bullet

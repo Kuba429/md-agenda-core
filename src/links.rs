@@ -8,24 +8,19 @@
 //! anything with a scheme — `https:`, `mailto:`, `id:` — is not a link here.
 
 use crate::bullet::{
-    BulletRef, bullet_line_by_uid, bullet_path, bullet_text, is_node, parent_bullet_line,
-    resolve as bullet_at,
+    BulletRef, bullet_line_by_uid, bullet_path, is_node, parent_bullet_line, resolve as bullet_at,
 };
 use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
+use crate::line::{self, Target, WrittenLink, prose, tag_ranges};
 use crate::search::{TextMatch, search_bullet_links};
-use crate::task::{INLINE_CODE_RE, Task, body_end, compute_line_indent, tag_ranges};
+use crate::task::body_end;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
 use std::collections::BTreeSet;
-use std::ops::Range;
 
-static MARKDOWN_LINK_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"!?\[([^\]]*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)"#).unwrap()
-});
-static WIKILINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"!?\[\[([^\]]*)\]\]").unwrap());
 static SCHEME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").unwrap());
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -60,12 +55,6 @@ pub struct Backlink {
     pub bullet: BulletRef,
     pub trail: Vec<TrailStep>,
     pub portal: bool,
-}
-
-#[derive(Clone, Copy)]
-enum Target<'a> {
-    Markdown(&'a str),
-    Wiki(&'a str),
 }
 
 /// What a link is resolved against: the vault's notes, and whether a path
@@ -136,8 +125,8 @@ pub fn vault_links(config: &AgendaConfig) -> VaultLinks {
             if is_code {
                 continue;
             }
-            let prose = INLINE_CODE_RE.replace_all(line, " ");
-            for target in targets(&prose) {
+            let prose = prose(line);
+            for target in line::targets(&prose) {
                 if let Some(link) = resolve(&lookup, path, target)
                     && link.to != *path
                 {
@@ -163,7 +152,7 @@ pub fn vault_links(config: &AgendaConfig) -> VaultLinks {
 /// `[label](path)`. `None` for what is not a link to a file: a web address, a
 /// portal, text that is not a link at all.
 pub fn resolve_link(config: &AgendaConfig, from: &str, written: &str) -> Option<Link> {
-    let target = targets(written).into_iter().next()?;
+    let target = line::targets(written).into_iter().next()?;
     resolve(&Lookup::of(config), from, target)
 }
 
@@ -176,7 +165,7 @@ pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
         .filter(|file| *file != target)
         .collect();
     referring_bullets(config, &files, |file, _, prose| {
-        targets(prose)
+        line::targets(prose)
             .into_iter()
             .filter_map(|each| resolve(&lookup, file, each))
             .any(|link| link.to == target)
@@ -190,7 +179,7 @@ pub fn bullet_backlinks(config: &AgendaConfig, uid: &str) -> Vec<Backlink> {
     let portal = format!("!{needle}");
     let source = bullet_line_by_uid(config, uid).and_then(|(file, index)| {
         let lines = config.source.read_lines(&file)?;
-        let end = body_end(&lines, index + 1, compute_line_indent(&lines[index]));
+        let end = body_end(&lines, index + 1, line::indent(&lines[index]));
         Some((file, index..end))
     });
     let files = config.source.list_files();
@@ -229,18 +218,18 @@ fn referring_bullets(
                 continue;
             }
             let bullet = bullet_at(config, file, &lines, index);
-            let prose = INLINE_CODE_RE.replace_all(&bullet.text, " ");
+            let prose = prose(&bullet.text);
             if !refers(file, index, &prose) {
                 index += 1;
                 continue;
             }
             found.push(Backlink {
                 file: file.to_string(),
-                trail: trail_of(config, &lines, &code, index),
+                trail: trail_of(&lines, &code, index),
                 bullet,
                 portal: false,
             });
-            index = body_end(&lines, index + 1, compute_line_indent(&lines[index]));
+            index = body_end(&lines, index + 1, line::indent(&lines[index]));
         }
     }
     found
@@ -288,7 +277,7 @@ pub fn file_references(config: &AgendaConfig, path: &str) -> FileReferences {
     let code = code_lines(&lines);
     let identified: Vec<(usize, String)> = (0..lines.len())
         .filter(|&index| is_node(&lines, &code, index))
-        .filter_map(|index| Some((index, Task::from_string(config, &lines[index], "").uid?)))
+        .filter_map(|index| Some((index, line::uid(&lines[index]).map(String::from)?)))
         .collect();
     let uids = identified.iter().map(|(_, uid)| uid.clone()).collect();
     let referring = search_bullet_links(config, &uids);
@@ -307,7 +296,7 @@ pub fn file_references(config: &AgendaConfig, path: &str) -> FileReferences {
                 true => None,
                 false => Some(ReferencedBullet {
                     uid,
-                    text: without_id(&bullet_text(&lines[index])),
+                    text: without_id(&line::bullet_text(&lines[index])),
                     references,
                 }),
             }
@@ -321,63 +310,10 @@ pub fn file_references(config: &AgendaConfig, path: &str) -> FileReferences {
     }
 }
 
-/// One link as written on a line. `name` is the part naming the file — a
-/// wikilink's name before any `|alias` or `#heading`, a markdown link's
-/// destination — and `whole` the link itself, both byte ranges into the line.
-pub(crate) struct WrittenLink<'a> {
-    pub(crate) whole: Range<usize>,
-    pub(crate) name: Range<usize>,
-    target: Target<'a>,
-}
-
 impl WrittenLink<'_> {
     pub(crate) fn resolve(&self, lookup: &Lookup, from: &str) -> Option<Link> {
         resolve(lookup, from, self.target)
     }
-}
-
-/// Every link on a line of prose, with where it sits. Inline code is not
-/// prose: it is blanked out before reading, byte for byte, so the ranges still
-/// index the line as written.
-pub(crate) fn written_links(line: &str) -> Vec<WrittenLink<'_>> {
-    let mut prose = line.to_string();
-    for code in INLINE_CODE_RE.find_iter(line) {
-        prose.replace_range(code.range(), &" ".repeat(code.len()));
-    }
-
-    let mut found: Vec<WrittenLink> = Vec::new();
-    for captures in WIKILINK_RE.captures_iter(&prose) {
-        let (Some(whole), Some(inner)) = (captures.get(0), captures.get(1)) else {
-            continue;
-        };
-        let written = &line[inner.range()];
-        let before_suffix = written.split(['|', '#']).next().unwrap_or("");
-        let leading = before_suffix.len() - before_suffix.trim_start().len();
-        let start = inner.start() + leading;
-        found.push(WrittenLink {
-            whole: whole.range(),
-            name: start..start + before_suffix.trim().len(),
-            target: Target::Wiki(written),
-        });
-    }
-    for captures in MARKDOWN_LINK_RE.captures_iter(&prose) {
-        let (Some(whole), Some(destination)) = (captures.get(0), captures.get(2)) else {
-            continue;
-        };
-        let overlaps_a_wikilink = found
-            .iter()
-            .any(|wiki| wiki.whole.start < whole.end() && whole.start() < wiki.whole.end);
-        if overlaps_a_wikilink {
-            continue;
-        }
-        found.push(WrittenLink {
-            whole: whole.range(),
-            name: destination.range(),
-            target: Target::Markdown(&line[destination.range()]),
-        });
-    }
-    found.sort_by_key(|link| link.whole.start);
-    found
 }
 
 /// How `link`'s name should read, written in `from` in the vault `lookup`
@@ -482,19 +418,14 @@ fn percent_encode(path: &str) -> String {
         .replace(')', "%29")
 }
 
-fn trail_of(
-    config: &AgendaConfig,
-    lines: &[String],
-    code: &[bool],
-    index: usize,
-) -> Vec<TrailStep> {
+fn trail_of(lines: &[String], code: &[bool], index: usize) -> Vec<TrailStep> {
     let mut trail = Vec::new();
     let mut at = index;
     while let Some(parent) = parent_bullet_line(lines, code, at) {
         let line = &lines[parent];
         trail.push(TrailStep {
-            text: without_id(&bullet_text(line)),
-            uid: Task::from_string(config, line, "").uid,
+            text: without_id(&line::bullet_text(line)),
+            uid: line::uid(line).map(String::from),
             path: bullet_path(lines, parent),
         });
         at = parent;
@@ -503,27 +434,11 @@ fn trail_of(
     trail
 }
 
-fn targets(line: &str) -> Vec<Target<'_>> {
-    let mut found = Vec::new();
-    for captures in WIKILINK_RE.captures_iter(line) {
-        if let Some(inner) = captures.get(1) {
-            found.push(Target::Wiki(inner.as_str()));
-        }
-    }
-    for captures in MARKDOWN_LINK_RE.captures_iter(line) {
-        if let Some(target) = captures.get(2) {
-            found.push(Target::Markdown(target.as_str()));
-        }
-    }
-    found
-}
-
 /// The tags written on a line, outside its links — a link's `#heading` is an
 /// anchor, not a tag — and never a state, which is what a task *is* rather than
 /// what it is about.
 fn line_tags(config: &AgendaConfig, prose: &str) -> Vec<String> {
-    let without_wikilinks = WIKILINK_RE.replace_all(prose, " ");
-    let without_links = MARKDOWN_LINK_RE.replace_all(&without_wikilinks, "$1");
+    let without_links = line::without_links(prose);
     tag_ranges(&without_links)
         .into_iter()
         .map(|range| without_links[range.start + 1..range.end].to_string())
@@ -690,16 +605,6 @@ mod tests {
         let path = "My Notes (old) 100%.md";
         assert_eq!(percent_encode(path), "My%20Notes%20%28old%29%20100%25.md");
         assert_eq!(percent_decode(&percent_encode(path)), path);
-    }
-
-    #[test]
-    fn inline_code_hides_a_link_but_keeps_the_offsets_of_the_rest() {
-        let line = "`[[a]]` then [[b|x]] and [c](c.md#h)";
-        let spans: Vec<&str> = written_links(line)
-            .iter()
-            .map(|link| &line[link.name.clone()])
-            .collect();
-        assert_eq!(spans, vec!["b", "c.md#h"]);
     }
 
     #[test]
