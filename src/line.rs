@@ -3,6 +3,23 @@ use regex::Regex;
 
 static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
 
+/// How many columns a tab counts as when indentation is measured. `AgendaConfig::tab_width`
+/// is a different thing: how far a body indents when one is written.
+const TAB_WIDTH: usize = 2;
+
+/// The line's leading whitespace in columns: a space is one, a tab is `TAB_WIDTH`.
+pub(crate) fn indent(line: &str) -> usize {
+    let mut columns = 0;
+    for c in line.chars() {
+        match c {
+            ' ' => columns += 1,
+            '\t' => columns += TAB_WIDTH,
+            _ => break,
+        }
+    }
+    columns
+}
+
 /// The line with its inline code blanked byte for byte: what an annotation or a
 /// link is read from, so `` `#x` `` and `` `@k(v)` `` stay text and every range
 /// found still indexes the line as written.
@@ -17,6 +34,24 @@ pub(crate) fn prose(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spaces_count_one_column_each() {
+        assert_eq!(indent("  hello"), 2);
+        assert_eq!(indent("    hello"), 4);
+        assert_eq!(indent("hello"), 0);
+    }
+
+    #[test]
+    fn a_tab_counts_two_columns() {
+        assert_eq!(indent("\thello"), 2);
+        assert_eq!(indent("\t\thello"), 4);
+    }
+
+    #[test]
+    fn spaces_and_tabs_mix() {
+        assert_eq!(indent(" \thello"), 3);
+    }
 
     #[test]
     fn code_is_blanked_byte_for_byte() {

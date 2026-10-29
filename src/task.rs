@@ -2,7 +2,7 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::grep::{TaskAddress, tasks_grep};
-use crate::line::prose;
+use crate::line::{self, prose};
 use crate::query::GrepStrategy;
 use crate::repository::TaskRepository;
 use indexmap::IndexMap;
@@ -246,7 +246,7 @@ pub fn compute_parent(
         return None;
     }
 
-    let current_indent = compute_line_indent(current_line);
+    let current_indent = line::indent(current_line);
     let mut search_indent = current_indent;
 
     for i in (0..(line_nr - 1)).rev() {
@@ -263,7 +263,7 @@ pub fn compute_parent(
             continue;
         }
 
-        let indent = compute_line_indent(line);
+        let indent = line::indent(line);
 
         if indent < search_indent {
             if has_state(config, line) {
@@ -284,20 +284,6 @@ pub fn task_parent_get(config: &AgendaConfig, child_id: &str) -> Option<Task> {
     Some(task_get_by_id(config, &parent_id))
 }
 
-pub fn compute_line_indent(line: &str) -> usize {
-    let mut indent = 0;
-    for c in line.chars() {
-        if c == ' ' {
-            indent += 1;
-        } else if c == '\t' {
-            indent += 2; // TODO: make tab width configurable
-        } else {
-            break;
-        }
-    }
-    indent
-}
-
 /// Exclusive end of the body starting at 0-based `body_start`. Trailing blank
 /// lines belong to the file; fenced code is the task's whatever its indent.
 /// The reader and `task_set_fields` must both use this, or a `--body` write
@@ -315,7 +301,7 @@ pub fn body_end(file_lines: &[String], body_start: usize, task_indent: usize) ->
             continue;
         }
 
-        if !code[i] && compute_line_indent(line) <= task_indent {
+        if !code[i] && line::indent(line) <= task_indent {
             break;
         }
 
@@ -333,7 +319,7 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
     }
 
     let task_line = &file_lines[line_nr - 1];
-    let task_indent = compute_line_indent(task_line);
+    let task_indent = line::indent(task_line);
 
     let end = body_end(file_lines, line_nr, task_indent);
     let code = code_lines(file_lines);
@@ -350,7 +336,7 @@ pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
         .iter()
         .zip(code)
         .filter(|(line, is_code)| !**is_code && !line.trim().is_empty())
-        .map(|(line, _)| compute_line_indent(line))
+        .map(|(line, _)| line::indent(line))
         .min()
         .unwrap_or(0);
 
@@ -625,7 +611,7 @@ fn scan_direct_child_lines(
     lines: &[String],
     parent_line_nr: usize,
 ) -> Vec<usize> {
-    let parent_indent = compute_line_indent(&lines[parent_line_nr - 1]);
+    let parent_indent = line::indent(&lines[parent_line_nr - 1]);
     let code = code_lines(lines);
     let mut child_indexes = Vec::new();
     let mut i = parent_line_nr; // 0-based index of the line after the parent
@@ -637,7 +623,7 @@ fn scan_direct_child_lines(
         }
 
         let line = &lines[i];
-        let line_indent = compute_line_indent(line);
+        let line_indent = line::indent(line);
 
         if line_indent <= parent_indent {
             break;
@@ -650,8 +636,7 @@ fn scan_direct_child_lines(
             let child_indent = line_indent;
             i += 1;
             while i < lines.len()
-                && (!shapes_outline(lines, &code, i)
-                    || compute_line_indent(&lines[i]) > child_indent)
+                && (!shapes_outline(lines, &code, i) || line::indent(&lines[i]) > child_indent)
             {
                 i += 1;
             }
@@ -698,7 +683,7 @@ pub(crate) fn child_indent(
         if !shapes_outline(lines, &code, i) {
             continue;
         }
-        let indent = compute_line_indent(line);
+        let indent = line::indent(line);
         if indent <= parent_indent {
             break; // left the parent's subtree
         }
@@ -859,7 +844,7 @@ pub fn task_set_fields(
     let mut file = TaskFileRef::load_task(config, task_id)?;
 
     let original_line = file.task_line();
-    let task_indent = compute_line_indent(original_line);
+    let task_indent = line::indent(original_line);
 
     let indent: String = original_line.chars().take_while(|c| *c == ' ').collect();
 
@@ -956,7 +941,7 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
             .map_err(|e| format!("failed to add subtask: {}", e))?;
 
         let parent_idx = file.line_nr - 1;
-        let parent_indent = compute_line_indent(file.task_line());
+        let parent_indent = line::indent(file.task_line());
         let subtask_indent = child_indent(&file.lines, parent_idx, parent_indent, config);
 
         let indented_line = format!("{}{}", " ".repeat(subtask_indent), line_to_insert);
@@ -1222,7 +1207,7 @@ fn capture_as_subtask(
     }
 
     let parent_idx = file.line_nr - 1;
-    let parent_indent = compute_line_indent(file.task_line());
+    let parent_indent = line::indent(file.task_line());
     let subtask_indent = child_indent(&file.lines, parent_idx, parent_indent, config);
 
     let indented_line = format!("{}{}", " ".repeat(subtask_indent), task_line);
@@ -1318,24 +1303,6 @@ mod tests {
 
         assert_eq!(task.state, "OPEN");
         assert_eq!(task.tags, vec!["TODO"]);
-    }
-
-    #[test]
-    fn test_compute_line_indent_spaces() {
-        assert_eq!(compute_line_indent("  hello"), 2);
-        assert_eq!(compute_line_indent("    hello"), 4);
-        assert_eq!(compute_line_indent("hello"), 0);
-    }
-
-    #[test]
-    fn test_compute_line_indent_tabs() {
-        assert_eq!(compute_line_indent("\thello"), 2);
-        assert_eq!(compute_line_indent("\t\thello"), 4);
-    }
-
-    #[test]
-    fn test_compute_line_indent_mixed() {
-        assert_eq!(compute_line_indent(" \thello"), 3);
     }
 
     #[test]

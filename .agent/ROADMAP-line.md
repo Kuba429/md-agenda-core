@@ -78,15 +78,11 @@ fixtures pin `bullet.rs`.
 
 ## Steps
 
-### 2. Move indent into `line.rs`
+### 3. Add `line::split_indent` and adopt it in the three places that disagree **BEHAVIOUR CHANGE**
 
-Move `compute_line_indent` to `line::indent`; add `split_indent`. Replace every caller (all four
-files) mechanically; leave `dedent_lines`, `task_set_fields`, `subtask_insert_index` and
-`task_change_property` on their own measuring for now. Write the tab-width question down in
-`LOG.md` if the literal `2` and `AgendaConfig::tab_width` are two notions; do not change either.
-No behaviour change.
-
-### 3. Adopt `split_indent` in the three places that disagree **BEHAVIOUR CHANGE**
+`split_indent(line) -> (&str, &str)` (leading whitespace, the rest, cut at a byte boundary) is
+added by the first commit that uses it, with its unit tests; it was held back from step 2 so no
+commit carries a dead-code warning.
 
 `dedent_lines` and `written_links` (`trim_start` length), `task_set_fields` and
 `subtask_insert_index` (spaces only), `task_change_property` (char index used as a byte index

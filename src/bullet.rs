@@ -21,9 +21,9 @@ use crate::config::AgendaConfig;
 use crate::files::resolve_vault_path;
 use crate::fs_utils::lines_content;
 use crate::index::line_with_id;
+use crate::line;
 use crate::task::{
-    Task, body_end, child_indent, compute_line_indent, dedent_lines, has_state, is_line_bullet,
-    task_get_by_id,
+    Task, body_end, child_indent, dedent_lines, has_state, is_line_bullet, task_get_by_id,
 };
 
 /// One bullet, resolved: where it is, what it says, and what hangs under it.
@@ -52,7 +52,7 @@ pub struct BulletRef {
 /// begins. Both are dedented with the rule a task body uses.
 fn split_text_and_body(lines: &[String], index: usize) -> (String, String) {
     let code = code_lines(lines);
-    let indent = compute_line_indent(&lines[index]);
+    let indent = line::indent(&lines[index]);
     let end = body_end(lines, index + 1, indent);
 
     let first_child = (index + 1..end)
@@ -177,7 +177,7 @@ pub fn child_bullet_lines(lines: &[String], parent: Option<usize>) -> Vec<usize>
     let mut children = Vec::new();
 
     let (start, parent_indent) = match parent {
-        Some(index) => (index + 1, Some(compute_line_indent(&lines[index]))),
+        Some(index) => (index + 1, Some(line::indent(&lines[index]))),
         None => (0, None),
     };
 
@@ -190,7 +190,7 @@ pub fn child_bullet_lines(lines: &[String], parent: Option<usize>) -> Vec<usize>
         if !is_node(lines, &code, i) {
             continue;
         }
-        let indent = compute_line_indent(&lines[i]);
+        let indent = line::indent(&lines[i]);
 
         if let Some(limit) = parent_indent
             && indent <= limit
@@ -224,10 +224,10 @@ pub fn walk_path(lines: &[String], start: Option<usize>, path: &[usize]) -> Opti
 
 /// The bullet one level out from the one at `index`, or `None` at the top.
 pub(crate) fn parent_bullet_line(lines: &[String], code: &[bool], index: usize) -> Option<usize> {
-    let indent = compute_line_indent(&lines[index]);
+    let indent = line::indent(&lines[index]);
     (0..index)
         .rev()
-        .find(|&i| is_node(lines, code, i) && compute_line_indent(&lines[i]) < indent)
+        .find(|&i| is_node(lines, code, i) && line::indent(&lines[i]) < indent)
 }
 
 /// The inverse of `walk_path`: the child-index path from the file's top level
@@ -310,7 +310,7 @@ pub fn bullet_set(
     };
 
     let line = lines[index].clone();
-    let indent = compute_line_indent(&line);
+    let indent = line::indent(&line);
     let indent_text: String = line.chars().take_while(|c| c.is_whitespace()).collect();
     let marker = marker_of(&line);
     // Read before the subtree is drained — it is the subtree that says how deep
@@ -385,7 +385,7 @@ pub fn bullet_add(
     };
 
     let line = &lines[index];
-    let indent = compute_line_indent(line);
+    let indent = line::indent(line);
     let base = " ".repeat(child_indent(&lines, index, indent, config));
     let new_line = format!("{}{} {}", base, marker_of(line), text);
 

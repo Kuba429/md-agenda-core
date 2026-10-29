@@ -11,8 +11,8 @@ The user's directory of markdown files where tasks live. `--vault-dir`, falling 
 ## AgendaConfig
 
 `config.rs` — `vault_dir`, `states`/`done_states`, `default_file`, `capture_file`, `tab_width`
-(how far a body indents under its task line, and what a tab counts as when indentation is
-measured). Loaded from `.agenda/config.json`, every key optional.
+(how far a body indents under its task line; not what a tab counts as when indentation is
+measured, which is `line::TAB_WIDTH`, two). Loaded from `.agenda/config.json`, every key optional.
 
 ## Task
 

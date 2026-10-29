@@ -14,9 +14,9 @@ use crate::bullet::{
 use crate::bullet_search::{TrailStep, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
-use crate::line::prose;
+use crate::line::{self, prose};
 use crate::search::{TextMatch, search_bullet_links};
-use crate::task::{Task, body_end, compute_line_indent, tag_ranges};
+use crate::task::{Task, body_end, tag_ranges};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
@@ -191,7 +191,7 @@ pub fn bullet_backlinks(config: &AgendaConfig, uid: &str) -> Vec<Backlink> {
     let portal = format!("!{needle}");
     let source = bullet_line_by_uid(config, uid).and_then(|(file, index)| {
         let lines = config.source.read_lines(&file)?;
-        let end = body_end(&lines, index + 1, compute_line_indent(&lines[index]));
+        let end = body_end(&lines, index + 1, line::indent(&lines[index]));
         Some((file, index..end))
     });
     let files = config.source.list_files();
@@ -241,7 +241,7 @@ fn referring_bullets(
                 bullet,
                 portal: false,
             });
-            index = body_end(&lines, index + 1, compute_line_indent(&lines[index]));
+            index = body_end(&lines, index + 1, line::indent(&lines[index]));
         }
     }
     found

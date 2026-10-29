@@ -23,8 +23,9 @@ use crate::bullet::bullet_path;
 use crate::bullet::bullet_text;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
+use crate::line;
 use crate::source::VaultSource;
-use crate::task::{Task, compute_line_indent, has_state, is_line_bullet};
+use crate::task::{Task, has_state, is_line_bullet};
 
 static ID_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r" ?@id\([^)]*\)").unwrap());
 
@@ -303,7 +304,7 @@ fn search_file(config: &AgendaConfig, file: &str, needles: &[String], phrase: &s
             }
             continue;
         }
-        let indent = compute_line_indent(line);
+        let indent = line::indent(line);
 
         if !is_line_bullet(line) {
             if let Some(unit) = reading.as_mut()
