@@ -473,7 +473,7 @@ fn to_match(config: &AgendaConfig, found: Found) -> BulletMatch {
         .iter()
         .map(|&index| TrailStep {
             text: without_id(&line::bullet_text(&lines[index])),
-            uid: Task::from_string(config, &lines[index], "").uid,
+            uid: line::uid(&lines[index]).map(String::from),
             path: bullet_path(&lines, index),
         })
         .collect();

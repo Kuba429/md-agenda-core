@@ -15,7 +15,7 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::line::{self, Target, WrittenLink, prose, tag_ranges};
 use crate::search::{TextMatch, search_bullet_links};
-use crate::task::{Task, body_end};
+use crate::task::body_end;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
@@ -225,7 +225,7 @@ fn referring_bullets(
             }
             found.push(Backlink {
                 file: file.to_string(),
-                trail: trail_of(config, &lines, &code, index),
+                trail: trail_of(&lines, &code, index),
                 bullet,
                 portal: false,
             });
@@ -277,7 +277,7 @@ pub fn file_references(config: &AgendaConfig, path: &str) -> FileReferences {
     let code = code_lines(&lines);
     let identified: Vec<(usize, String)> = (0..lines.len())
         .filter(|&index| is_node(&lines, &code, index))
-        .filter_map(|index| Some((index, Task::from_string(config, &lines[index], "").uid?)))
+        .filter_map(|index| Some((index, line::uid(&lines[index]).map(String::from)?)))
         .collect();
     let uids = identified.iter().map(|(_, uid)| uid.clone()).collect();
     let referring = search_bullet_links(config, &uids);
@@ -418,19 +418,14 @@ fn percent_encode(path: &str) -> String {
         .replace(')', "%29")
 }
 
-fn trail_of(
-    config: &AgendaConfig,
-    lines: &[String],
-    code: &[bool],
-    index: usize,
-) -> Vec<TrailStep> {
+fn trail_of(lines: &[String], code: &[bool], index: usize) -> Vec<TrailStep> {
     let mut trail = Vec::new();
     let mut at = index;
     while let Some(parent) = parent_bullet_line(lines, code, at) {
         let line = &lines[parent];
         trail.push(TrailStep {
             text: without_id(&line::bullet_text(line)),
-            uid: Task::from_string(config, line, "").uid,
+            uid: line::uid(line).map(String::from),
             path: bullet_path(lines, parent),
         });
         at = parent;

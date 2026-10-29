@@ -28,8 +28,6 @@ pub fn is_false(v: &bool) -> bool {
     !v
 }
 
-pub const ID_PROPERTY: &str = "id";
-
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Task {
     pub title: String,
@@ -67,7 +65,8 @@ impl Task {
         for written in line::properties(&self.raw) {
             props.insert(written.key.to_string(), written.value.to_string());
         }
-        self.uid = props.shift_remove(ID_PROPERTY);
+        props.shift_remove(line::ID_PROPERTY);
+        self.uid = line::uid(&self.raw).map(String::from);
         self.properties = props;
     }
 
@@ -506,7 +505,7 @@ fn task_line_render<'a>(
     let mut line = format!("{} #{} {}", bullet, state, title);
 
     if let Some(uid) = uid {
-        line.push_str(&format!(" @{}({})", ID_PROPERTY, uid));
+        line.push_str(&format!(" @{}({})", line::ID_PROPERTY, uid));
     }
 
     let mut sorted_props: Vec<(&str, &str)> =
@@ -841,7 +840,10 @@ pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Res
     let line_to_insert = match crate::index::mint_id(config) {
         Some(uid) => format!(
             "* #{} {} @{}({})",
-            config.default_state, title, ID_PROPERTY, uid
+            config.default_state,
+            title,
+            line::ID_PROPERTY,
+            uid
         ),
         None => format!("* #{} {}", config.default_state, title),
     };
@@ -1401,6 +1403,31 @@ mod tests {
             task.properties.get("scheduled"),
             Some(&"2024-01-15".to_string())
         );
+    }
+
+    #[test]
+    fn test_uid_is_what_line_uid_reads_on_every_vault_line() {
+        let config = test_config();
+        let mut lines = 0;
+        for scenario in std::fs::read_dir("test-vault").unwrap().flatten() {
+            let Ok(files) = std::fs::read_dir(scenario.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let Ok(text) = std::fs::read_to_string(file.path()) else {
+                    continue;
+                };
+                for line in text.lines() {
+                    lines += 1;
+                    assert_eq!(
+                        Task::from_string(&config, line, "").uid.as_deref(),
+                        line::uid(line),
+                        "{line}"
+                    );
+                }
+            }
+        }
+        assert!(lines > 100);
     }
 
     #[test]

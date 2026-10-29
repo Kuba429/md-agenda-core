@@ -88,7 +88,7 @@ pub(crate) fn resolve(
     };
 
     BulletRef {
-        uid: Task::from_string(config, line, "").uid,
+        uid: line::uid(line).map(String::from),
         path: bullet_path(lines, index),
         address,
         text,
@@ -140,7 +140,7 @@ pub fn bullet_line_by_uid(config: &AgendaConfig, uid: &str) -> Option<(String, u
             if !is_node(&lines, &code, i) {
                 continue;
             }
-            if Task::from_string(config, &lines[i], "").uid.as_deref() == Some(uid) {
+            if line::uid(&lines[i]) == Some(uid) {
                 return Some((filename, i));
             }
         }

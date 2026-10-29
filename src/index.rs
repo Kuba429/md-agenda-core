@@ -9,7 +9,8 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::line;
-use crate::task::{ID_PROPERTY, Task, has_state};
+use crate::line::ID_PROPERTY;
+use crate::task::has_state;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct IndexReport {
@@ -150,7 +151,7 @@ fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
             if is_code || !line::is_bullet(line) {
                 continue;
             }
-            if let Some(uid) = Task::from_string(config, line, "").uid {
+            if let Some(uid) = line::uid(line).map(String::from) {
                 taken.insert(uid);
             }
         }
@@ -269,7 +270,7 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
         return Err(format!("No bullet at {}", address));
     }
 
-    if let Some(uid) = Task::from_string(config, line, "").uid {
+    if let Some(uid) = line::uid(line).map(String::from) {
         return Ok(TaskIndexReport {
             uid,
             written: false,
@@ -337,7 +338,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
             }
 
             // A plain bullet's duplicate is reissued; one without an id is left alone.
-            match Task::from_string(config, line, "").uid {
+            match line::uid(line).map(String::from) {
                 Some(uid) if taken.insert(uid.clone()) => continue,
                 Some(_) => report.reassigned += 1,
                 None if is_task => report.written += 1,

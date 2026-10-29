@@ -2,6 +2,9 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use std::ops::Range;
 
+/// The property whose value is a task's durable identity.
+pub(crate) const ID_PROPERTY: &str = "id";
+
 static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"#(\w|-)+").unwrap());
 static PROP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"@(\w+)\(([^)]*)\)").unwrap());
 static MARKDOWN_LINK_RE: Lazy<Regex> = Lazy::new(|| {
@@ -198,6 +201,15 @@ pub(crate) fn is_heading(line: &str) -> bool {
     line.trim_start().starts_with("# ")
 }
 
+/// The durable `@id(...)` a line carries, outside inline code; the last one when it carries
+/// several, which is the one `properties` reads.
+pub(crate) fn uid(line: &str) -> Option<&str> {
+    properties(line)
+        .into_iter()
+        .rfind(|property| property.key == ID_PROPERTY)
+        .map(|property| property.value)
+}
+
 /// Where each `#tag` sits in `text`. A tag starts the line or follows whitespace, and ends
 /// the line or meets whitespace or closing punctuation, so `x.org/#a` and `a#b` are text.
 pub(crate) fn tag_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
@@ -375,6 +387,15 @@ mod tests {
         assert!(is_heading("  # a"));
         assert!(!is_heading("## a"));
         assert!(!is_heading("#a"));
+    }
+
+    #[test]
+    fn a_uid_is_the_last_id_outside_code() {
+        assert_eq!(uid("- a #TODO @id(7)"), Some("7"));
+        assert_eq!(uid("- a @id(5) b @id(1)"), Some("1"));
+        assert_eq!(uid("- a `@id(x)`"), None);
+        assert_eq!(uid("- a `@id(x)` @id(2)"), Some("2"));
+        assert_eq!(uid("- a @identity(x)"), None);
     }
 
     #[test]

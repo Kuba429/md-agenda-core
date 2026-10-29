@@ -94,15 +94,6 @@ Each later BEHAVIOUR CHANGE step appends its line here.
 
 ## Steps
 
-### 6. Add `line::uid` and use it where only a uid is wanted
-
-`uid(line) -> Option<&str>` over `properties`, last match wins, outside code. Replace the
-seven `Task::from_string(...).uid` sites (`bullet.rs` x2, `index.rs` x3, `links.rs` x2,
-`bullet_search.rs` x2 where only the uid is used). Confirm `Task::from_string` derives its
-`uid` from the same function so there is one definition. Add a test that the two agree on every
-line of a corpus (the test-vault files). No behaviour change; faster as a side effect, say so
-in the commit only if measured.
-
 ### 7. Move the token writers
 
 `line_with_state`, `line_with_tag`, `line_without_tag`, `line_without_tokens`,
