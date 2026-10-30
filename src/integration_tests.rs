@@ -1390,6 +1390,37 @@ mod include_ancestors {
             );
         }
     }
+
+    fn titles(tasks: &[Task]) -> Vec<&str> {
+        tasks.iter().map(|task| task.title.as_str()).collect()
+    }
+
+    #[test]
+    fn roots_come_in_the_order_of_their_first_match() {
+        let config = AgendaConfig::new(vault_path("include-ancestors-order"));
+        let query = Some("state:NEXT OR state:WAIT".to_string());
+        let sort = Some(vec!["scheduled".to_string()]);
+
+        for _ in 0..5 {
+            let answer = handle_get_filtered_tasks(&config, &query, &sort, false, true, false);
+            let forest: Vec<Task> = serde_json::from_value(answer).unwrap();
+            assert_eq!(titles(&forest), vec!["root b", "lone", "root a"]);
+            assert_eq!(titles(&forest[0].children), vec!["mid b", "mid b2"]);
+        }
+    }
+
+    #[test]
+    fn the_subtree_include_children_resolved_is_kept() {
+        let config = AgendaConfig::new(vault_path("include-ancestors-keep-subtree"));
+        let query = Some("state:NEXT".to_string());
+
+        let answer = handle_get_filtered_tasks(&config, &query, &None, true, true, false);
+        let forest: Vec<Task> = serde_json::from_value(answer).unwrap();
+
+        assert_eq!(titles(&forest), vec!["root"]);
+        assert_eq!(titles(&forest[0].children), vec!["mid"]);
+        assert_eq!(titles(&forest[0].children[0].children), vec!["leaf"]);
+    }
 }
 #[cfg(test)]
 mod parent_of {

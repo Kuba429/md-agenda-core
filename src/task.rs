@@ -5,11 +5,11 @@ use crate::line;
 use crate::outline::Outline;
 use crate::query::GrepStrategy;
 use crate::repository::TaskRepository;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
 
@@ -279,77 +279,65 @@ fn collect_descendant_ids(task: &Task, ids: &mut HashSet<String>) {
 }
 
 /// Rebuilds the ancestor chain above the matched tasks: loads every missing
-/// parent up to the roots, marks nodes that were not part of the original
-/// match with `_ancestor`, and returns the forest roots with children attached.
-pub fn tasks_attach_ancestors(config: &AgendaConfig, mut tasks: Vec<Task>) -> Vec<Task> {
-    use std::collections::HashMap;
+/// parent up to the roots, marked `_ancestor`, and answers the forest in the
+/// order of the matches — a root stands where its first match stands, and
+/// siblings likewise. A matched task keeps the subtree `--include-children`
+/// resolved for it.
+pub fn tasks_attach_ancestors(config: &AgendaConfig, tasks: Vec<Task>) -> Vec<Task> {
+    let mut by_id: IndexMap<String, Task> = tasks
+        .into_iter()
+        .map(|task| (task.id.clone(), task))
+        .collect();
+    let matched: Vec<String> = by_id.keys().cloned().collect();
 
-    let matched_ids: HashSet<String> = tasks.iter().map(|t| t.id.clone()).collect();
-
-    let mut all_tasks: HashMap<String, Task> = tasks.drain(..).map(|t| (t.id.clone(), t)).collect();
-
-    let mut to_walk: Vec<String> = all_tasks.keys().cloned().collect();
-    while let Some(id) = to_walk.pop() {
-        let Some(task) = all_tasks.get(&id) else {
-            continue;
-        };
-        let Some(parent_id) = task.parent.clone() else {
-            continue;
-        };
-        if all_tasks.contains_key(&parent_id) {
-            continue;
-        }
-        if let Some(mut parent) = task_get_flat(config, &parent_id) {
-            parent._ancestor = true;
-            to_walk.push(parent.id.clone());
-            all_tasks.insert(parent.id.clone(), parent);
+    let mut first_seen: IndexSet<String> = IndexSet::new();
+    for id in matched {
+        let mut at = id;
+        while first_seen.insert(at.clone()) {
+            let Some(parent_id) = by_id[&at].parent.clone() else {
+                break;
+            };
+            if !by_id.contains_key(&parent_id) {
+                let Some(mut parent) = task_get_flat(config, &parent_id) else {
+                    break;
+                };
+                parent._ancestor = true;
+                by_id.insert(parent_id.clone(), parent);
+            }
+            at = parent_id;
         }
     }
 
-    let mut children_map: HashMap<String, Vec<Task>> = HashMap::new();
+    let mut children_of: HashMap<String, Vec<Task>> = HashMap::new();
     let mut roots: Vec<Task> = Vec::new();
-
-    let all_ids: HashSet<String> = all_tasks.keys().cloned().collect();
-
-    for (_, mut task) in all_tasks {
-        task.children = Vec::new();
-        if let Some(ref parent_id) = task.parent
-            && all_ids.contains(parent_id)
-        {
-            children_map
-                .entry(parent_id.clone())
-                .or_default()
-                .push(task);
+    for id in &first_seen {
+        let Some(task) = by_id.swap_remove(id) else {
             continue;
+        };
+        match task
+            .parent
+            .as_ref()
+            .filter(|parent| first_seen.contains(*parent))
+        {
+            Some(parent) => children_of.entry(parent.clone()).or_default().push(task),
+            None => roots.push(task),
         }
-        roots.push(task);
     }
 
     for root in &mut roots {
-        if !matched_ids.contains(&root.id) && !root._ancestor {
-            root._ancestor = true;
-        }
-        attach_children(root, &children_map, &matched_ids);
+        attach_children(root, &mut children_of);
     }
-
     roots
 }
 
-fn attach_children(
-    task: &mut Task,
-    children_map: &std::collections::HashMap<String, Vec<Task>>,
-    matched_ids: &HashSet<String>,
-) {
-    let Some(children) = children_map.get(&task.id) else {
+fn attach_children(task: &mut Task, children_of: &mut HashMap<String, Vec<Task>>) {
+    let Some(mut children) = children_of.remove(&task.id) else {
         return;
     };
-    task.children = children.clone();
-    for child in &mut task.children {
-        if !matched_ids.contains(&child.id) && !child._ancestor {
-            child._ancestor = true;
-        }
-        attach_children(child, children_map, matched_ids);
+    for child in &mut children {
+        attach_children(child, children_of);
     }
+    task.children.extend(children);
 }
 
 pub fn flatten_and_collect(tasks: &[Task]) -> (Vec<&Task>, HashSet<&str>) {

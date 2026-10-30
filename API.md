@@ -205,7 +205,7 @@ agenda-core get [--query <QUERY>] [FLAGS]
 |------|-------------|
 | `--sort <CRITERIA>...` | Sort by criteria, left to right — see below. Omitted, the vault's own `sort` is used. |
 | `--include-children` | Include all children of matched tasks: the full recursive subtree, deduplicated (a child is removed from the root level). Children are **not** filtered — every one comes along, whatever its state or tags. |
-| `--include-ancestors` | Walk each matched task's parent chain to the root and return a tree: ancestors become the root tasks, with the matched tasks nested in their `children` |
+| `--include-ancestors` | Walk each matched task's parent chain to the root and return a tree: ancestors become the root tasks (`_ancestor: true`), with the matched tasks nested in their `children`. The order is the sorted list's: a root stands where its first match stands, and siblings likewise. With `--include-children` too, a matched task keeps its subtree. |
 | `--include-body` | Populate each task's `body` (otherwise `""` on filtered gets) |
 | `--query <QUERY>` | Filter expression (see below) |
 
