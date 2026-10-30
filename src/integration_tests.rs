@@ -3523,7 +3523,7 @@ mod stale_address {
     use crate::cli::{handle_change, handle_set};
     use crate::config::AgendaConfig;
     use crate::task::TagChange;
-    use crate::task::{TaskFields, task_change_property, task_change_state, task_line_set};
+    use crate::task::{LineChange, TaskFields, task_change, task_line_set};
 
     fn restore(original: &str) {
         std::fs::write(vault_path("stale-address").join("tasks.md"), original).unwrap();
@@ -3573,8 +3573,22 @@ mod stale_address {
         let original = read();
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let state = task_change_state(&config, "tasks.md:2", "DONE");
-        let property = task_change_property(&config, "tasks.md:4", "priority", Some("1"));
+        let state = task_change(
+            &config,
+            "tasks.md:2",
+            &LineChange {
+                state: Some("DONE"),
+                ..Default::default()
+            },
+        );
+        let property = task_change(
+            &config,
+            "tasks.md:4",
+            &LineChange {
+                property: Some(("priority", Some("1"))),
+                ..Default::default()
+            },
+        );
         let after = read();
         restore(&original);
 
@@ -3652,6 +3666,31 @@ mod stale_address {
 
         assert_eq!(response["code"], 404, "response: {}", response);
         assert_eq!(after, original);
+    }
+
+    #[test]
+    fn a_change_is_written_whole_or_not_at_all() {
+        let original = read();
+        let config = AgendaConfig::new(vault_path("stale-address"));
+        let property = vec!["k".to_string(), "v".to_string()];
+
+        handle_change(
+            &config,
+            None,
+            Some("s2"),
+            Some("NOT_A_STATE"),
+            Some(&property),
+            &TagChange::default(),
+        );
+        let after = read();
+        restore(&original);
+
+        assert_eq!(
+            after.contains("#NOT_A_STATE"),
+            after.contains("@k(v)"),
+            "after: {}",
+            after
+        );
     }
 
     #[test]

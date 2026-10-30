@@ -13,3 +13,5 @@
 * `set --uid s2` writes the task wearing `@id(s2)`, wherever it is now
 ### change by uid
 * `change --uid s2` edits the task wearing `@id(s2)` in place, the same way
+### a change is one write
+* `change --uid s2 --state X --property k v` writes both edits or neither — never the state alone

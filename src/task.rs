@@ -728,20 +728,8 @@ fn line_with_state(config: &AgendaConfig, line: &str, new_state: &str) -> String
     }
 }
 
-pub fn task_change_state(
-    config: &AgendaConfig,
-    task_id: &str,
-    new_state: &str,
-) -> Result<(), String> {
-    let mut file = TaskFileRef::load_task(config, task_id)?;
-
-    let updated = line_with_state(config, file.task_line(), new_state);
-    file.lines[file.line_nr - 1] = updated;
-    file.write(config)
-}
-
 /// Tags a `change` adds and removes, each as one token of the line.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct TagChange<'a> {
     pub add: &'a [String],
     pub remove: &'a [String],
@@ -770,43 +758,49 @@ impl TagChange<'_> {
     }
 }
 
-/// A tag edit, not a re-render: an added tag goes at the end of the line, a
-/// removed one takes one space beside it, and nothing else on the line moves.
-pub fn task_change_tags(
-    config: &AgendaConfig,
-    task_id: &str,
-    tags: &TagChange,
-) -> Result<(), String> {
-    tags.check(config)?;
-    let mut file = TaskFileRef::load_task(config, task_id)?;
-
-    let mut line = file.task_line().clone();
-    for tag in tags.remove {
-        line = line::without_tag(&line, tag);
-    }
-    for tag in tags.add {
-        line = line::with_tag(&line, tag);
-    }
-    file.lines[file.line_nr - 1] = line;
-    file.write(config)
+/// What one `change` edits on a task line. Every edit is a token edit, not a
+/// re-render: an added tag goes at the end, a removed token takes one space
+/// beside it, and nothing else on the line moves.
+#[derive(Debug, Default)]
+pub struct LineChange<'a> {
+    pub state: Option<&'a str>,
+    /// A key and its new value; `None` removes the property.
+    pub property: Option<(&'a str, Option<&'a str>)>,
+    pub tags: TagChange<'a>,
 }
 
-pub fn task_change_property(
+impl LineChange<'_> {
+    fn applied_to(&self, config: &AgendaConfig, line: &str) -> String {
+        let mut line = line.to_string();
+        if let Some(state) = self.state {
+            line = line_with_state(config, &line, state);
+        }
+        if let Some((key, value)) = self.property {
+            line = match value {
+                Some(value) => line::with_property(&line, key, value),
+                None => line::without_property(&line, key),
+            };
+        }
+        for tag in self.tags.remove {
+            line = line::without_tag(&line, tag);
+        }
+        for tag in self.tags.add {
+            line = line::with_tag(&line, tag);
+        }
+        line
+    }
+}
+
+/// Every edit a `change` asks for, checked first, made on one load and written
+/// once — a refusal leaves the file as it was, never half-changed.
+pub fn task_change(
     config: &AgendaConfig,
     task_id: &str,
-    key: &str,
-    value: Option<&str>,
+    change: &LineChange,
 ) -> Result<(), String> {
+    change.tags.check(config)?;
     let mut file = TaskFileRef::load_task(config, task_id)?;
-
-    let original_line = file.task_line();
-
-    let new_line = match value {
-        Some(value) => line::with_property(original_line, key, value),
-        None => line::without_property(original_line, key),
-    };
-
-    file.lines[file.line_nr - 1] = new_line;
+    file.lines[file.line_nr - 1] = change.applied_to(config, file.task_line());
     file.write(config)
 }
 

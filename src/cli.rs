@@ -20,11 +20,9 @@ use crate::repository::MarkdownTaskRepository;
 use crate::search::search_text;
 use crate::source::VaultSource;
 use crate::task::task_capture;
-use crate::task::task_change_property;
-use crate::task::task_change_state;
 use crate::task::task_parent_get;
 use crate::task::tasks_sort;
-use crate::task::{TagChange, task_change_tags};
+use crate::task::{LineChange, TagChange, task_change};
 use crate::task::{
     Task, TaskFields, task_at, task_get_by_id, task_get_direct_children, task_line_set,
     task_set_fields, tasks_attach_ancestors, tasks_resolve_trees,
@@ -775,26 +773,15 @@ pub(crate) fn handle_change(
         Ok(address) => address,
         Err(refusal) => return refusal,
     };
-    let task_id = resolved.as_str();
-    if let Some(s) = state
-        && let Err(e) = task_change_state(config, task_id, s)
-    {
-        return json!({"code": 400, "error": e});
+    let change = LineChange {
+        state,
+        property: property.map(|prop| (prop[0].as_str(), prop.get(1).map(String::as_str))),
+        tags: *tags,
+    };
+    match task_change(config, &resolved, &change) {
+        Ok(()) => json!({"code": 200, "task": task_get_by_id(config, &resolved)}),
+        Err(e) => json!({"code": 400, "error": e}),
     }
-    if let Some(prop) = property {
-        let key = &prop[0];
-        let value = prop.get(1).map(|s| s.as_str());
-        if let Err(e) = task_change_property(config, task_id, key, value) {
-            return json!({"code": 400, "error": e});
-        }
-    }
-    if !tags.is_empty()
-        && let Err(e) = task_change_tags(config, task_id, tags)
-    {
-        return json!({"code": 400, "error": e});
-    }
-    let updated = task_get_by_id(config, task_id);
-    json!({"code": 200, "task": updated})
 }
 
 fn handle_capture(
