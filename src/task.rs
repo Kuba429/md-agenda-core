@@ -817,43 +817,6 @@ pub fn task_set_fields(
     Ok(task)
 }
 
-pub fn task_add(config: &AgendaConfig, title: &str, parent: Option<&str>) -> Result<(), String> {
-    let line_to_insert = match crate::index::mint_id(config) {
-        Some(uid) => format!(
-            "* #{} {} @{}({})",
-            config.default_state,
-            title,
-            line::ID_PROPERTY,
-            uid
-        ),
-        None => format!("* #{} {}", config.default_state, title),
-    };
-
-    if let Some(parent_id) = parent {
-        let mut file = TaskFileRef::load(config, parent_id)
-            .map_err(|e| format!("failed to add subtask: {}", e))?;
-
-        let parent_idx = file.line_nr - 1;
-        let parent_indent = line::indent(file.task_line());
-        let subtask_indent = child_indent(&file.lines, parent_idx, parent_indent, config);
-
-        let indented_line = format!("{}{}", " ".repeat(subtask_indent), line_to_insert);
-        let insert_idx = subtask_insert_index(&file.lines, parent_idx, parent_indent);
-
-        file.lines.insert(insert_idx, indented_line);
-        file.write(config)
-            .map_err(|e| format!("failed to add subtask: {}", e))
-    } else {
-        let agenda_file = config.default_file_relative();
-        let mut lines = config.source.read_lines(&agenda_file).unwrap_or_default();
-        lines.push(line_to_insert);
-        config
-            .source
-            .write_file(&agenda_file, &lines_content(&lines))
-            .map_err(|e| format!("failed to add task: {}", e))
-    }
-}
-
 /// Matched as a whole tag: a substring match turns `#TODOLIST` into `#DONELIST`.
 fn line_with_state(config: &AgendaConfig, line: &str, new_state: &str) -> String {
     let tags = line::tags(line);

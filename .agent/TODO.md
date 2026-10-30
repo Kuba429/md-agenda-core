@@ -303,10 +303,10 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       and whitespace from any level, and `task.rs::subtask_insert_index` stops a new subtask at
       any line starting with `#`, `#tag` included. A suspicion, not a reproduced bug: decide
       which a heading is, put it in `line.rs`, and let the three call it.
-- #TODO `add` duplicates `capture` @effort(low) @priority(D) (C8)
-    - `task_add` (`task.rs:936`) re-implements `capture_as_subtask`/`capture_into_file` and accepts
-      a non-bullet parent `capture` refuses; no client calls `add`. Implement it through
-      `task_capture`, or remove the command (API).
+- #TODO `defaultFile` is read by nothing since `add` went (C8) @effort(low) @priority(D)
+    - `config` still answers it and a vault config may set it; core refuses an unknown key
+      (C3), so dropping it breaks configs that name it. Drop it with a tolerated-and-ignored
+      read, or leave it.
 
 ## Decisions — answered
 

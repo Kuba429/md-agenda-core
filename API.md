@@ -55,7 +55,7 @@ agenda-core --overlay '{}' --no-write capture --title "new" --target inbox.md
   404) has no `files`, and nothing it did is kept.
 
 The writes that run under `--no-write` are the ones that edit lines: `set`,
-`change`, `add`, `capture`, `bullet-set`, `bullet-add`, and `index` **with** a
+`change`, `capture`, `bullet-set`, `bullet-add`, and `index` **with** a
 root (`--task-id`, `--uid` or `--file`). The rest are refused with a 400 and
 nothing written — `file-set`, `file-ensure`, `file-delete`, `file-put`,
 `file-move`, `dir-move` and the whole-vault `index`: moving, deleting and whole-file
@@ -63,7 +63,7 @@ writes are the client's to do itself. A write given `--overlay` without
 `--no-write` is refused too: it would put the overlay's unwritten content on
 disk, unchecked against what is there now.
 
-An id minted under `--no-write` (`capture`, `add`, `index`) is chosen against
+An id minted under `--no-write` (`capture`, `index`) is chosen against
 the overlay as well as the disk, so two calls in a row — the second overlaying
 the first's `after` — hand out two different ids.
 
@@ -94,7 +94,7 @@ default for everything it does not mention.
 | `states` | the nine below | Every state the vault recognises, **in cycle order**. This is what makes a line a task at all. |
 | `doneStates` | `DONE`, `DELEGATED`, `CANCELLED`, `ARCHIVED` | Which of `states` mean finished — a delegated task is off your plate. Naming `states` and not this drops any default that the new vocabulary does not contain. |
 | `defaultState` | `TODO` | The state a new task is given. |
-| `defaultFile` | `agenda.md` | Vault-relative file `add` appends top-level tasks to. |
+| `defaultFile` | `agenda.md` | Unused since `add` was removed; still accepted. |
 | `captureFile` | `capture.md` | Vault-relative file `capture` targets with no `--target`. |
 | `tabWidth` | `4` | Indent a task body is rendered at. |
 | `sort` | `["scheduled", "priority"]` | What `get` sorts by with no `--sort` — see [Sort criteria](#sort-criteria). |
@@ -128,7 +128,7 @@ write one, and never a read:
   free id and reissues duplicates.
 - `index --task-id <addr>` (or `--uid` / `--file`, with `--path`) — one id for
   one bullet, on demand, task or not.
-- `capture` / `add` — a task created in a vault that **already has ids** is born
+- `capture` — a task created in a vault that **already has ids** is born
   with one, so it can be paired in a diff before the next index pass. A vault
   with no ids in it is left alone: indexing rewrites every file and is a
   deliberate act, so creating a task is not what starts writing identities into
@@ -302,17 +302,6 @@ The clients each pin this with a table of filter → expected query
 (`web/frontend/unit/FilterQuery.test.ts`,
 `nvim/tests/filter_query.lua`), so a change on one side that the other does not
 follow fails a suite rather than being discovered.
-
-## `add` — Add a task
-
-```bash
-agenda-core add --title <TEXT> [--task-id <PARENT_ID>]
-```
-
-```bash
-agenda-core add --title "Buy groceries"
-agenda-core add --title "Buy milk" --task-id "agenda.md:5"  # as subtask
-```
 
 ## `change` — Modify a task
 
@@ -528,7 +517,7 @@ and never a side effect of reading. Running it twice changes nothing; `written`
 and `reassigned` both zero means there was nothing to record — which is what a
 client checks before making a commit out of it.
 
-`capture` and `add` also write an id, but only in a vault that already has some:
+`capture` also writes an id, but only in a vault that already has some:
 see [Task IDs](#task-ids).
 
 ## `bullet` — One bullet, task or not

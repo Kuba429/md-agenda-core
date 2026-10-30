@@ -2489,7 +2489,7 @@ mod capture_ids {
     use crate::config::AgendaConfig;
     use crate::index::index_vault;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::{task_add, task_capture};
+    use crate::task::task_capture;
     use std::collections::HashMap;
     use tempfile::TempDir;
 
@@ -2560,16 +2560,6 @@ mod capture_ids {
         let first = uid_of(&config, "beta").unwrap();
         let second = uid_of(&config, "gamma").unwrap();
         assert_ne!(first, second);
-    }
-
-    /// `add` writes a task line too, and follows the same rule.
-    #[test]
-    fn task_add_follows_the_same_rule() {
-        let (_dir, config) = vault("- alpha #TODO @id(1)\n");
-
-        task_add(&config, "beta", None).unwrap();
-
-        assert!(uid_of(&config, "beta").is_some());
     }
 
     /// A client's destination is a path of plain bullets — a year, a day, an
@@ -3027,7 +3017,7 @@ mod code_block_mutations {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::index::{IndexTarget, index_task, index_vault};
-    use crate::task::{TaskFields, task_add, task_capture, task_get_by_id, task_set_fields};
+    use crate::task::{TaskFields, task_capture, task_get_by_id, task_set_fields};
     use std::collections::HashMap;
     use tempfile::TempDir;
 
@@ -3061,10 +3051,18 @@ mod code_block_mutations {
     }
 
     #[test]
-    fn an_added_subtask_lands_after_the_code_block() {
+    fn a_captured_subtask_lands_after_the_code_block() {
         let (dir, config) = copy();
 
-        task_add(&config, "new child", Some("file.md:1")).unwrap();
+        task_capture(
+            &config,
+            "new child",
+            "file.md:1",
+            None,
+            &HashMap::new(),
+            &[],
+        )
+        .unwrap();
 
         let after = lines(&dir);
         let before = original();
@@ -4738,16 +4736,23 @@ mod overlay_scenario {
     }
 
     #[test]
-    fn add_under_no_write_writes_the_default_file_into_the_overlay() {
+    fn capture_under_no_write_writes_the_default_file_into_the_overlay() {
         let (dir, disk) = copy();
 
         let answer = run(
             &dir,
-            &["--overlay", "{}", "--no-write", "add", "--title", "added"],
+            &[
+                "--overlay",
+                "{}",
+                "--no-write",
+                "capture",
+                "--title",
+                "added",
+            ],
         );
 
         assert_eq!(on_disk(&dir), disk);
-        let file = &answer["files"]["agenda.md"];
+        let file = &answer["files"]["capture.md"];
         assert_eq!(file["before"], serde_json::Value::Null);
         assert!(file["after"].as_str().unwrap().starts_with("* #TODO added"));
     }
@@ -5261,12 +5266,12 @@ mod tab_indent_scenario {
     }
 
     #[test]
-    fn add_inserts_after_the_last_tab_indented_child() {
+    fn capture_inserts_after_the_last_tab_indented_child() {
         let dir = copy();
 
         let answer = run(
             &dir,
-            &["add", "--title", "new one", "--task-id", "tasks.md:1"],
+            &["capture", "--title", "new one", "--target", "tasks.md:1"],
         );
 
         assert_eq!(answer["code"], 200, "{}", answer);

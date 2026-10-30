@@ -18,7 +18,6 @@ use crate::query::{
 use crate::repository::{MarkdownTaskRepository, task_address_by_uid};
 use crate::search::search_text;
 use crate::source::VaultSource;
-use crate::task::task_add;
 use crate::task::task_capture;
 use crate::task::task_change_property;
 use crate::task::task_change_state;
@@ -133,13 +132,6 @@ pub enum Commands {
         remove_properties: bool,
         #[arg(short, long, allow_hyphen_values = true)]
         body: Option<String>,
-    },
-    Add {
-        #[arg(short, long, allow_hyphen_values = true)]
-        title: String,
-        // No short flag: '-t' already belongs to --title (clap panics on the collision).
-        #[arg(long)]
-        task_id: Option<String>,
     },
     Change {
         #[arg(short, long)]
@@ -367,7 +359,6 @@ fn command_writes(command: &Commands) -> bool {
     matches!(
         command,
         Commands::Set { .. }
-            | Commands::Add { .. }
             | Commands::Change { .. }
             | Commands::Capture { .. }
             | Commands::FileEnsure { .. }
@@ -388,7 +379,6 @@ fn command_writes(command: &Commands) -> bool {
 fn command_writes_lines(command: &Commands) -> bool {
     match command {
         Commands::Set { .. }
-        | Commands::Add { .. }
         | Commands::Change { .. }
         | Commands::Capture { .. }
         | Commands::BulletSet { .. }
@@ -765,13 +755,6 @@ pub(crate) fn handle_set(
         Ok(_) => {
             json!({"code": 200, "message": "task updated", "task": task_get_by_id(config, id)})
         }
-        Err(e) => json!({"code": 400, "error": e}),
-    }
-}
-
-fn handle_add(config: &AgendaConfig, title: &str, task_id: Option<&str>) -> Value {
-    match task_add(config, title, task_id) {
-        Ok(()) => json!({"code": 200, "message": "task added"}),
         Err(e) => json!({"code": 400, "error": e}),
     }
 }
@@ -1168,7 +1151,6 @@ pub fn output_for(args: &Args) -> CliOutput {
                 &fields,
             )
         }
-        Commands::Add { title, task_id } => handle_add(&config, title, task_id.as_deref()),
         Commands::Change {
             task_id,
             uid,
