@@ -246,12 +246,44 @@ a case for batch C to align (then re-run `make-bullet-fixtures.ts`).
   indexed tasks: `capture` 19 ms, `get --state TODO` 66 ms, `states` 2 ms. **Do not optimise
   without a new measurement** — a cache buys milliseconds and costs the guarantee that a
   hand-typed id is seen.
+- **The new measurement, and what it bought** (batch A, 2026-10-30; release build, a generated
+  vault of 3,000 files / 36k tasks / 36k ids, a 4-core machine busy with another agent — trust
+  ratios). "Where is uid N now" has one way in (`index::first_wearer`, behind `bullet_wearing`
+  and `task_wearing`): files read in parallel, `find_map_first` for vault order, and only a line
+  spelling `@id(N)` is parsed — a file without one builds no outline. Still no cache; every id
+  is read. Medians before → after: `task --uid` 281 → 44 ms (miss 277 → 43), `change --uid`
+  284 → 40, `bullet --uid` 84 → 25, `capture --target-uid` 193 → 83, `capture` (`mint_id`)
+  130 → 67, `index --uid --path` 238 → 84, `get --query parent:N` 609 → 396 (the rest is
+  `parent:` loading the whole vault, the *One `Query` type* item). **Lesson:** the lookup never
+  needed the task parser — a substring test is a superset of "wears this id", which is all a
+  prefilter must be.
+- **Trees, one file per call** (same day). `--include-children` resolved every node by
+  re-reading its file and built a tree for every match before dropping non-roots;
+  `compute_parent` scanned the whole file per task. Now a matched task under a matched task is
+  skipped before any tree is built, an answer reads each file once (`OutlinedFile`), and the
+  listing builds one `Outline` per file. One file of 4,000 tasks / 8,000 lines: `get` 2.8 s →
+  72 ms, `--include-body` 5.9 s → 68 ms, `--include-children` 33 s → 98 ms. 3,000 files:
+  `--include-children` 2.1 s → 0.9 s. The buffered writer (bytes identical) is lost in that
+  machine's noise on a 7.7 MB `get` (~690 → ~600 ms).
 
 - **`search-bullets` on 2 000 files / 200 000 lines** (2026-09-26, the `#[ignore]`d
   `measure_a_large_vault`): 20–40 ms for a selective query, ~95 ms when the prefilter names every
   file, ~200 ms for a word on every line. The last is spent building candidates, which is why a
   match's trail and task are built only for the `limit` answered, and why ASCII text is searched
   with `str` rather than folded a char at a time.
+
+## Trees and edits as one answer
+
+- **`--include-ancestors` answers in the sorted list's order** (2026-10-30): a root where its first
+  match is, siblings likewise — it came out of a `HashMap`, a different order per run. The
+  reviewer's "subtrees dropped with `--include-children`" was real: the forest builder cleared
+  every task's `children`, the subtree `--include-children` had just resolved included. A
+  "not reproduced" note is a reason to write the scenario, not to drop the suspicion.
+- **`change` is one load and one write** (`task_change` + `LineChange`, 2026-10-30). Three
+  load/write cycles could keep the first edit and refuse the second (a state outside the
+  vocabulary made the line stop being a task for the next load). The edits are pure line edits,
+  folded in the old order — state, property, removed tags, added tags — so the bytes are the
+  same; web's line-token fixtures need no change for that reason.
 
 ## Two edits, on purpose
 

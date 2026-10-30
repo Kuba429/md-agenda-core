@@ -94,10 +94,12 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
 #### A · low effort
 
 - #TODO `change --state` takes a state that is not one, and the task disappears ✓ @effort(low) @priority(A)
-    - `cli.rs:795` → `task_change_state` (`task.rs:994`) never checks; `set` and `capture` do.
-      `change --state BOGUS` writes `#BOGUS`, answers 200, and `get` stops listing the task.
-    - Refuse with `config.is_valid_state` before writing (or in the one `task_change` below).
-      Scenario under `test-vault/`.
+    - `task_change` (`task.rs`, one load and one write since batch A) never checks; `set` and
+      `capture` do. `change --state BOGUS` writes `#BOGUS`, answers 200, and `get` stops listing
+      the task.
+    - Refuse with `config.is_valid_state` at the top of `task_change`, beside `tags.check`.
+      Scenario under `test-vault/`. Left out of batch A on purpose: it refuses what is accepted
+      today, and this group waits on the walkthrough.
 - #TODO A missing vault, or a failing grep, answers an empty agenda ✓ @effort(low) @priority(A)
     - `AGENDA_VAULT_DIR=/nonexistent get` answers `[]`, exit 0. `config.rs:85` never checks the
       vault exists; `cli.rs:688` retries through the same grep and `unwrap_or_default()`s;
@@ -128,36 +130,13 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       the nvim/web references panes call it.
     - Split `bullet_own_text(lines, code, index)` out of `split_text_and_body`, test `refers` on
       it, resolve and `trail_of` only the hits; skip a file early for `--path`. Expected ~0.1 s.
-- #TODO Finding a task or bullet by uid parses the whole vault @effort(low) @priority(A)
-    - `repository.rs:95` `task_address_by_uid` runs `load_all_tasks` (every task, every
-      `compute_parent`) for `task --uid`, `set`/`change --uid` and `parent:`. 635 ms vs 12–15 ms
-      through the grep (`get --query uid:N`) — 10–40× on clicks; both clients edit by uid. The
-      uid readers in `index.rs`/`bullet.rs`/`links.rs` run a full `Task::from_string` per bullet:
-      `bullet --uid` miss 0.45 s, `capture` (`mint_id`) 0.44 s; `capture --target-uid` and
-      `index --uid` walk the vault twice.
-    - Tasks: `load_tasks_for_query(Property{id=N})` + the exact check. Bullets: `line_uid` (from
-      the `index` item) with an early return, one `vault_ids()` scan in rayon shared by capture
-      and index. LOG says "do not optimise `mint_id` without a new measurement" — this is it
-      (19 ms at 200 files → 440 ms at 3,000); every id is still read, no cache. A step toward,
-      not the replacement of, *address a task by its uid* (Planned).
-- #TODO JSON answers go out through an unbuffered `println!` @effort(low) @priority(B)
-    - `main.rs:6`. A 2.3 MB `get` answer: 32–73 ms vs 7–14 ms through
-      `serde_json::to_writer(BufWriter::new(stdout().lock()))`. Bytes identical. Follow-up:
-      serialise tasks straight to the writer instead of `json!(tasks)` first (~110 ms of 334 on
-      4 MB, not measured separately).
-- #TODO `--include-ancestors` answers in hash order @effort(low) @priority(B)
-    - `task.rs:434,457` build the forest from a `HashMap`: three runs of `get … --include-ancestors
-      --sort scheduled` gave three root orders; `attach_children:491` clones each child vector.
-      (A reviewer also saw subtrees dropped with `--include-children` together; **not reproduced**
-      on `Root > Mid #NEXT > Leaf` — re-check while fixing the order.)
-    - `IndexMap` seeded from the sorted input; move out of `children_map`. **API:** order becomes
-      defined. Also decide whether tree nodes carry `body` without `--include-body` (they do;
-      `API.md` says `""`).
-- #TODO `change` loads and writes once per field, and can half-apply @effort(low) @priority(B)
-    - `cli.rs:795-812`: up to three load/write cycles plus a fourth read; an error after the first
-      write answers 400 with that write kept and no `files` for a `--no-write` client.
-    - `task_change(config, &addr, &LineChange { state, property, tags })`: check, load once, fold
-      the pure line edits, write once. Re-run the line-token fixtures.
+- #TODO Serialise `get`'s tasks straight to the writer instead of `json!(tasks)` first @effort(low) @priority(C)
+    - The buffered writer shipped in batch A (bytes identical). The `Value` built first is
+      ~110 ms of 334 on a 4 MB answer (a reviewer's estimate, not measured separately).
+- #TODO Do tree nodes carry `body` without `--include-body`? @effort(low) @priority(C) @blocks(decision)
+    - `--include-children` and `--include-ancestors` nodes carry it (the tree is built with
+      bodies); `API.md` says `body` is `""` without the flag. Left from the include-ancestors
+      item (batch A fixed its order and the subtree it dropped).
 - #TODO `file-references` walks the vault three times and builds the whole graph @effort(low) @priority(B)
     - `links.rs:276` runs `backlinks`, `vault_links` (all ~135k links, 10.7 MB, filtered to one
       `to`) and `search_bullet_links`. One pass per file after the two link items above.
@@ -221,11 +200,13 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
     - `outline.rs`: one forward pass with an ancestor stack → fence mask, indent, parent, siblings,
       subtree end, own text, body, uid; `nodes/children/parent/path/walk/trail/own_text/body`.
       Tasks and bullets read it; a per-call `HashMap<file, Outline>`; `TaskFileRef` becomes the
-      write wrapper; `TrailStep`/`without_id` move in. **Quick win first** (@effort(low)): skip
-      matched tasks whose ancestor also matched before resolving trees, and cache loaded files
-      for the call.
-    - The rules are settled (C9, `outline.rs`, 2026-10-30); what is left is building it once per
-      file per call and handing it to the task tree, instead of `Outline::of` per question.
+      write wrapper; `TrailStep`/`without_id` move in.
+    - Done in batch A (2026-10-30): the rules (C9, `outline.rs`), the quick win (matches under a
+      match skipped; `OutlinedFile`/`OutlinedFiles` read each file once per answer; the listing
+      builds one outline per file) — numbers in LOG. Left: single questions (`task_at`,
+      `child_indent`, `subtask_insert_index`, `task_get_direct_children`, `bullet.rs`) still
+      call `Outline::of` themselves, `TaskFileRef` and `OutlinedFile` are two file wrappers, and
+      `search-bullets`/`backlinks` keep their own per-file loops.
 - #TODO One `Query` type owns `get`'s pipeline @effort(medium) @priority(B)
     - Parse → analyse → load → context → filter is wired by hand in `cli.rs:667` and `:508`, and
       five more times in `integration_tests.rs` (some skip `QueryContext`, so `parent:` differs
