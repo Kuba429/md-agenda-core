@@ -45,10 +45,21 @@ holds the mechanical workflow and outranks this file for that.
 - **All task file access goes through `TaskFileRef::load`/`::write`.** The "split id, join vault
   dir, read lines, bounds-check" dance was in 8 places with drift; one copy resolved relative to
   cwd and was silently broken.
-- **`body_end()` is the single definition of where a body stops**, shared by reader and writer.
+- **`Outline::end` is the single definition of where a body stops**, shared by reader and writer.
   When only the reader knew about interior blank lines, a `--body` write drained the wrong range
   and orphaned lines. A blank line inside a body is content; a blank ends a body only if no
   deeper-indented line follows.
+- **One outline rule, one module** (C9, 2026-10-30, `outline.rs`). Where a subtree ends was
+  decided four ways: `compute_parent` stepped over prose and `## B` and stopped only at `# `;
+  `scan_direct_child_lines`/`body_end` stopped at any line at the parent's indent but not at an
+  indented heading; `subtask_insert_index` stopped at any line starting `#`, so a body line
+  `  #later` made `capture` insert mid-body; the bullet tree ignored prose and headings; and
+  `search-bullets` cut a bullet's text at a blank line that `bullet` read through. Now one pass
+  with an open-lines stack answers parent, end, children, path and text end, and every reader
+  asks it: a non-blank non-code line closes what is open at its indent or deeper, a heading
+  (`#`–`######` + space, `line::is_heading`) closes all, a `#tag` line is prose. **A new reader
+  of structure asks `Outline`; it never walks indentation itself.** A subtask is inserted at
+  `end`, so it lands before the blank lines that follow a subtree, not after them.
 - **Every scan reading structure from indentation must step over blank lines and code.**
   `scan_direct_child_lines` stopped at the first blank line, so a code block containing one ended
   its task's subtree and every subtask below vanished. Code lines carry the snippet's indent and
@@ -134,8 +145,31 @@ holds the mechanical workflow and outranks this file for that.
 - **A path is how a client names a bullet it cannot address.** The outline editor's document has no
   blank lines and its own indent width, so a `path:line` from it is a guess. `bullet.rs`'s walk
   mirrors `markdown.ts::parseMarkdownIntoTree` and the answer carries the line's `text` so the
-  caller verifies before trusting the id. They can still disagree on tabs (`line::indent`
-  counts one as two, the web as one) and odd indents (the web floors to levels of two).
+  caller verifies before trusting the id. Since C9 they disagree on prose and headings (below,
+  *Batch C*), and can on odd indents (the web floors to levels of two).
+
+## Batch C — where the web's `parseMarkdownIntoTree` disagrees with C9 (2026-10-30)
+
+Read from `web/frontend/src/utils/markdown.ts` at batch A; nothing in web was changed. Each is
+a case for batch C to align (then re-run `make-bullet-fixtures.ts`).
+
+1. **Flush-left prose does not close anything in web.** `- A` / `prose` / `  - B`: web nests B
+   under A (`0.0`); core makes B a root (`1`). A `#tag` line at column 0 is the same case.
+2. **Headings are ignored by web.** `- A #TODO` / `## B` / `  - B #TODO`: web nests B under A;
+   core ends the outline at `## B`, B is a root. An *indented* heading (`  ## sub` under `- A`)
+   is appended to A's text in web; in core it ends A's subtree and belongs to nobody.
+3. **Indented prose after a child goes to the wrong bullet in web.** `- C` / `  - C1` /
+   `  between` / `    - C2`: web appends `between` to C1's text (the last node) and nests C2
+   under C1; core closes C1 at `between`, which is in C's body (not its text), and C2 is C's
+   second child (`x.1`, not `x.0.0`).
+4. **Indented prose after a closed outline is continuation in web.** `- A` / `flush` / `  more`:
+   web appends `more` to A's text; in core `more` is nobody's.
+5. **A flush-left opening fence.** The opening fence is not code, so ```` ``` ```` at column 0
+   under `- A` closes A in core; web ignores the unindented line, then appends the code lines to
+   A's text and keeps A open for the bullets after the fence.
+6. **Blank lines inside a bullet's text.** `bullet` answers `note\nfirst line\n\nlater prose`;
+   web's text skips the blank (`note\nfirst line\nlater prose`). Not the tree, but the text a
+   portal compares as `drawn`.
 
 ## Query, grep and the state vocabulary
 

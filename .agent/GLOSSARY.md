@@ -96,18 +96,21 @@ file's lines, and a `write()` back through the source. The single seam for touch
 `task.rs` — what `task_set_fields` writes, one struct with `Default` instead of seven positional
 `Option`s. A field is `Some` exactly when the **flag was given**.
 
-## body_end
+## Outline
 
-`task.rs` — the one definition of where a body stops, shared by reader and writer. A blank line
-*inside* a body is content; a blank ends it only when no deeper-indented line follows.
+`outline.rs` — one file's tree, built in one pass under the one rule (C9): a non-blank line
+outside code closes every open line at its indent or deeper, a heading closes them all. Answers
+`end` (where a line's subtree stops — the one definition, shared by reader and writer; a blank
+line inside is content, trailing blanks are the file's), `text_end`, `children`, `ancestors`,
+`path`, `walk`, `is_bullet`, `code`. Parent, children, body, insert index, bullet paths and
+search trails all read it.
 
 ## Bullet path / BulletRef
 
 `bullet.rs` — a bullet named by its place in the outline rather than its line (`3.1` is the
-second child of the fourth top-level bullet). Children are nested bullet lines; a parent is the
-nearest earlier bullet with a smaller indent. `walk_path` goes down, `bullet_path` reads back up,
-and the walk mirrors the web parser (`markdown.ts::parseMarkdownIntoTree`), which is why it
-exists. A `BulletRef` is one resolved: `address`, `uid`, `path`, its `text`, its `body` (dedented
+second child of the fourth top-level bullet). Children are nested bullet lines under the
+`Outline`'s rule; `Outline::walk` goes down, `Outline::path` reads back up. The web parser
+(`markdown.ts::parseMarkdownIntoTree`) must read the same tree. A `BulletRef` is one resolved: `address`, `uid`, `path`, its `text`, its `body` (dedented
 subtree) and the `task` on it if the line is one. `bullet_by_uid` answers `None` for an id nothing
 wears — an answer, not an error; `bullet_set` is the write side.
 

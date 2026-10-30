@@ -224,20 +224,8 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       write wrapper; `TrailStep`/`without_id` move in. **Quick win first** (@effort(low)): skip
       matched tasks whose ancestor also matched before resolving trees, and cache loaded files
       for the call.
-    - Blocked on the item below for the rules it must agree on.
-- #TODO Where a subtree ends is decided three ways @effort(medium) @priority(B) @blocks(decision: one outline rule)
-    - Three heading definitions (`HEADING_RE` any level; `is_line_heading` `"# "` only, used by
-      `compute_parent`; `starts_with('#')` in `subtask_insert_index`, which also matches a `#tag`
-      line). `compute_parent` steps over prose and `## B`; `scan_direct_child_lines`/`body_end`
-      stop. So `- A #TODO / ## B / - B #TODO` (B indented): `parent B` = A, `children A` = [].
-      The bullet tree disagrees again: `bullet` puts `  later prose` after a blank into a bullet's
-      text, `search-bullets` answers it as its own line.
-    - A fourth: `subtask_insert_index` (`task.rs:570`) stops at any `trim_start().starts_with('#')`,
-      so a body line opening with a tag (`  #later follow up`) makes `add` insert mid-body,
-      before the existing children. Found in the `line.rs` review (2026-10-29).
-    - Pick one rule (recommended: any non-blank non-code line pops ancestors at its indent or
-      deeper, any heading ends the outline — what `body_end` does), check it against the web's
-      `parseMarkdownIntoTree`, pin with scenarios, re-run `make-bullet-fixtures.ts`.
+    - The rules are settled (C9, `outline.rs`, 2026-10-30); what is left is building it once per
+      file per call and handing it to the task tree, instead of `Outline::of` per question.
 - #TODO One `Query` type owns `get`'s pipeline @effort(medium) @priority(B)
     - Parse → analyse → load → context → filter is wired by hand in `cli.rs:667` and `:508`, and
       five more times in `integration_tests.rs` (some skip `QueryContext`, so `parent:` differs
@@ -286,11 +274,6 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       over `cli.rs:667`, `task_at`, `task_parent_get`, `task_get_direct_children`.
       `MarkdownTaskRepository<'a>` borrowing the config with `tasks(strategy, Include)`, `task`,
       `task_by_uid`, `children`, `parent` over the outline. After the outline, in-process search and `TaskAddress` items.
-- #TODO Three rules for "a heading" @effort(low) @priority(C)
-    - `line::is_heading` is `# ` only (it ends a task's body), `line::strip_heading` strips `#+`
-      and whitespace from any level, and `task.rs::subtask_insert_index` stops a new subtask at
-      any line starting with `#`, `#tag` included. A suspicion, not a reproduced bug: decide
-      which a heading is, put it in `line.rs`, and let the three call it.
 - #TODO `defaultFile` is read by nothing since `add` went (C8) @effort(low) @priority(D)
     - `config` still answers it and a vault config may set it; core refuses an unknown key
       (C3), so dropping it breaks configs that name it. Drop it with a tolerated-and-ignored
