@@ -189,10 +189,6 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
     - `cli.rs:488` `PROP_ARG_RE` is a second property grammar; `set --property bogus` answers 200
       "task updated" having changed nothing. `parse_property_arg` in `task.rs`, refusing with 400.
       **API:** something accepted today is refused.
-- #TODO `API.md` says the CLI never exits non-zero @effort(low) @priority(C) (C6)
-    - clap rejections exit 2 with empty stdout; a bad `--args-stdin` exits 1 on stderr. (a)
-      correct `API.md`; or (b) `try_parse_from` and answer `{"code":400}` with exit 0, retiring the
-      `Option` + `required()` workarounds LOG records — a change both clients see.
 - #TODO `file_move` re-reads every changed file to describe its edits @effort(low) @priority(C)
     - `file_move.rs:230` `described`; record the `LinkEdit` in `plan`, and skip lines with neither
       `[[` nor `](` before the regexes.

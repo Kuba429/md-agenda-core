@@ -1046,7 +1046,7 @@ fn read_args() -> Result<Args, String> {
     let argv: Vec<String> = std::env::args().collect();
 
     if argv.len() != 2 || argv[1] != ARGS_STDIN_FLAG {
-        return Ok(Args::parse());
+        return parsed(Args::try_parse());
     }
 
     let mut raw = String::new();
@@ -1057,7 +1057,7 @@ fn read_args() -> Result<Args, String> {
     let mut full = vec![argv[0].clone()];
     full.extend(args_from_json(&raw)?);
 
-    let args = Args::try_parse_from(full).map_err(|e| e.to_string())?;
+    let args = parsed(Args::try_parse_from(full))?;
 
     if matches!(args.command, Commands::FilePut { .. }) {
         return Err(format!(
@@ -1068,10 +1068,26 @@ fn read_args() -> Result<Args, String> {
     Ok(args)
 }
 
+/// A rejected command line is a 400 like any other refusal; asking for help or the
+/// version still prints it, as every CLI does.
+fn parsed(result: Result<Args, clap::Error>) -> Result<Args, String> {
+    result.map_err(|e| match e.kind() {
+        clap::error::ErrorKind::DisplayHelp
+        | clap::error::ErrorKind::DisplayVersion
+        | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => e.exit(),
+        _ => clap_message(&e.to_string()),
+    })
+}
+
+fn clap_message(rendered: &str) -> String {
+    let first = rendered.lines().next().unwrap_or_default();
+    first.strip_prefix("error: ").unwrap_or(first).to_string()
+}
+
 pub fn get_output() -> CliOutput {
     match read_args() {
         Ok(args) => output_for(&args),
-        Err(message) => CliOutput::Error(message),
+        Err(message) => CliOutput::Json(json!({"code": 400, "error": message})),
     }
 }
 
@@ -1327,5 +1343,17 @@ mod args_stdin_tests {
     fn test_args_from_json_rejects_malformed_json() {
         let err = args_from_json("[\"get\"").unwrap_err();
         assert!(err.contains("not valid JSON"), "{}", err);
+    }
+}
+
+#[cfg(test)]
+mod rejected_args_tests {
+    use super::{Args, parsed};
+    use clap::Parser;
+
+    #[test]
+    fn a_mistyped_flag_is_a_message_not_an_exit() {
+        let rejected = parsed(Args::try_parse_from(["agenda-core", "get", "--bogus"]));
+        assert_eq!(rejected.unwrap_err(), "unexpected argument '--bogus' found");
     }
 }

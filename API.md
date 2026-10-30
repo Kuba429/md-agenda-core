@@ -889,7 +889,7 @@ no file — a web address, a portal, text that is not a link — is a 400.
 
 ## Error handling
 
-All errors are returned as JSON to stdout — nothing is written to stderr and the process never exits with a non-zero code or panic.
+All errors are returned as JSON to stdout — nothing is written to stderr and the process never exits with a non-zero code or panic. A command line the CLI cannot read — an unknown subcommand or flag, a missing value — is a `400` too; only `--help` and `--version` print text.
 
 Error response format:
 
