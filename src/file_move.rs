@@ -150,7 +150,7 @@ pub fn dir_move(
 }
 
 /// Every file under `dir`, as vault paths starting with `prefix`; links are
-/// not followed, the way the vault is walked everywhere else.
+/// not followed — a move takes what is in the folder, not what it points at.
 fn files_under(dir: &Path, prefix: &str) -> Vec<String> {
     let mut found = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {

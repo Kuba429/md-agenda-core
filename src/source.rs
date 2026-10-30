@@ -25,7 +25,7 @@
 //! knows which source it is reading, and they cannot drift apart in what they
 //! report about the same content.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -286,16 +286,29 @@ fn write_to_disk(full: &Path, relative: &str, content: &str) -> Result<(), Strin
 
 fn markdown_files(dir: &Path) -> Vec<String> {
     let mut files = Vec::new();
-    collect_markdown_files(dir, dir, &mut files);
+    let mut walked = HashSet::new();
+    collect_markdown_files(dir, dir, &mut walked, &mut files);
     files.sort();
     files
 }
 
-fn collect_markdown_files(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
+/// A linked folder is followed, but a folder already walked is not walked again: a link
+/// back up (`a/up -> ..`) would otherwise list every file under it once per lap.
+fn collect_markdown_files(
+    dir: &Path,
+    base: &Path,
+    walked: &mut HashSet<PathBuf>,
+    out: &mut Vec<String>,
+) {
+    if !walked.insert(dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -303,7 +316,7 @@ fn collect_markdown_files(dir: &std::path::Path, base: &std::path::Path, out: &m
             continue;
         }
         if path.is_dir() {
-            collect_markdown_files(&path, base, out);
+            collect_markdown_files(&path, base, walked, out);
         } else if path.extension().is_some_and(|ext| ext == "md")
             && let Ok(rel) = path.strip_prefix(base)
         {
@@ -387,6 +400,28 @@ mod tests {
     #[test]
     fn handed_in_content_refuses_a_write() {
         assert!(memory(&[]).write_file("a.md", "x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_back_up_lists_each_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        std::fs::write(dir.path().join("a/n.md"), "- n\n").unwrap();
+        std::os::unix::fs::symlink("..", dir.path().join("a/up")).unwrap();
+
+        assert_eq!(markdown_files(dir.path()), vec!["a/n.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_in_folder_is_still_walked() {
+        let vault = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("x.md"), "- x\n").unwrap();
+        std::os::unix::fs::symlink(outside.path(), vault.path().join("linked")).unwrap();
+
+        assert_eq!(markdown_files(vault.path()), vec!["linked/x.md"]);
     }
 
     fn overlay(disk: &[(&str, &str)], held: &[(&str, &str)]) -> (tempfile::TempDir, VaultSource) {

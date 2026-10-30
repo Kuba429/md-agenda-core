@@ -140,12 +140,6 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       and index. LOG says "do not optimise `mint_id` without a new measurement" — this is it
       (19 ms at 200 files → 440 ms at 3,000); every id is still read, no cache. A step toward,
       not the replacement of, *address a task by its uid* (Planned).
-- #TODO Folder symlinks are followed: a file listed under many paths, `index` renumbers it forever @effort(low) @priority(B) (C5)
-    - `source.rs:305` `path.is_dir()` follows links (`file_move.rs:151` does not, and its comment
-      claims the vault walk doesn't either). `a/up -> ..`: `files` lists `a/n.md` 41 times; each
-      `index` reassigns its id, breaking every link to it.
-    - Either skip a canonical folder already visited, or stop following links like `rg` does
-      (drops linked-in external folders — the user's call).
 - #TODO JSON answers go out through an unbuffered `println!` @effort(low) @priority(B)
     - `main.rs:6`. A 2.3 MB `get` answer: 32–73 ms vs 7–14 ms through
       `serde_json::to_writer(BufWriter::new(stdout().lock()))`. Bytes identical. Follow-up:
