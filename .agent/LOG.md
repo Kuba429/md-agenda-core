@@ -171,6 +171,14 @@ a case for batch C to align (then re-run `make-bullet-fixtures.ts`).
    web's text skips the blank (`note\nfirst line\nlater prose`). Not the tree, but the text a
    portal compares as `drawn`.
 
+Batch C (2026-10-30) aligned the web where no page draws differently: a flush-left line —
+cases 1, 2's flush heading, 5's fence — closes every open bullet in `parseMarkdownIntoTree`,
+and the web's `bullet-text.ts` ends a body at a heading (the C9 cases are in
+`make-bullet-fixtures.ts`). Case 2's indented heading, 3, 4 and 6 change what the outline
+editor draws or writes, and are the user's questions 8–11 in `web/frontend/.agent/TODO.md`.
+nvim's `bullet.lua` pops on prose as C9 does but not on an indented heading; nothing it
+tests broke.
+
 ## Query, grep and the state vocabulary
 
 - **The two-phase design means a query needs only a *superset* grep.** `filter_tasks` re-checks
