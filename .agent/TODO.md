@@ -82,7 +82,7 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 ### Refactor and performance review — 2026-10-17
 
 **Not agreed yet** (the user, 2026-10-30): walk it through with context first, in groups.
-Ready now are only C5–C8 below; the rest waits on that walkthrough.
+Ready now are C9 and the batch A items of `web/frontend/docs/plan-2026-10-30-batches.md`; the rest waits on that walkthrough.
 
 
 Three read-only reviews (task/grep/repository/search · cli/query/config/date · source/index/
@@ -308,3 +308,4 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
 | **C6** | **A mistyped flag answers `{"code":400,…}` on stdout, exit 0**, as `API.md` promises, instead of clap's exit 2 (2026-10-30). |
 | **C7** | **`file-get` decodes a non-UTF-8 file lossily**, as every other read does, and hashes what it answered (2026-10-30). |
 | **C8** | **`add` is removed**; `capture` covers it and no client calls it (2026-10-30). |
+| **C9** | **One outline rule**: a non-blank non-code line pops ancestors at its indent or deeper; any heading ends the outline; a `#tag` line is no heading (2026-10-30). |
