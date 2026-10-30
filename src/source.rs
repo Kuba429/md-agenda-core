@@ -159,14 +159,15 @@ impl VaultSource {
         }
     }
 
-    /// A file's whole content, or `None` when it is not in the source.
+    /// A file's whole content, or `None` when it is not in the source. Undecodable bytes
+    /// read as `U+FFFD`, as every line read does (C1).
     pub fn read_string(&self, relative: &str) -> Option<String> {
         match self {
-            VaultSource::Dir(dir) => std::fs::read_to_string(dir.join(relative)).ok(),
+            VaultSource::Dir(dir) => read_lossy(&dir.join(relative)),
             VaultSource::Memory(files) => files.get(relative).cloned(),
             VaultSource::Overlay(overlay) => overlay
                 .held(relative)
-                .or_else(|| std::fs::read_to_string(overlay.dir.join(relative)).ok()),
+                .or_else(|| read_lossy(&overlay.dir.join(relative))),
         }
     }
 
@@ -282,6 +283,11 @@ fn write_to_disk(full: &Path, relative: &str, content: &str) -> Result<(), Strin
             .map_err(|e| format!("Cannot create {}: {}", relative, e))?;
     }
     write_atomic(full, content.as_bytes()).map_err(|e| format!("Cannot write {}: {}", relative, e))
+}
+
+fn read_lossy(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn markdown_files(dir: &Path) -> Vec<String> {
@@ -400,6 +406,18 @@ mod tests {
     #[test]
     fn handed_in_content_refuses_a_write() {
         assert!(memory(&[]).write_file("a.md", "x").is_err());
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_reads_with_replacement_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("l.md"), b"- caf\xe9 #TODO\n").unwrap();
+        let source = VaultSource::Dir(dir.path().to_path_buf());
+
+        assert_eq!(
+            source.read_string("l.md").as_deref(),
+            Some("- caf\u{fffd} #TODO\n")
+        );
     }
 
     #[cfg(unix)]

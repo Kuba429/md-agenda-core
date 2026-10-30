@@ -691,7 +691,7 @@ Paths are vault-relative (`sub/notes.md`); absolute paths and `..` are refused.
 
 ```bash
 agenda-core files                                     # {"code":200,"files":["a.md","sub/b.md"]} — sorted, .md only
-agenda-core file-get --path notes.md                  # {"code":200,"path":"notes.md","sha256":"…","content":"..."} — verbatim
+agenda-core file-get --path notes.md                  # {"code":200,"path":"notes.md","sha256":"…","content":"..."} — verbatim; bytes that are not UTF-8 read as U+FFFD
 agenda-core file-ensure --path notes.md               # same, but creates it empty when missing
 agenda-core file-set --path notes.md --content "- x"  # replaces the whole file, creating it and its parents
 agenda-core file-set --path notes.md                  # no --content: an empty file

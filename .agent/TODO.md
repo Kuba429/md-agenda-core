@@ -277,11 +277,9 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       `run()`). Keep every attribute (`allow_hyphen_values`, LOG's deliberate absences);
       `cli_hyphen_values` pins them; smoke the release binary (duplicate short flags only panic
       in debug).
-- #TODO `file-get` refuses a non-UTF-8 file that `get` reads @effort(medium) @priority(C) (C7)
-    - `source.rs:163` `read_string` is strict and swallows the reason ("Cannot read l.md");
-      permission errors read as "no such file". Carry the reason; and decide whether `file-get`
-      decodes lossily (C1 already normalises on write) — `file_content_swap` must hash exactly
-      what was returned. **API.**
+- #TODO `file-get` swallows why a file cannot be read @effort(low) @priority(C)
+    - `read_string` answers `None` for a missing file and a permission error alike ("Cannot read
+      l.md"). Carry the reason. (Non-UTF-8 now reads lossily, C7.)
 - #TODO Split `task.rs`; make `repository.rs` the deep read module @effort(high) @priority(C)
     - 1,690 lines, four jobs (outline, trees, sort, write commands; the line grammar left for
       `line.rs`, 2026-10-29); reads spread
