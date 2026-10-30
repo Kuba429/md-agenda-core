@@ -121,8 +121,11 @@ this task now" and cannot answer "is this the same task as that one".
 
 A task may also carry a durable **identity**, `@id(...)` in its own line, lifted
 out of `properties` into the response's `uid` field. `task --uid <id>` resolves
-a task by it; `bullet --uid <id>` resolves **any bullet** by it. Three things
-write one, and never a read:
+a task by it; `bullet --uid <id>` resolves **any bullet** by it. Every `--uid`
+(and `parent:`) is the same lookup: a bullet outside fenced code whose line
+carries `@id(<id>)` outside inline code; of two sharing an id until the next
+index pass, the first in vault order (files sorted, lines top to bottom) — for a
+task, the first that is a task. Three things write one, and never a read:
 
 - `index` — the pass over the whole vault, which renumbers from the smallest
   free id and reissues duplicates.
@@ -310,7 +313,10 @@ agenda-core change (--task-id <ID> | --uid <UID>) [--state <STATE>] [--property 
 ```
 
 `--uid` names the task by its `@id(...)` wherever it is now, as `set --uid` does;
-an id nothing wears is a 404 and nothing is written.
+an id nothing wears is a 404 and nothing is written. Every edit one `change`
+asks for is made on one read of the file and written once, in the order state,
+property, removed tags, added tags — a refusal writes nothing, never the first
+edit alone.
 
 ```bash
 agenda-core change --task-id "agenda.md:5" --state "DONE"
