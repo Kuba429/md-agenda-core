@@ -81,6 +81,10 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ### Refactor and performance review — 2026-10-17
 
+**Not agreed yet** (the user, 2026-10-30): walk it through with context first, in groups.
+Ready now are only C5–C8 below; the rest waits on that walkthrough.
+
+
 Three read-only reviews (task/grep/repository/search · cli/query/config/date · source/index/
 bullet*/links/file*/fs_utils/code_block), merged and de-duplicated. Timings are release builds on
 generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust ratios over absolutes.
@@ -136,7 +140,7 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       and index. LOG says "do not optimise `mint_id` without a new measurement" — this is it
       (19 ms at 200 files → 440 ms at 3,000); every id is still read, no cache. A step toward,
       not the replacement of, *address a task by its uid* (Planned).
-- #TODO Folder symlinks are followed: a file listed under many paths, `index` renumbers it forever @effort(low) @priority(B) @blocks(decision: follow linked folders?)
+- #TODO Folder symlinks are followed: a file listed under many paths, `index` renumbers it forever @effort(low) @priority(B) (C5)
     - `source.rs:305` `path.is_dir()` follows links (`file_move.rs:151` does not, and its comment
       claims the vault walk doesn't either). `a/up -> ..`: `files` lists `a/n.md` 41 times; each
       `index` reassigns its id, breaking every link to it.
@@ -191,7 +195,7 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
     - `cli.rs:488` `PROP_ARG_RE` is a second property grammar; `set --property bogus` answers 200
       "task updated" having changed nothing. `parse_property_arg` in `task.rs`, refusing with 400.
       **API:** something accepted today is refused.
-- #TODO `API.md` says the CLI never exits non-zero @effort(low) @priority(C) @blocks(decision: JSON for clap errors?)
+- #TODO `API.md` says the CLI never exits non-zero @effort(low) @priority(C) (C6)
     - clap rejections exit 2 with empty stdout; a bad `--args-stdin` exits 1 on stderr. (a)
       correct `API.md`; or (b) `try_parse_from` and answer `{"code":400}` with exit 0, retiring the
       `Option` + `required()` workarounds LOG records — a change both clients see.
@@ -283,7 +287,7 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       `run()`). Keep every attribute (`allow_hyphen_values`, LOG's deliberate absences);
       `cli_hyphen_values` pins them; smoke the release binary (duplicate short flags only panic
       in debug).
-- #TODO `file-get` refuses a non-UTF-8 file that `get` reads @effort(medium) @priority(C) @blocks(decision: lossy file-get?)
+- #TODO `file-get` refuses a non-UTF-8 file that `get` reads @effort(medium) @priority(C) (C7)
     - `source.rs:163` `read_string` is strict and swallows the reason ("Cannot read l.md");
       permission errors read as "no such file". Carry the reason; and decide whether `file-get`
       decodes lossily (C1 already normalises on write) — `file_content_swap` must hash exactly
@@ -299,7 +303,7 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       and whitespace from any level, and `task.rs::subtask_insert_index` stops a new subtask at
       any line starting with `#`, `#tag` included. A suspicion, not a reproduced bug: decide
       which a heading is, put it in `line.rs`, and let the three call it.
-- #TODO `add` duplicates `capture` @effort(low) @priority(D) @blocks(decision: remove `add`?)
+- #TODO `add` duplicates `capture` @effort(low) @priority(D) (C8)
     - `task_add` (`task.rs:936`) re-implements `capture_as_subtask`/`capture_into_file` and accepts
       a non-bullet parent `capture` refuses; no client calls `add`. Implement it through
       `task_capture`, or remove the command (API).
@@ -312,3 +316,7 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
 | **D2** | **A capture into a never-indexed vault mints nothing.** `mint_id` answers `None` for a vault with no ids, so `capture` and `add` write a plain task line; once a vault has been indexed even once, every task made afterwards is born with an id. Chosen over minting always because indexing rewrites every file and is offered behind a confirmation for that reason — creating a task must not be what quietly starts writing identities into notes whose owner never asked. The cost is named: the check reads every task line on each capture, on a path the user triggers by hand. |
 | **C3** | **A vault's own settings live in `.agenda/config.json`**, every key optional, refusing an unknown key rather than ignoring it (2026-09-13). Chosen over flags because the CLI is spawned per HTTP request — flags would have put the vocabulary in the web backend rather than in the vault — and because the clients are already shaped for a file. `agenda-core config` answers what a run is actually using. |
 | **C4** | **`change` and `set` stay two edits.** `change` edits the line in place and keeps the author's ordering; `set` re-renders it. Both are documented in `API.md` with when to reach for which. Folding them would have meant either reformatting lines people hand-ordered on the first `set`, or giving up the one canonical shape a rewrite produces. |
+| **C5** | **The vault walk skips a folder it has already walked**, so a symlink back up lists a file once and linked-in folders are kept (2026-10-30). |
+| **C6** | **A mistyped flag answers `{"code":400,…}` on stdout, exit 0**, as `API.md` promises, instead of clap's exit 2 (2026-10-30). |
+| **C7** | **`file-get` decodes a non-UTF-8 file lossily**, as every other read does, and hashes what it answered (2026-10-30). |
+| **C8** | **`add` is removed**; `capture` covers it and no client calls it (2026-10-30). |
