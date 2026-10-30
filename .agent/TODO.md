@@ -94,10 +94,6 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       `change --state BOGUS` writes `#BOGUS`, answers 200, and `get` stops listing the task.
     - Refuse with `config.is_valid_state` before writing (or in the one `task_change` below).
       Scenario under `test-vault/`.
-- #TODO renamed`,
-      `parent: null`, its body stranded. Same family: `task_change_property` (`:1124`) uses a char
-      index as a byte index in `split_at`; `subtask_insert_index` (`:672`) counts spaces only.
-    - One `split_indent(line) -> (&str, &str)` used by all three.
 - #TODO A missing vault, or a failing grep, answers an empty agenda ✓ @effort(low) @priority(A)
     - `AGENDA_VAULT_DIR=/nonexistent get` answers `[]`, exit 0. `config.rs:85` never checks the
       vault exists; `cli.rs:688` retries through the same grep and `unwrap_or_default()`s;
