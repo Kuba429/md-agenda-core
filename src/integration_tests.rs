@@ -5280,3 +5280,135 @@ mod tab_indent_scenario {
         assert_eq!(line(&dir, 5), "- Sibling #TODO");
     }
 }
+
+#[cfg(test)]
+mod one_outline_rule {
+    use super::scenarios::*;
+    use crate::bullet::bullet_by_address;
+    use crate::bullet_search::search_bullets;
+    use crate::config::AgendaConfig;
+    use crate::repository::MarkdownTaskRepository;
+    use crate::task::{TaskFields, task_capture, task_get_by_id, task_set_fields};
+    use std::collections::HashMap;
+
+    const SCENARIO: &str = "one-outline-rule";
+
+    fn config() -> AgendaConfig {
+        AgendaConfig::new(vault_path(SCENARIO))
+    }
+
+    fn listed_parent(address: &str) -> Option<String> {
+        MarkdownTaskRepository::new(config())
+            .load_all_tasks(false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.id == address)
+            .unwrap_or_else(|| panic!("no task at {}", address))
+            .parent
+    }
+
+    fn child_ids(address: &str) -> Vec<String> {
+        task_get_by_id(&config(), address)
+            .children
+            .into_iter()
+            .map(|child| child.id)
+            .collect()
+    }
+
+    fn copy_of(file: &str) -> (tempfile::TempDir, AgendaConfig) {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::copy(vault_path(SCENARIO).join(file), dir.path().join(file)).unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        (dir, config)
+    }
+
+    fn captured_under(file: &str, line: usize) -> String {
+        let (_dir, config) = copy_of(file);
+        task_capture(
+            &config,
+            "new",
+            &format!("{}:{}", file, line),
+            Some("TODO"),
+            &HashMap::new(),
+            &[],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_heading_ends_the_outline_whatever_its_level() {
+        let file = "heading-ends-outline.md";
+        let a = format!("{}:7", file);
+        let b = format!("{}:9", file);
+
+        assert_eq!(child_ids(&a), Vec::<String>::new());
+        assert_eq!(task_get_by_id(&config(), &a).body, "");
+        assert_eq!(listed_parent(&b), None);
+        assert_eq!(bullet_by_address(&config(), &b).unwrap().path, "1");
+        assert_eq!(captured_under(file, 7), format!("{}:8", file));
+    }
+
+    #[test]
+    fn a_line_opening_with_a_tag_is_no_heading() {
+        let file = "tag-line-in-body.md";
+        let a = format!("{}:6", file);
+
+        assert_eq!(
+            task_get_by_id(&config(), &a).body,
+            "#later follow up\n- A1 #TODO"
+        );
+        assert_eq!(child_ids(&a), vec![format!("{}:8", file)]);
+        assert_eq!(captured_under(file, 6), format!("{}:9", file));
+    }
+
+    #[test]
+    fn prose_after_a_blank_line_is_the_bullets_text() {
+        let file = "prose-after-blank.md";
+        let note = bullet_by_address(&config(), &format!("{}:7", file)).unwrap();
+
+        assert_eq!(note.text, "note\nfirst line\n\nlater prose");
+        assert_eq!(note.body, "- child");
+
+        let found: Vec<String> = search_bullets(&config(), "later prose", 50)
+            .unwrap()
+            .matches
+            .into_iter()
+            .map(|found| found.address)
+            .collect();
+        assert!(found.contains(&format!("{}:7", file)), "{:?}", found);
+        assert!(!found.contains(&format!("{}:10", file)), "{:?}", found);
+    }
+
+    #[test]
+    fn a_non_bullet_line_pops_every_ancestor_at_its_indent_or_deeper() {
+        let file = "prose-pops.md";
+        let at = |line: usize| format!("{}:{}", file, line);
+
+        assert_eq!(listed_parent(&at(9)), None);
+        assert_eq!(child_ids(&at(7)), Vec::<String>::new());
+        assert_eq!(listed_parent(&at(13)), Some(at(10)));
+        assert_eq!(child_ids(&at(10)), vec![at(11), at(13)]);
+        assert_eq!(bullet_by_address(&config(), &at(13)).unwrap().path, "2.1");
+    }
+
+    #[test]
+    fn an_indented_heading_ends_the_body_too() {
+        let file = "heading-inside-body.md";
+        let a = format!("{}:6", file);
+
+        assert_eq!(task_get_by_id(&config(), &a).body, "body");
+
+        let (dir, config) = copy_of(file);
+        let fields = TaskFields {
+            body: Some("new"),
+            ..TaskFields::default()
+        };
+        task_set_fields(&config, &a, &fields).unwrap();
+        let written = std::fs::read_to_string(dir.path().join(file)).unwrap();
+        assert!(
+            written.ends_with("- #TODO A\n    new\n  ## sub\n  more\n"),
+            "{}",
+            written
+        );
+    }
+}

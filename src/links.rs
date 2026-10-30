@@ -7,15 +7,13 @@
 //! ending in that name. A portal (`![[id:7]]`) names a bullet, not a file, so
 //! anything with a scheme — `https:`, `mailto:`, `id:` — is not a link here.
 
-use crate::bullet::{
-    BulletRef, bullet_line_by_uid, bullet_path, is_node, parent_bullet_line, resolve as bullet_at,
-};
-use crate::bullet_search::{TrailStep, without_id};
+use crate::bullet::{BulletRef, bullet_line_by_uid, resolve as bullet_at};
+use crate::bullet_search::{TrailStep, trail_of, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::line::{self, Target, WrittenLink, prose, tag_ranges};
+use crate::outline::Outline;
 use crate::search::{TextMatch, search_bullet_links};
-use crate::task::body_end;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
@@ -179,8 +177,7 @@ pub fn bullet_backlinks(config: &AgendaConfig, uid: &str) -> Vec<Backlink> {
     let portal = format!("!{needle}");
     let source = bullet_line_by_uid(config, uid).and_then(|(file, index)| {
         let lines = config.source.read_lines(&file)?;
-        let end = body_end(&lines, index + 1, line::indent(&lines[index]));
-        Some((file, index..end))
+        Some((file, index..Outline::of(&lines).end(index)))
     });
     let files = config.source.list_files();
     let files: Vec<&String> = files.iter().collect();
@@ -210,14 +207,14 @@ fn referring_bullets(
     let mut found = Vec::new();
     for file in files {
         let lines = config.source.read_lines(file).unwrap_or_default();
-        let code = code_lines(&lines);
+        let outline = Outline::of(&lines);
         let mut index = 0;
         while index < lines.len() {
-            if !is_node(&lines, &code, index) {
+            if !outline.is_bullet(index) {
                 index += 1;
                 continue;
             }
-            let bullet = bullet_at(config, file, &lines, index);
+            let bullet = bullet_at(config, file, &lines, &outline, index);
             let prose = prose(&bullet.text);
             if !refers(file, index, &prose) {
                 index += 1;
@@ -225,11 +222,11 @@ fn referring_bullets(
             }
             found.push(Backlink {
                 file: file.to_string(),
-                trail: trail_of(&lines, &code, index),
+                trail: trail_of(&outline, &lines, index),
                 bullet,
                 portal: false,
             });
-            index = body_end(&lines, index + 1, line::indent(&lines[index]));
+            index = outline.end(index);
         }
     }
     found
@@ -274,9 +271,9 @@ pub fn file_references(config: &AgendaConfig, path: &str) -> FileReferences {
         .collect();
 
     let lines = config.source.read_lines(path).unwrap_or_default();
-    let code = code_lines(&lines);
+    let outline = Outline::of(&lines);
     let identified: Vec<(usize, String)> = (0..lines.len())
-        .filter(|&index| is_node(&lines, &code, index))
+        .filter(|&index| outline.is_bullet(index))
         .filter_map(|index| Some((index, line::uid(&lines[index]).map(String::from)?)))
         .collect();
     let uids = identified.iter().map(|(_, uid)| uid.clone()).collect();
@@ -416,22 +413,6 @@ fn percent_encode(path: &str) -> String {
         .replace(' ', "%20")
         .replace('(', "%28")
         .replace(')', "%29")
-}
-
-fn trail_of(lines: &[String], code: &[bool], index: usize) -> Vec<TrailStep> {
-    let mut trail = Vec::new();
-    let mut at = index;
-    while let Some(parent) = parent_bullet_line(lines, code, at) {
-        let line = &lines[parent];
-        trail.push(TrailStep {
-            text: without_id(&line::bullet_text(line)),
-            uid: line::uid(line).map(String::from),
-            path: bullet_path(lines, parent),
-        });
-        at = parent;
-    }
-    trail.reverse();
-    trail
 }
 
 /// The tags written on a line, outside its links — a link's `#heading` is an

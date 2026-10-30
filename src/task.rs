@@ -1,8 +1,8 @@
-use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::grep::{TaskAddress, tasks_grep};
 use crate::line;
+use crate::outline::Outline;
 use crate::query::GrepStrategy;
 use crate::repository::TaskRepository;
 use indexmap::IndexMap;
@@ -122,8 +122,8 @@ pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
 pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
     let file = TaskFileRef::load(config, address).ok()?;
     let line = file.task_line();
-    let in_code = code_lines(&file.lines)[file.line_nr - 1];
-    if in_code || !line::is_bullet(line) || !has_state(config, line) {
+    let is_bullet = Outline::of(&file.lines).is_bullet(file.line_nr - 1);
+    if !is_bullet || !has_state(config, line) {
         return None;
     }
     Some(resolve_task_tree(config, address))
@@ -142,48 +142,28 @@ pub fn compute_parent(
     task_id: &str,
     file_lines: &[String],
 ) -> Option<String> {
-    let filename = task_filename_get(task_id);
     let line_nr = task_line_get(task_id);
     if line_nr == 0 || line_nr > file_lines.len() {
         return None;
     }
+    let parent = parent_task_line(config, &Outline::of(file_lines), file_lines, line_nr - 1)?;
+    Some(format!("{}:{}", task_filename_get(task_id), parent + 1))
+}
 
-    let current_line = &file_lines[line_nr - 1];
-    let code = code_lines(file_lines);
-    if code[line_nr - 1] || !line::is_bullet(current_line) {
+/// The nearest task above the bullet at `index` — the bullets between are
+/// plain ones a task may sit under.
+pub(crate) fn parent_task_line(
+    config: &AgendaConfig,
+    outline: &Outline,
+    lines: &[String],
+    index: usize,
+) -> Option<usize> {
+    if !outline.is_bullet(index) {
         return None;
     }
-
-    let current_indent = line::indent(current_line);
-    let mut search_indent = current_indent;
-
-    for i in (0..(line_nr - 1)).rev() {
-        if code[i] {
-            continue;
-        }
-        let line = &file_lines[i];
-
-        if line::is_heading(line) {
-            break;
-        }
-
-        if !line::is_bullet(line) {
-            continue;
-        }
-
-        let indent = line::indent(line);
-
-        if indent < search_indent {
-            if has_state(config, line) {
-                return Some(format!("{}:{}", filename, i + 1));
-            } else {
-                search_indent = indent;
-                continue;
-            }
-        }
-    }
-
-    None
+    outline
+        .ancestors(index)
+        .find(|&at| has_state(config, &lines[at]))
 }
 
 pub fn task_parent_get(config: &AgendaConfig, child_id: &str) -> Option<Task> {
@@ -192,46 +172,19 @@ pub fn task_parent_get(config: &AgendaConfig, child_id: &str) -> Option<Task> {
     Some(task_get_by_id(config, &parent_id))
 }
 
-/// Exclusive end of the body starting at 0-based `body_start`. Trailing blank
-/// lines belong to the file; fenced code is the task's whatever its indent.
-/// The reader and `task_set_fields` must both use this, or a `--body` write
-/// leaves orphaned lines behind.
-pub fn body_end(file_lines: &[String], body_start: usize, task_indent: usize) -> usize {
-    let code = code_lines(file_lines);
-    let mut end = body_start;
-    let mut i = body_start;
-
-    while i < file_lines.len() {
-        let line = &file_lines[i];
-
-        if !code[i] && line.trim().is_empty() {
-            i += 1;
-            continue;
-        }
-
-        if !code[i] && line::indent(line) <= task_indent {
-            break;
-        }
-
-        i += 1;
-        end = i;
-    }
-
-    end
-}
-
 pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
     let line_nr = task_line_get(task_id);
     if line_nr == 0 || line_nr > file_lines.len() {
         return String::new();
     }
+    body_in(&Outline::of(file_lines), file_lines, line_nr - 1)
+}
 
-    let task_line = &file_lines[line_nr - 1];
-    let task_indent = line::indent(task_line);
-
-    let end = body_end(file_lines, line_nr, task_indent);
-    let code = code_lines(file_lines);
-    dedent_lines(&file_lines[line_nr..end], &code[line_nr..end])
+/// The subtree under line `index`, dedented: `Outline::end` is the one
+/// definition of where it stops, read by this and by the `--body` write alike.
+fn body_in(outline: &Outline, lines: &[String], index: usize) -> String {
+    let end = outline.end(index);
+    dedent_lines(&lines[index + 1..end], &outline.code()[index + 1..end])
 }
 
 /// Blank lines and flush-left code must not drag the dedent down to zero.
@@ -503,78 +456,34 @@ fn task_line_render<'a>(
     line
 }
 
-/// Whether a line's indentation says anything about the outline. A blank line
-/// has no indentation to read, and a line inside a code block has the
-/// snippet's; both belong to whatever subtree they sit in.
-fn shapes_outline(lines: &[String], code: &[bool], i: usize) -> bool {
-    !code[i] && !lines[i].trim().is_empty()
-}
-
-/// Returns the 0-based line indexes of the direct child tasks of the task at
-/// `parent_line_nr` (1-based): bullet task lines one nesting level deeper,
-/// skipping over each child's own subtree.
+/// The 0-based lines of the tasks whose nearest task above is the one at
+/// `parent_line_nr` (1-based) — under plain bullets in between, too.
 fn scan_direct_child_lines(
     config: &AgendaConfig,
     lines: &[String],
     parent_line_nr: usize,
 ) -> Vec<usize> {
-    let parent_indent = line::indent(&lines[parent_line_nr - 1]);
-    let code = code_lines(lines);
-    let mut child_indexes = Vec::new();
-    let mut i = parent_line_nr; // 0-based index of the line after the parent
-
-    while i < lines.len() {
-        if !shapes_outline(lines, &code, i) {
-            i += 1;
-            continue;
-        }
-
-        let line = &lines[i];
-        let line_indent = line::indent(line);
-
-        if line_indent <= parent_indent {
-            break;
-        }
-
-        if line::is_bullet(line) && has_state(config, line) {
-            child_indexes.push(i);
-
-            // skip past this child's subtree
-            let child_indent = line_indent;
-            i += 1;
-            while i < lines.len()
-                && (!shapes_outline(lines, &code, i) || line::indent(&lines[i]) > child_indent)
-            {
-                i += 1;
-            }
-        } else {
-            i += 1;
-        }
-    }
-
-    child_indexes
+    child_task_lines(config, &Outline::of(lines), lines, parent_line_nr - 1)
 }
 
-/// Finds the 0-based index where a new subtask of the task at `parent_idx`
-/// should be inserted: at the end of the parent's block, before the next
-/// heading or before the next bullet at the parent's level or shallower.
-fn subtask_insert_index(lines: &[String], parent_idx: usize, parent_indent: usize) -> usize {
-    let code = code_lines(lines);
-    for i in (parent_idx + 1)..lines.len() {
-        if code[i] {
-            continue;
-        }
-        let line = &lines[i];
+fn child_task_lines(
+    config: &AgendaConfig,
+    outline: &Outline,
+    lines: &[String],
+    parent: usize,
+) -> Vec<usize> {
+    (parent + 1..outline.end(parent))
+        .filter(|&i| {
+            has_state(config, &lines[i])
+                && parent_task_line(config, outline, lines, i) == Some(parent)
+        })
+        .collect()
+}
 
-        if line.trim_start().starts_with('#') {
-            return i;
-        }
-
-        if line::is_bullet(line) && line::indent(line) <= parent_indent {
-            return i;
-        }
-    }
-    lines.len()
+/// Where a new subtask of the bullet at `parent_idx` goes: right after the
+/// last line of its subtree.
+fn subtask_insert_index(lines: &[String], parent_idx: usize) -> usize {
+    Outline::of(lines).end(parent_idx)
 }
 
 /// Copies an existing child's indent; `config.subtask_indent` only when there
@@ -585,20 +494,10 @@ pub(crate) fn child_indent(
     parent_indent: usize,
     config: &AgendaConfig,
 ) -> usize {
-    let code = code_lines(lines);
-    for (i, line) in lines.iter().enumerate().skip(parent_idx + 1) {
-        if !shapes_outline(lines, &code, i) {
-            continue;
-        }
-        let indent = line::indent(line);
-        if indent <= parent_indent {
-            break; // left the parent's subtree
-        }
-        if line::is_bullet(line) {
-            return indent;
-        }
+    match Outline::of(lines).children(Some(parent_idx)).first() {
+        Some(&child) => line::indent(&lines[child]),
+        None => parent_indent + config.subtask_indent as usize,
     }
-    parent_indent + config.subtask_indent as usize
 }
 
 pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, Vec<&str>> {
@@ -789,7 +688,7 @@ pub fn task_set_fields(
     if let Some(body_content) = body {
         let body_indent_base = task_indent + config.tab_width as usize;
         let body_start = file.line_nr;
-        let body_end = body_end(&file.lines, body_start, task_indent);
+        let body_end = Outline::of(&file.lines).end(file.line_nr - 1);
         if body_end > body_start {
             file.lines.drain(body_start..body_end);
         }
@@ -982,7 +881,7 @@ fn capture_as_subtask(
     let subtask_indent = child_indent(&file.lines, parent_idx, parent_indent, config);
 
     let indented_line = format!("{}{}", " ".repeat(subtask_indent), task_line);
-    let insert_idx = subtask_insert_index(&file.lines, parent_idx, parent_indent);
+    let insert_idx = subtask_insert_index(&file.lines, parent_idx);
 
     file.lines.insert(insert_idx, indented_line);
     file.write(config)?;
@@ -1064,7 +963,7 @@ mod tests {
             .iter()
             .map(|l| l.to_string())
             .collect();
-        assert_eq!(subtask_insert_index(&lines, 0, 0), 3);
+        assert_eq!(subtask_insert_index(&lines, 0), 3);
     }
 
     #[test]
@@ -1609,7 +1508,7 @@ mod tests {
     fn test_body_end_includes_code_whatever_its_indent() {
         let lines =
             lines_of("- #TODO task\n  ```\nflush left\n\n  ```\n  - #TODO child\n- #TODO next");
-        assert_eq!(body_end(&lines, 1, 0), 6);
+        assert_eq!(Outline::of(&lines).end(0), 6);
     }
 
     #[test]
@@ -1647,6 +1546,6 @@ mod tests {
         let lines = lines_of(
             "- #TODO parent\n  - #TODO child\n    ```\n# comment\n- bullet\n    ```\n- #TODO sibling",
         );
-        assert_eq!(subtask_insert_index(&lines, 0, 0), 6);
+        assert_eq!(subtask_insert_index(&lines, 0), 6);
     }
 }

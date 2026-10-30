@@ -8,20 +8,18 @@
 //! bullet sits in the tree — the third child of the first child — and that is
 //! what a **path** is.
 //!
-//! The walk here must agree with the web client's parser
-//! (`web/frontend/src/utils/markdown.ts::parseMarkdownIntoTree`): only bullet
-//! lines outside fenced code are nodes, a node's parent is the nearest earlier
-//! node with a strictly smaller indent, and blank or continuation lines are
-//! nobody's children.
+//! The tree is `outline.rs`'s (C9). The web client's parser
+//! (`web/frontend/src/utils/markdown.ts::parseMarkdownIntoTree`) must read the
+//! same one; where it does not yet is listed in `.agent/LOG.md`.
 
 use serde::Serialize;
 
-use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::files::resolve_vault_path;
 use crate::fs_utils::lines_content;
 use crate::line;
-use crate::task::{Task, body_end, child_indent, dedent_lines, has_state, task_get_by_id};
+use crate::outline::Outline;
+use crate::task::{Task, child_indent, dedent_lines, has_state, task_get_by_id};
 
 /// One bullet, resolved: where it is, what it says, and what hangs under it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -47,14 +45,10 @@ pub struct BulletRef {
 
 /// The bullet's own text and its subtree, split where the first child bullet
 /// begins. Both are dedented with the rule a task body uses.
-fn split_text_and_body(lines: &[String], index: usize) -> (String, String) {
-    let code = code_lines(lines);
-    let indent = line::indent(&lines[index]);
-    let end = body_end(lines, index + 1, indent);
-
-    let first_child = (index + 1..end)
-        .find(|&i| is_node(lines, &code, i))
-        .unwrap_or(end);
+fn split_text_and_body(outline: &Outline, lines: &[String], index: usize) -> (String, String) {
+    let code = outline.code();
+    let end = outline.end(index);
+    let first_child = outline.text_end(index);
 
     let continuation = dedent_lines(
         &lines[index + 1..first_child],
@@ -75,11 +69,12 @@ pub(crate) fn resolve(
     config: &AgendaConfig,
     filename: &str,
     lines: &[String],
+    outline: &Outline,
     index: usize,
 ) -> BulletRef {
     let address = format!("{}:{}", filename, index + 1);
     let line = &lines[index];
-    let (text, body) = split_text_and_body(lines, index);
+    let (text, body) = split_text_and_body(outline, lines, index);
     let task = if has_state(config, line) {
         Some(task_get_by_id(config, &address))
     } else {
@@ -88,7 +83,7 @@ pub(crate) fn resolve(
 
     BulletRef {
         uid: line::uid(line).map(String::from),
-        path: bullet_path(lines, index),
+        path: outline.path(index),
         address,
         text,
         body,
@@ -111,10 +106,11 @@ pub fn bullet_by_address(config: &AgendaConfig, address: &str) -> Result<BulletR
         .checked_sub(1)
         .filter(|&i| i < lines.len())
         .ok_or_else(|| format!("No bullet at {}", address))?;
-    if !is_node(&lines, &code_lines(&lines), index) {
+    let outline = Outline::of(&lines);
+    if !outline.is_bullet(index) {
         return Err(format!("No bullet at {}", address));
     }
-    Ok(resolve(config, filename, &lines, index))
+    Ok(resolve(config, filename, &lines, &outline, index))
 }
 
 /// The bullet wearing `uid`, wherever it has moved to — or `None`. A source
@@ -122,7 +118,13 @@ pub fn bullet_by_address(config: &AgendaConfig, address: &str) -> Result<BulletR
 pub fn bullet_by_uid(config: &AgendaConfig, uid: &str) -> Option<BulletRef> {
     let (filename, index) = bullet_line_by_uid(config, uid)?;
     let lines = config.source.read_lines(&filename)?;
-    Some(resolve(config, &filename, &lines, index))
+    Some(resolve(
+        config,
+        &filename,
+        &lines,
+        &Outline::of(&lines),
+        index,
+    ))
 }
 
 /// The file and 0-based line of the bullet wearing `uid`, anywhere in the
@@ -134,113 +136,23 @@ pub fn bullet_line_by_uid(config: &AgendaConfig, uid: &str) -> Option<(String, u
         let Some(lines) = config.source.read_lines(&filename) else {
             continue;
         };
-        let code = code_lines(&lines);
-        for i in 0..lines.len() {
-            if !is_node(&lines, &code, i) {
-                continue;
-            }
-            if line::uid(&lines[i]) == Some(uid) {
-                return Some((filename, i));
-            }
+        let outline = Outline::of(&lines);
+        let worn_at = lines
+            .iter()
+            .enumerate()
+            .position(|(i, text)| outline.is_bullet(i) && line::uid(text) == Some(uid));
+        if let Some(index) = worn_at {
+            return Some((filename, index));
         }
     }
     None
-}
-
-/// Whether line `i` is a node of the outline: a bullet, and not inside a fence.
-pub(crate) fn is_node(lines: &[String], code: &[bool], i: usize) -> bool {
-    !code[i] && line::is_bullet(&lines[i])
-}
-
-/// The 0-based indexes of the bullet lines that are direct children of the
-/// bullet at `parent` — deeper, and with no bullet between them and the parent
-/// that is at the parent's level or shallower. `None` is the file's top level:
-/// every bullet with no shallower bullet before it.
-pub fn child_bullet_lines(lines: &[String], parent: Option<usize>) -> Vec<usize> {
-    let code = code_lines(lines);
-    let mut children = Vec::new();
-
-    let (start, parent_indent) = match parent {
-        Some(index) => (index + 1, Some(line::indent(&lines[index]))),
-        None => (0, None),
-    };
-
-    // The indent of the shallowest bullet seen since the parent that is still
-    // deeper than it: a bullet is a direct child only while nothing between it
-    // and the parent is at its level or above.
-    let mut child_indent: Option<usize> = None;
-
-    for i in start..lines.len() {
-        if !is_node(lines, &code, i) {
-            continue;
-        }
-        let indent = line::indent(&lines[i]);
-
-        if let Some(limit) = parent_indent
-            && indent <= limit
-        {
-            break;
-        }
-
-        match child_indent {
-            Some(level) if indent > level => continue,
-            _ => {
-                child_indent = Some(indent);
-                children.push(i);
-            }
-        }
-    }
-
-    children
 }
 
 /// Follows `path` (child indexes) from `start` — a line index, or `None` for the
 /// file's top level — and answers the line reached, or `None` when a step does
 /// not exist.
 pub fn walk_path(lines: &[String], start: Option<usize>, path: &[usize]) -> Option<usize> {
-    let mut at = start;
-    for step in path {
-        let children = child_bullet_lines(lines, at);
-        at = Some(*children.get(*step)?);
-    }
-    at
-}
-
-/// The bullet one level out from the one at `index`, or `None` at the top.
-pub(crate) fn parent_bullet_line(lines: &[String], code: &[bool], index: usize) -> Option<usize> {
-    let indent = line::indent(&lines[index]);
-    (0..index)
-        .rev()
-        .find(|&i| is_node(lines, code, i) && line::indent(&lines[i]) < indent)
-}
-
-/// The inverse of `walk_path`: the child-index path from the file's top level
-/// to the bullet at `index`, written `3.1`. What the web client turns into the
-/// positional bullet id `b3.1`.
-pub fn bullet_path(lines: &[String], index: usize) -> String {
-    let code = code_lines(lines);
-    let mut steps: Vec<usize> = Vec::new();
-    let mut at = index;
-
-    loop {
-        let parent = parent_bullet_line(lines, &code, at);
-        let siblings = child_bullet_lines(lines, parent);
-        let Some(position) = siblings.iter().position(|&i| i == at) else {
-            return String::new();
-        };
-        steps.push(position);
-        match parent {
-            Some(p) => at = p,
-            None => break,
-        }
-    }
-
-    steps.reverse();
-    steps
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>()
-        .join(".")
+    Outline::of(lines).walk(start, path)
 }
 
 /// `"3.1"` → `[3, 1]`; an empty string is the empty path.
@@ -289,11 +201,9 @@ pub fn bullet_set(
     // a child sits in this file.
     let base = " ".repeat(child_indent(&lines, index, indent, config));
 
-    let code = code_lines(&lines);
-    let end = body_end(&lines, index + 1, indent);
-    let first_child = (index + 1..end)
-        .find(|&i| is_node(&lines, &code, i))
-        .unwrap_or(end);
+    let outline = Outline::of(&lines);
+    let end = outline.end(index);
+    let first_child = outline.text_end(index);
     let kept_continuation: Vec<String> = lines[index + 1..first_child].to_vec();
     let kept_body: Vec<String> = lines[first_child..end].to_vec();
     lines.drain(index + 1..end);
@@ -366,15 +276,10 @@ pub fn bullet_add(
         text
     );
 
-    let end = body_end(&lines, index + 1, indent);
+    let outline = Outline::of(&lines);
     let at = match position {
-        ChildPosition::Last => end,
-        ChildPosition::First => {
-            let code = code_lines(&lines);
-            (index + 1..end)
-                .find(|&i| is_node(&lines, &code, i))
-                .unwrap_or(end)
-        }
+        ChildPosition::Last => outline.end(index),
+        ChildPosition::First => outline.text_end(index),
     };
     insert_and_answer(config, &filename, lines, at, new_line)
 }
@@ -466,15 +371,15 @@ mod tests {
 
     #[test]
     fn top_level_children_are_the_roots() {
-        assert_eq!(child_bullet_lines(&lines(FILE), None), vec![1, 11, 12]);
+        assert_eq!(Outline::of(&lines(FILE)).children(None), vec![1, 11, 12]);
     }
 
     #[test]
     fn children_skip_continuation_blank_and_code_lines() {
-        let file = lines(FILE);
-        assert_eq!(child_bullet_lines(&file, Some(1)), vec![2, 10]);
-        assert_eq!(child_bullet_lines(&file, Some(2)), vec![4, 6]);
-        assert_eq!(child_bullet_lines(&file, Some(4)), Vec::<usize>::new());
+        let outline = Outline::of(&lines(FILE));
+        assert_eq!(outline.children(Some(1)), vec![2, 10]);
+        assert_eq!(outline.children(Some(2)), vec![4, 6]);
+        assert_eq!(outline.children(Some(4)), Vec::<usize>::new());
     }
 
     #[test]
@@ -486,9 +391,10 @@ mod tests {
         assert_eq!(walk_path(&file, Some(1), &[]), Some(1));
         assert_eq!(walk_path(&file, None, &[0, 5]), None);
 
-        assert_eq!(bullet_path(&file, 6), "0.0.1");
-        assert_eq!(bullet_path(&file, 10), "0.1");
-        assert_eq!(bullet_path(&file, 12), "2");
+        let outline = Outline::of(&file);
+        assert_eq!(outline.path(6), "0.0.1");
+        assert_eq!(outline.path(10), "0.1");
+        assert_eq!(outline.path(12), "2");
     }
 
     #[test]

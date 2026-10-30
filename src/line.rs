@@ -11,7 +11,7 @@ static MARKDOWN_LINK_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"!?\[([^\]]*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)"#).unwrap()
 });
 static WIKILINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"!?\[\[([^\]]*)\]\]").unwrap());
-static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?m)\s*#+\s").unwrap());
+static HEADING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[ \t]*#{1,6}[ \t]").unwrap());
 static INLINE_CODE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`[^`]*`").unwrap());
 
 /// How many columns a tab counts as when indentation is measured. `AgendaConfig::tab_width`
@@ -196,9 +196,10 @@ pub(crate) fn strip_heading(line: &str) -> String {
     HEADING_RE.replace(line, "").to_string()
 }
 
-/// A level-one heading, which ends a task's body.
+/// A heading of any level, `#` to `######` and a space; it ends the outline above it.
+/// A line opening with a tag (`#later`) is not one.
 pub(crate) fn is_heading(line: &str) -> bool {
-    line.trim_start().starts_with("# ")
+    HEADING_RE.is_match(line)
 }
 
 /// The durable `@id(...)` a line carries, outside inline code; the last one when it carries
@@ -491,11 +492,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_level_one_heading_ends_a_body() {
+    fn a_heading_is_one_to_six_hashes_and_a_space() {
         assert!(is_heading("# a"));
         assert!(is_heading("  # a"));
-        assert!(!is_heading("## a"));
+        assert!(is_heading("## a"));
+        assert!(is_heading("###### a"));
+        assert!(!is_heading("####### a"));
         assert!(!is_heading("#a"));
+        assert!(!is_heading("  #later follow up"));
     }
 
     #[test]

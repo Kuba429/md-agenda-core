@@ -621,8 +621,9 @@ agenda-core search-bullets --text "garden bed" [--limit 50]
 What a person typing into a search box means: **every word** of `--text` occurs
 in the bullet, in any order, **case-insensitively and with the letters as
 written** — `zolw` does not find `żółw`. A `"quoted phrase"` is one word. A bullet
-is its line and its continuation lines, so `text` is both, joined with `\n`,
-without marker, indent or `@id(...)`. Fenced code is never matched, nor is the
+is its line and its continuation lines — what `bullet` answers as its `text`,
+blank lines left out — so `text` is both, joined with `\n`, without marker,
+indent or `@id(...)`. Fenced code is never matched, nor is the
 `@id`, nor anything under a dot-directory (templates). A line outside any bullet
 is a match of its own, with `path` `""` and an empty `trail`.
 
@@ -911,8 +912,17 @@ Notes on the fields, each of which has caught a client out:
   **`raw`** is the line exactly as it sits in the file.
 - **`body`** is the text below the task line, dedented so a direct child sits at
   0. It is filled by `--task-id` or `--include-body`, and is `""` otherwise.
-- **`parent`** is set in list output too, by scanning back for the nearest
-  less-indented task bullet.
+- **`parent`** is set in list output too: the nearest task among the bullet's
+  ancestors, plain bullets in between stepped over.
+- **One outline rule** decides parent, children, body, a bullet's `path`, `text`
+  and `body`, search's `trail`, and where `capture --target` inserts a subtask.
+  A bullet's parent is the nearest bullet above it still open. A non-blank line
+  outside fenced code closes every open line at its indent or deeper — a bullet
+  or prose, `#tag` lines included. A heading (`#` to `######` and a space, at any
+  indent) closes them all, so `- A #TODO` / `## B` / `  - B #TODO` leaves `B`
+  with no parent. A subtree ends after its last line of content; blank lines
+  after it are the file's, and a subtask is inserted before them. A bullet's
+  `text` runs to its first child, across blank lines.
 - **Fenced code blocks are not outline.** Their lines are never tasks, never
   end a body or a subtree whatever their indent, and never count as headings;
   blank lines don't end a subtree either. A fence that is never closed is not a

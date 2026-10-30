@@ -6,9 +6,8 @@
 //! with an empty trail, since a file that is not an outline is still text somebody
 //! wrote. Fenced code and the `@id(...)` are never matched.
 //!
-//! The walk is the one `bullet.rs` makes — a node's parent is the nearest earlier
-//! bullet with a smaller indent — kept as a stack, so the path and the trail of
-//! every match cost nothing beyond the one pass over the file.
+//! A bullet's text is what `bullet` answers as its text — its line and the lines
+//! up to its first child — and its path and trail are `outline.rs`'s.
 
 use std::collections::HashSet;
 use std::process::Command;
@@ -17,11 +16,9 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use serde::Serialize;
 
-use crate::bullet::bullet_path;
-
-use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::line;
+use crate::outline::Outline;
 use crate::source::VaultSource;
 use crate::task::{Task, has_state};
 
@@ -193,25 +190,13 @@ fn candidate_files(config: &AgendaConfig, words: &[String]) -> Result<Vec<String
         .collect())
 }
 
-/// A bullet with its continuation, or a line outside any bullet, while its
-/// text is still being read.
+/// A bullet with its text, or a line outside any bullet's text.
 struct Unit {
     line: usize,
-    indent: usize,
     text: String,
     /// Where the unit's own line ends in `text`, in UTF-16 units.
     first_line_units: usize,
     bullet: bool,
-}
-
-/// A bullet on the walk's stack: an ancestor of what comes next, or the unit
-/// being read.
-struct Open {
-    indent: usize,
-    line: usize,
-    /// Its index among its siblings.
-    step: usize,
-    children: usize,
 }
 
 /// A unit that matched, with what building its answer needs.
@@ -219,146 +204,100 @@ struct Found {
     rank: usize,
     file: String,
     lines: Arc<Vec<String>>,
+    outline: Arc<Outline>,
     line: usize,
-    /// Indexes of the ancestors, outermost first.
-    ancestors: Vec<usize>,
     path: String,
     text: String,
     bullet: bool,
     hits: Vec<[usize; 2]>,
 }
 
-/// What one file holds for the query.
-struct FileSearch<'a> {
-    file: &'a str,
-    lines: Arc<Vec<String>>,
-    needles: &'a [String],
-    phrase: &'a str,
-    found: Vec<Found>,
+/// The bullet at `index` and its text: the lines up to its first child,
+/// blank lines and fenced code left out.
+fn bullet_unit(lines: &[String], outline: &Outline, index: usize) -> Unit {
+    let mut text = without_id(&line::bullet_text(&lines[index]));
+    let first_line_units = text.encode_utf16().count();
+    let text_lines = index + 1..outline.text_end(index);
+    for (at, continuation) in lines
+        .iter()
+        .enumerate()
+        .take(text_lines.end)
+        .skip(text_lines.start)
+    {
+        if outline.code()[at] || continuation.trim().is_empty() {
+            continue;
+        }
+        text.push('\n');
+        text.push_str(&without_id(continuation.trim()));
+    }
+    Unit {
+        line: index,
+        text,
+        first_line_units,
+        bullet: true,
+    }
 }
 
-impl FileSearch<'_> {
-    /// A unit has been read whole; it is matched now, and its place — path and
-    /// trail — is worked out only when it matched. For a bullet the stack's top
-    /// is the bullet itself.
-    fn settle(&mut self, unit: Unit, stack: &[Open]) {
-        let Some((hits, phrase_at)) = find_hits(&unit.text, self.needles, self.phrase) else {
-            return;
-        };
-        let (ancestors, path) = if unit.bullet {
-            let ancestors = stack[..stack.len() - 1]
-                .iter()
-                .map(|open| open.line)
-                .collect();
-            let path = stack
-                .iter()
-                .map(|open| open.step.to_string())
-                .collect::<Vec<_>>()
-                .join(".");
-            (ancestors, path)
+/// One pass over the file's outline: a bullet with its text is one unit, any
+/// other line outside code is a unit of its own. A unit's place — path and
+/// trail — is worked out only when it matched.
+fn search_file(config: &AgendaConfig, file: &str, needles: &[String], phrase: &str) -> Vec<Found> {
+    let Some(lines) = config.source.read_lines(file) else {
+        return Vec::new();
+    };
+    let outline = Arc::new(Outline::of(&lines));
+    let lines = Arc::new(lines);
+    let mut found = Vec::new();
+    let mut read_until = 0;
+
+    for i in 0..lines.len() {
+        if i < read_until || outline.code()[i] || lines[i].trim().is_empty() {
+            continue;
+        }
+        let unit = if outline.is_bullet(i) {
+            read_until = outline.text_end(i);
+            bullet_unit(&lines, &outline, i)
         } else {
-            (Vec::new(), String::new())
+            Unit {
+                line: i,
+                text: without_id(lines[i].trim()),
+                first_line_units: usize::MAX,
+                bullet: false,
+            }
         };
-        self.found.push(Found {
+        let Some((hits, phrase_at)) = find_hits(&unit.text, needles, phrase) else {
+            continue;
+        };
+        found.push(Found {
             rank: rank_of(&unit, &hits, phrase_at),
-            file: self.file.to_string(),
-            lines: Arc::clone(&self.lines),
+            file: file.to_string(),
+            lines: Arc::clone(&lines),
+            outline: Arc::clone(&outline),
             line: unit.line,
-            ancestors,
-            path,
+            path: match unit.bullet {
+                true => outline.path(unit.line),
+                false => String::new(),
+            },
             text: unit.text,
             bullet: unit.bullet,
             hits,
         });
     }
+    found
 }
 
-/// One pass over the file, as `bullet.rs` walks it: a node's parent is the
-/// nearest earlier bullet with a smaller indent; a deeper non-bullet line right
-/// after a bullet is its continuation; any other line is a unit of its own.
-fn search_file(config: &AgendaConfig, file: &str, needles: &[String], phrase: &str) -> Vec<Found> {
-    let Some(lines) = config.source.read_lines(file) else {
-        return Vec::new();
-    };
-    let lines = Arc::new(lines);
-    let code = code_lines(&lines);
-    let mut search = FileSearch {
-        file,
-        lines: Arc::clone(&lines),
-        needles,
-        phrase,
-        found: Vec::new(),
-    };
-    let mut stack: Vec<Open> = Vec::new();
-    let mut roots = 0;
-    let mut reading: Option<Unit> = None;
-
-    for (i, line) in lines.iter().enumerate() {
-        if code[i] || line.trim().is_empty() {
-            if let Some(unit) = reading.take() {
-                search.settle(unit, &stack);
-            }
-            continue;
-        }
-        let indent = line::indent(line);
-
-        if !line::is_bullet(line) {
-            if let Some(unit) = reading.as_mut()
-                && unit.bullet
-                && indent > unit.indent
-            {
-                unit.text.push('\n');
-                unit.text.push_str(&without_id(line.trim()));
-                continue;
-            }
-            if let Some(unit) = reading.take() {
-                search.settle(unit, &stack);
-            }
-            reading = Some(Unit {
-                line: i,
-                indent,
-                first_line_units: usize::MAX,
-                text: without_id(line.trim()),
-                bullet: false,
-            });
-            continue;
-        }
-
-        if let Some(unit) = reading.take() {
-            search.settle(unit, &stack);
-        }
-        while stack.last().is_some_and(|open| open.indent >= indent) {
-            stack.pop();
-        }
-        let step = match stack.last_mut() {
-            Some(parent) => {
-                parent.children += 1;
-                parent.children - 1
-            }
-            None => {
-                roots += 1;
-                roots - 1
-            }
-        };
-        stack.push(Open {
-            indent,
-            line: i,
-            step,
-            children: 0,
-        });
-        let text = without_id(&line::bullet_text(line));
-        reading = Some(Unit {
-            line: i,
-            indent,
-            first_line_units: text.encode_utf16().count(),
-            text,
-            bullet: true,
-        });
-    }
-    if let Some(unit) = reading.take() {
-        search.settle(unit, &stack);
-    }
-    search.found
+/// The bullets above the one at `index`, outermost first.
+pub(crate) fn trail_of(outline: &Outline, lines: &[String], index: usize) -> Vec<TrailStep> {
+    let mut trail: Vec<TrailStep> = outline
+        .ancestors(index)
+        .map(|at| TrailStep {
+            text: without_id(&line::bullet_text(&lines[at])),
+            uid: line::uid(&lines[at]).map(String::from),
+            path: outline.path(at),
+        })
+        .collect();
+    trail.reverse();
+    trail
 }
 
 pub(crate) fn without_id(text: &str) -> String {
@@ -466,15 +405,10 @@ fn to_match(config: &AgendaConfig, found: Found) -> BulletMatch {
     } else {
         (None, None)
     };
-    let trail = found
-        .ancestors
-        .iter()
-        .map(|&index| TrailStep {
-            text: without_id(&line::bullet_text(&lines[index])),
-            uid: line::uid(&lines[index]).map(String::from),
-            path: bullet_path(&lines, index),
-        })
-        .collect();
+    let trail = match found.bullet {
+        true => trail_of(&found.outline, lines, found.line),
+        false => Vec::new(),
+    };
 
     BulletMatch {
         address,

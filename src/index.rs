@@ -9,6 +9,7 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::line;
+use crate::outline::Outline;
 use crate::task::has_state;
 
 #[derive(Debug, Default, PartialEq)]
@@ -245,12 +246,13 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
         return Err(format!("No bullet at {}:{}", filename, index + 1));
     }
 
-    let Some(index) = crate::bullet::walk_path(&lines, start, &target.path) else {
+    let outline = Outline::of(&lines);
+    let Some(index) = outline.walk(start, &target.path) else {
         return Err(format!("No bullet at that path in {}", filename));
     };
     let address = format!("{}:{}", filename, index + 1);
     let line = &lines[index];
-    if code_lines(&lines)[index] || !line::is_bullet(line) {
+    if !outline.is_bullet(index) {
         return Err(format!("No bullet at {}", address));
     }
 
