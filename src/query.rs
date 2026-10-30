@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::config::AgendaConfig;
 use crate::grep::{pattern_get, pattern_get_include, pattern_get_property, pattern_get_tags};
-use crate::repository::task_address_by_uid;
+use crate::index::task_wearing;
 use crate::task::{Task, task_filename_get, task_get_direct_children};
 use serde::Serialize;
 
@@ -430,7 +430,7 @@ impl QueryContext {
                 if self.children.contains_key(uid) {
                     return;
                 }
-                let addresses = task_address_by_uid(config, uid)
+                let addresses = task_wearing(config, uid)
                     .map(|address| task_get_direct_children(config, &address))
                     .unwrap_or_default()
                     .into_iter()

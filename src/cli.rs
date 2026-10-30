@@ -10,12 +10,13 @@ use crate::files::{
     file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
     file_content_set, file_content_swap, files_list,
 };
+use crate::index::task_wearing;
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
 use crate::query::{
     GrepStrategy, QueryContext, analyze_query, filter_tasks_in, parse_query, strategy_regex,
 };
-use crate::repository::{MarkdownTaskRepository, task_address_by_uid};
+use crate::repository::MarkdownTaskRepository;
 use crate::search::search_text;
 use crate::source::VaultSource;
 use crate::task::task_capture;
@@ -593,7 +594,7 @@ fn index_target(
 }
 
 fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
-    let task = task_address_by_uid(config, wanted).map(|address| task_get_by_id(config, &address));
+    let task = task_wearing(config, wanted).map(|address| task_get_by_id(config, &address));
     json!({ "task": task })
 }
 
@@ -707,7 +708,7 @@ fn target_address(
             Err(json!({"code": 400, "error": "An address and --uid both name a task; give one"}))
         }
         (Some(id), None) => Ok(id.to_string()),
-        (None, Some(uid)) => match task_address_by_uid(config, uid) {
+        (None, Some(uid)) => match task_wearing(config, uid) {
             Some(address) => Ok(address),
             None => Err(
                 json!({"code": 404, "error": format!("No task with id {}; nothing was written", uid)}),
@@ -813,7 +814,7 @@ fn handle_capture(
     // *current* address, and that is the only thing the write below can use.
     let resolved = match target_uid {
         None => None,
-        Some(uid) => match crate::bullet::bullet_line_by_uid(config, uid) {
+        Some(uid) => match crate::index::bullet_wearing(config, uid) {
             Some((filename, index)) => Some(format!("{}:{}", filename, index + 1)),
             None => return json!({"code": 400, "error": format!("No bullet wears @id({})", uid)}),
         },

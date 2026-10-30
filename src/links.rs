@@ -7,10 +7,11 @@
 //! ending in that name. A portal (`![[id:7]]`) names a bullet, not a file, so
 //! anything with a scheme — `https:`, `mailto:`, `id:` — is not a link here.
 
-use crate::bullet::{BulletRef, bullet_line_by_uid, resolve as bullet_at};
+use crate::bullet::{BulletRef, resolve as bullet_at};
 use crate::bullet_search::{TrailStep, trail_of, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
+use crate::index::bullet_wearing;
 use crate::line::{self, Target, WrittenLink, prose, tag_ranges};
 use crate::outline::Outline;
 use crate::search::{TextMatch, search_bullet_links};
@@ -175,7 +176,7 @@ pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
 pub fn bullet_backlinks(config: &AgendaConfig, uid: &str) -> Vec<Backlink> {
     let needle = format!("[[id:{uid}]]");
     let portal = format!("!{needle}");
-    let source = bullet_line_by_uid(config, uid).and_then(|(file, index)| {
+    let source = bullet_wearing(config, uid).and_then(|(file, index)| {
         let lines = config.source.read_lines(&file)?;
         Some((file, index..Outline::of(&lines).end(index)))
     });

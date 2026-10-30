@@ -5,6 +5,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
+
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
@@ -138,25 +140,89 @@ impl IdSequence {
     }
 }
 
-/// Plain bullets too (a portal source): an id the pass did not count is one it
-/// would hand out twice.
-fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
-    let mut taken = HashSet::new();
-    for filename in config.source.list_files() {
-        let Some(lines) = config.source.read_lines(&filename) else {
-            continue;
-        };
-        let code = code_lines(&lines);
-        for (line, is_code) in lines.iter().zip(code) {
-            if is_code || !line::is_bullet(line) {
-                continue;
-            }
-            if let Some(uid) = line::uid(line).map(String::from) {
-                taken.insert(uid);
-            }
-        }
+/// A bullet wearing an `@id(...)`: where it is now, and whether it is a task.
+pub struct Wearer {
+    pub file: String,
+    /// 0-based.
+    pub index: usize,
+    pub uid: String,
+    pub task: bool,
+}
+
+/// The bullets in `file` wearing an id whose line spells `spelled`, top to
+/// bottom. A line that does not spell it is never parsed, and a file with no
+/// such line has no outline built — which is what makes a lookup by id cheap.
+fn wearers_in(config: &AgendaConfig, file: &str, spelled: &str) -> Vec<Wearer> {
+    let Some(lines) = config.source.read_lines(file) else {
+        return Vec::new();
+    };
+    let candidates: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].contains(spelled))
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
     }
-    taken
+    let outline = Outline::of(&lines);
+    candidates
+        .into_iter()
+        .filter(|&i| outline.is_bullet(i))
+        .filter_map(|i| {
+            let uid = line::uid(&lines[i])?.to_string();
+            Some(Wearer {
+                file: file.to_string(),
+                index: i,
+                uid,
+                task: has_state(config, &lines[i]),
+            })
+        })
+        .collect()
+}
+
+/// Where the bullet wearing `uid` is now: the first, in vault order (files
+/// sorted, lines top to bottom), that `accepts` lets through — so two bullets
+/// sharing an id until the next index pass answer the same one every time.
+/// The one way in for "where is this id now"; files are read in parallel.
+fn first_wearer(
+    config: &AgendaConfig,
+    uid: &str,
+    accepts: impl Fn(&Wearer) -> bool + Sync,
+) -> Option<Wearer> {
+    let spelled = format!("@{}({})", line::ID_PROPERTY, uid);
+    config
+        .source
+        .list_files()
+        .par_iter()
+        .find_map_first(|file| {
+            wearers_in(config, file, &spelled)
+                .into_iter()
+                .find(|wearer| wearer.uid == uid && accepts(wearer))
+        })
+}
+
+/// The file and 0-based line of the bullet wearing `uid`, task or not.
+pub fn bullet_wearing(config: &AgendaConfig, uid: &str) -> Option<(String, usize)> {
+    first_wearer(config, uid, |_| true).map(|wearer| (wearer.file, wearer.index))
+}
+
+/// The `path:line` address of the task wearing `uid`.
+pub fn task_wearing(config: &AgendaConfig, uid: &str) -> Option<String> {
+    first_wearer(config, uid, |wearer| wearer.task)
+        .map(|wearer| format!("{}:{}", wearer.file, wearer.index + 1))
+}
+
+/// Plain bullets too (a portal source): an id the pass did not count is one it
+/// would hand out twice. Every id is read on every call — no cache — so a
+/// hand-typed one is seen.
+fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
+    let spelled = format!("@{}(", line::ID_PROPERTY);
+    config
+        .source
+        .list_files()
+        .par_iter()
+        .map(|file| wearers_in(config, file, &spelled))
+        .flatten_iter()
+        .map(|wearer| wearer.uid)
+        .collect()
 }
 
 /// `None` for a vault with no ids (D2): a capture must not start writing ids
@@ -226,7 +292,7 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
                 .ok_or_else(|| format!("No bullet at {}", address))?;
             (filename, Some(index))
         }
-        IndexRoot::Uid(uid) => crate::bullet::bullet_line_by_uid(config, uid)
+        IndexRoot::Uid(uid) => bullet_wearing(config, uid)
             .map(|(filename, index)| (filename, Some(index)))
             .ok_or_else(|| format!("No bullet with id {}", uid))?,
         IndexRoot::File(filename) => {

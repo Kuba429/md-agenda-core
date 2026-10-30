@@ -5412,3 +5412,23 @@ mod one_outline_rule {
         );
     }
 }
+
+#[cfg(test)]
+mod uid_lookup {
+    use super::scenarios::*;
+    use crate::config::AgendaConfig;
+    use crate::index::{bullet_wearing, task_wearing};
+
+    #[test]
+    fn one_way_in_answers_where_an_id_is_now() {
+        let config = AgendaConfig::new(vault_path("uid-lookup"));
+
+        assert_eq!(bullet_wearing(&config, "5"), Some(("a.md".to_string(), 6)));
+        assert_eq!(task_wearing(&config, "5").as_deref(), Some("b.md:1"));
+        assert_eq!(task_wearing(&config, "6").as_deref(), Some("b.md:2"));
+        assert_eq!(bullet_wearing(&config, "6"), Some(("b.md".to_string(), 1)));
+        assert_eq!(task_wearing(&config, "7").as_deref(), Some("b.md:3"));
+        assert_eq!(bullet_wearing(&config, "9"), None);
+        assert_eq!(task_wearing(&config, "9"), None);
+    }
+}

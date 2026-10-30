@@ -17,6 +17,7 @@ use serde::Serialize;
 use crate::config::AgendaConfig;
 use crate::files::resolve_vault_path;
 use crate::fs_utils::lines_content;
+use crate::index::bullet_wearing;
 use crate::line;
 use crate::outline::Outline;
 use crate::task::{Task, child_indent, dedent_lines, has_state, task_get_by_id};
@@ -116,7 +117,7 @@ pub fn bullet_by_address(config: &AgendaConfig, address: &str) -> Result<BulletR
 /// The bullet wearing `uid`, wherever it has moved to — or `None`. A source
 /// that no longer exists is an *answer*: a portal draws it as removed.
 pub fn bullet_by_uid(config: &AgendaConfig, uid: &str) -> Option<BulletRef> {
-    let (filename, index) = bullet_line_by_uid(config, uid)?;
+    let (filename, index) = bullet_wearing(config, uid)?;
     let lines = config.source.read_lines(&filename)?;
     Some(resolve(
         config,
@@ -125,27 +126,6 @@ pub fn bullet_by_uid(config: &AgendaConfig, uid: &str) -> Option<BulletRef> {
         &Outline::of(&lines),
         index,
     ))
-}
-
-/// The file and 0-based line of the bullet wearing `uid`, anywhere in the
-/// vault. Files are visited in sorted order and lines top to bottom, so two
-/// bullets sharing an id (a copied line, until the next index pass) answer the
-/// same one every time.
-pub fn bullet_line_by_uid(config: &AgendaConfig, uid: &str) -> Option<(String, usize)> {
-    for filename in config.source.list_files() {
-        let Some(lines) = config.source.read_lines(&filename) else {
-            continue;
-        };
-        let outline = Outline::of(&lines);
-        let worn_at = lines
-            .iter()
-            .enumerate()
-            .position(|(i, text)| outline.is_bullet(i) && line::uid(text) == Some(uid));
-        if let Some(index) = worn_at {
-            return Some((filename, index));
-        }
-    }
-    None
 }
 
 /// Follows `path` (child indexes) from `start` — a line index, or `None` for the
@@ -188,7 +168,7 @@ pub fn bullet_set(
         return Err("the vault cannot be written to".to_string());
     }
     let (filename, index) =
-        bullet_line_by_uid(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
+        bullet_wearing(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
     let Some(mut lines) = config.source.read_lines(&filename) else {
         return Err(format!("No such file: {}", filename));
     };
@@ -261,7 +241,7 @@ pub fn bullet_add(
 ) -> Result<BulletRef, String> {
     let text = addable_text(config, text)?;
     let (filename, index) =
-        bullet_line_by_uid(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
+        bullet_wearing(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
     let Some(lines) = config.source.read_lines(&filename) else {
         return Err(format!("No such file: {}", filename));
     };
