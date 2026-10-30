@@ -1956,7 +1956,7 @@ mod input_source {
 
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].id, "a.md:1");
-        assert!(crate::task::task_get_flat(&config, "b.md:1").is_none());
+        assert!(crate::task::task_at(&config, "b.md:1").is_none());
     }
 }
 

@@ -1,7 +1,8 @@
 use crate::config::AgendaConfig;
 use crate::grep::{TaskAddress, tasks_grep};
+use crate::outline::Outline;
 use crate::query::GrepStrategy;
-use crate::task::{Task, compute_parent, parse_task_body, task_get_from_lines};
+use crate::task::{Task, body_in, parent_task_line, task_get_from_lines};
 use indexmap::IndexMap;
 use rayon::prelude::*;
 
@@ -61,15 +62,18 @@ impl MarkdownTaskRepository {
                 let mut line_numbers = lines_matched.clone();
                 line_numbers.sort_unstable();
                 line_numbers.dedup();
+                let outline = Outline::of(&lines);
 
                 line_numbers
                     .iter()
                     .filter_map(|line_nr| {
                         let id = format!("{}:{}", filename, line_nr);
                         let mut task = task_get_from_lines(&self.config, &id, &lines)?;
-                        task.parent = compute_parent(&self.config, &id, &lines);
+                        let index = line_nr - 1;
+                        task.parent = parent_task_line(&self.config, &outline, &lines, index)
+                            .map(|parent| format!("{}:{}", filename, parent + 1));
                         if include_body {
-                            task.body = parse_task_body(&id, &lines);
+                            task.body = body_in(&outline, &lines, index);
                         }
                         Some(task)
                     })

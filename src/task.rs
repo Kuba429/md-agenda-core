@@ -129,12 +129,83 @@ pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
     Some(resolve_task_tree(config, address))
 }
 
-pub fn task_get_flat(config: &AgendaConfig, task_id: &str) -> Option<Task> {
-    let file = TaskFileRef::load(config, task_id).ok()?;
-    let mut task = Task::from_string(config, file.task_line(), task_id);
-    task.body = parse_task_body(task_id, &file.lines);
-    task.parent = compute_parent(config, task_id, &file.lines);
-    Some(task)
+/// One file's lines with its outline, read once and asked many times — what
+/// resolving trees reads instead of a file per node.
+struct OutlinedFile {
+    filename: String,
+    lines: Vec<String>,
+    outline: Outline,
+}
+
+impl OutlinedFile {
+    fn read(config: &AgendaConfig, filename: &str) -> Option<OutlinedFile> {
+        let lines = config.source.read_lines(filename)?;
+        Some(OutlinedFile {
+            filename: filename.to_string(),
+            outline: Outline::of(&lines),
+            lines,
+        })
+    }
+
+    /// The 0-based line a `path:line` address names, when the file has it.
+    fn index_of(&self, task_id: &str) -> Option<usize> {
+        task_line_get(task_id)
+            .checked_sub(1)
+            .filter(|&index| index < self.lines.len())
+    }
+
+    fn address(&self, index: usize) -> String {
+        format!("{}:{}", self.filename, index + 1)
+    }
+
+    /// The task on line `index` with its body and parent, no children.
+    fn task(&self, config: &AgendaConfig, index: usize) -> Task {
+        let mut task = Task::from_string(config, &self.lines[index], &self.address(index));
+        task.body = body_in(&self.outline, &self.lines, index);
+        task.parent = parent_task_line(config, &self.outline, &self.lines, index)
+            .map(|parent| self.address(parent));
+        task
+    }
+
+    /// The task on line `index` with its whole subtree.
+    fn tree(&self, config: &AgendaConfig, index: usize) -> Task {
+        let mut task = self.task(config, index);
+        task.children = child_task_lines(config, &self.outline, &self.lines, index)
+            .into_iter()
+            .map(|child| self.tree(config, child))
+            .collect();
+        task
+    }
+
+    fn has_matched_ancestor(&self, index: usize, matched: &HashSet<&str>) -> bool {
+        self.outline
+            .ancestors(index)
+            .any(|at| matched.contains(self.address(at).as_str()))
+    }
+}
+
+/// The files one answer has read, each read once.
+struct OutlinedFiles<'a> {
+    config: &'a AgendaConfig,
+    read: HashMap<String, Option<OutlinedFile>>,
+}
+
+impl<'a> OutlinedFiles<'a> {
+    fn new(config: &'a AgendaConfig) -> Self {
+        OutlinedFiles {
+            config,
+            read: HashMap::new(),
+        }
+    }
+
+    fn of(&mut self, task_id: &str) -> Option<&OutlinedFile> {
+        let filename = task_filename_get(task_id);
+        let config = self.config;
+        self.read
+            .entry(filename)
+            .or_insert_with_key(|filename| OutlinedFile::read(config, filename))
+            .as_ref()
+    }
 }
 
 pub fn compute_parent(
@@ -182,7 +253,7 @@ pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
 
 /// The subtree under line `index`, dedented: `Outline::end` is the one
 /// definition of where it stops, read by this and by the `--body` write alike.
-fn body_in(outline: &Outline, lines: &[String], index: usize) -> String {
+pub(crate) fn body_in(outline: &Outline, lines: &[String], index: usize) -> String {
     let end = outline.end(index);
     dedent_lines(&lines[index + 1..end], &outline.code()[index + 1..end])
 }
@@ -215,25 +286,14 @@ pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
 }
 
 pub fn resolve_task_tree(config: &AgendaConfig, task_id: &str) -> Task {
-    let Ok(file) = TaskFileRef::load(config, task_id) else {
-        return Task::from_string(config, "", task_id);
-    };
-
-    let mut task = Task::from_string(config, file.task_line(), task_id);
-    task.body = parse_task_body(task_id, &file.lines);
-    task.parent = compute_parent(config, task_id, &file.lines);
-
-    task.children = scan_direct_child_lines(config, &file.lines, file.line_nr)
-        .into_iter()
-        .map(|line_idx| {
-            let child_id = format!("{}:{}", file.filename, line_idx + 1);
-            let mut child = resolve_task_tree(config, &child_id);
-            child.parent = Some(task.id.clone());
-            child
-        })
-        .collect();
-
-    task
+    let file = OutlinedFile::read(config, &task_filename_get(task_id));
+    match file
+        .as_ref()
+        .and_then(|file| Some((file, file.index_of(task_id)?)))
+    {
+        Some((file, index)) => file.tree(config, index),
+        None => Task::from_string(config, "", task_id),
+    }
 }
 
 pub fn task_get_direct_children(config: &AgendaConfig, parent_id: &str) -> Vec<Task> {
@@ -252,30 +312,24 @@ pub fn task_get_direct_children(config: &AgendaConfig, parent_id: &str) -> Vec<T
         .collect()
 }
 
-/// Expands each task into its full subtree and drops tasks that already appear
-/// as a descendant of another matched task, leaving a forest of unique roots.
+/// Expands each task into its full subtree, leaving a forest of unique roots: a
+/// task under another matched task is in that one's subtree already, so it is
+/// skipped before any tree is built. Each file is read once.
 pub fn tasks_resolve_trees(config: &AgendaConfig, tasks: Vec<Task>) -> Vec<Task> {
-    let trees: Vec<Task> = tasks
-        .iter()
-        .map(|task| resolve_task_tree(config, &task.id))
-        .collect();
-
-    let mut non_roots: HashSet<String> = HashSet::new();
-    for tree in &trees {
-        collect_descendant_ids(tree, &mut non_roots);
+    let matched: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    let mut files = OutlinedFiles::new(config);
+    let mut roots = Vec::new();
+    for task in &tasks {
+        let found = files
+            .of(&task.id)
+            .and_then(|file| Some((file, file.index_of(&task.id)?)));
+        match found {
+            Some((file, index)) if file.has_matched_ancestor(index, &matched) => {}
+            Some((file, index)) => roots.push(file.tree(config, index)),
+            None => roots.push(Task::from_string(config, "", &task.id)),
+        }
     }
-
-    trees
-        .into_iter()
-        .filter(|t| !non_roots.contains(&t.id))
-        .collect()
-}
-
-fn collect_descendant_ids(task: &Task, ids: &mut HashSet<String>) {
-    for child in &task.children {
-        ids.insert(child.id.clone());
-        collect_descendant_ids(child, ids);
-    }
+    roots
 }
 
 /// Rebuilds the ancestor chain above the matched tasks: loads every missing
@@ -290,6 +344,7 @@ pub fn tasks_attach_ancestors(config: &AgendaConfig, tasks: Vec<Task>) -> Vec<Ta
         .collect();
     let matched: Vec<String> = by_id.keys().cloned().collect();
 
+    let mut files = OutlinedFiles::new(config);
     let mut first_seen: IndexSet<String> = IndexSet::new();
     for id in matched {
         let mut at = id;
@@ -298,7 +353,11 @@ pub fn tasks_attach_ancestors(config: &AgendaConfig, tasks: Vec<Task>) -> Vec<Ta
                 break;
             };
             if !by_id.contains_key(&parent_id) {
-                let Some(mut parent) = task_get_flat(config, &parent_id) else {
+                let loaded = files.of(&parent_id).and_then(|file| {
+                    let index = file.index_of(&parent_id)?;
+                    Some(file.task(config, index))
+                });
+                let Some(mut parent) = loaded else {
                     break;
                 };
                 parent._ancestor = true;
