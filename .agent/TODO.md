@@ -82,7 +82,7 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 ### Refactor and performance review — 2026-10-17
 
 **Not agreed yet** (the user, 2026-10-30): walk it through with context first, in groups.
-C9 and the batch A items landed (2026-10-30, merged in batch C); the rest waits on that walkthrough.
+C9 and the batch A items landed (2026-10-30, merged in batch C); **C10 is ready** (web Planned 39); the rest waits on that walkthrough.
 
 
 Three read-only reviews (task/grep/repository/search · cli/query/config/date · source/index/
@@ -272,4 +272,5 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
 | **C6** | **A mistyped flag answers `{"code":400,…}` on stdout, exit 0**, as `API.md` promises, instead of clap's exit 2 (2026-10-30). |
 | **C7** | **`file-get` decodes a non-UTF-8 file lossily**, as every other read does, and hashes what it answered (2026-10-30). |
 | **C8** | **`add` is removed**; `capture` covers it and no client calls it (2026-10-30). |
-| **C9** | **One outline rule**: a non-blank non-code line pops ancestors at its indent or deeper; any heading ends the outline; a `#tag` line is no heading (2026-10-30). |
+| **C9** | ~~**One outline rule**: a non-blank non-code line pops ancestors at its indent or deeper~~ closing part superseded by C10; **One outline rule**: a non-blank non-code line pops ancestors at its indent or deeper; any heading ends the outline; a `#tag` line is no heading (2026-10-30). |
+| **C10** | A line with no bullet marker under a bullet — prose, a heading at any indent, code — is that bullet's text whatever its indent; only a later bullet at the same or a smaller indent ends it. A file with such a line at column 0 is an invalid outline to the clients (D122), still read this way (2026-10-31). |
