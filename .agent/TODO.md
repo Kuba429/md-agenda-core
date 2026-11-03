@@ -23,6 +23,32 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ## Planned
 
+- #TODO the state is a keyword after the bullet marker: `* TODO title`, no hashtag @effort(high) @priority(B)
+    - Asked 2026-11-03. One cut across core, web and nvim — no dual reading, or a vault half
+      converted reads two ways. Rule: after indent and `-`/`*`/`+` and a space, the first word,
+      exactly a configured state, then a space or the line's end. Case-sensitive.
+    - **Converter**: `scripts/convert-state-keyword.py SRC OUT` copies the vault, rewrites only the
+      copy, and refuses to pass unless (1) the old installed core's `get` sees exactly the tasks the
+      script reads, (2) every task reads back unchanged in the new format, (3) every other line is
+      byte-identical. Clean on every `test-vault/` case. Run it before core changes, while the
+      installed binary still reads the old format. Covers `.agenda/templates` too.
+    - **Core**: `task.rs` — `state_tag`, `tags_populate`, `from_string` (title drops the keyword),
+      `line_with_state` (swap the keyword, or insert it after the marker), `task_line_render`.
+      `grep.rs` — the rg candidate pattern becomes `^\s*[-*+] (STATES)( |$)`; `line_has_any_state`
+      and the tag strategies' union (tag OR state) stop sharing one `#` pattern. `links.rs:427`
+      stops filtering states out of tags. `has_state` callers (`index`, `bullet`, `bullet_search`)
+      follow. Today `get` counts a non-bullet line (heading, prose) as a task and a state inside
+      inline code as one too (the prefilter never re-checks code spans) — both end with the cut.
+      58 `test-vault` files, unit tests in `task.rs`/`grep.rs`/`line.rs`, `API.md`, `README.md`.
+    - **Web**: `src/task/line.ts` (`stateLead`, `parseTaskLine`, `renderTaskLine`,
+      `lineWithoutState`, `stateTagOf`), `task/line-parts.ts`, `task/grammar.ts`,
+      `utils/inline-markdown.ts`, `utils/outline-diff.ts`, `utils/filter.ts`,
+      `utils/markdown-format.ts`, `outline/{editable-line,drop,bullet-link,crumb,body-actions,bullet-trail}.ts`,
+      `EditableBulletItem.vue`/`EditableBulletList.vue`; backend `index.ts:587` capture writes
+      `#TODO`; 21 test files.
+    - **Nvim**: `taskline.lua` (parse, state swap at :140, capture at :264), `view.lua:49`, syntax.
+    - Waiting on decisions S1–S3 (`web/frontend/.agent/TODO.md`, *Waiting on you*).
+
 - #TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
     - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
       `task_filename_get`/`task_line_get`. It is an *address*, not an identity: inserting a line
