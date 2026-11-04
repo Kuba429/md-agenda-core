@@ -37,7 +37,8 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
         - [x] core: `test-vault` fixtures converted by the converter, all checks passed; 547 tests
           green (`9c5d469d`)
         - [x] core: `API.md`, `README.md`, `AGENTS.md`, `.agent/GLOSSARY.md` (`bb91e3f9`)
-        - [ ] web (next): frontend parser and writers, backend capture, unit + component + e2e green
+        - [ ] web (next): frontend parser and writers, backend capture, unit + component + e2e green —
+          chunks W1–W3, N1 in `web/frontend/docs/handoff-2026-11-04-state-keyword.md`
         - [ ] nvim: `taskline.lua`, `view.lua`, syntax, README
         - [ ] ship: convert the real vault (the user runs it), merge into `vibe`, `cargo install`
     - Decided 2026-11-04: S1 a non-bullet task (heading, prose) is bulletized, `## #TODO H` as
