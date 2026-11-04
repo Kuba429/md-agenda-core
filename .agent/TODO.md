@@ -23,7 +23,23 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ## Planned
 
-- #TODO the state is a keyword after the bullet marker: `* TODO title`, no hashtag @effort(high) @priority(B)
+- #IN_PROGRESS the state is a keyword after the bullet marker: `* TODO title`, no hashtag @effort(high) @priority(B)
+    - **Branch `state-keyword`** (off `vibe`, pushed to `origin` and `cloud`). Built there, merged
+      into `vibe` only when the user says ship; until then `vibe` keeps the hashtag format and
+      this checklist is updated on `vibe` after each step, so the state of the work reads here.
+      Resume: `git switch state-keyword && git merge vibe`.
+    - Progress:
+        - [x] converter, on `vibe` (it must run while the installed core still reads hashtags)
+        - [ ] core: parser, writers, grep pattern, unit tests
+        - [ ] core: `test-vault` fixtures converted (the converter itself does it), integration tests green
+        - [ ] core: `API.md`, `README.md`, `.agent/GLOSSARY.md`
+        - [ ] web: frontend parser and writers, backend capture, unit + component + e2e green
+        - [ ] nvim: `taskline.lua`, `view.lua`, syntax, README
+        - [ ] ship: convert the real vault (the user runs it), merge into `vibe`, `cargo install`
+    - Decided 2026-11-04: S1 a non-bullet task (heading, prose) is bulletized, `## #TODO H` as
+      `- TODO H`, the heading level dropped; S2 a plain bullet opening with a state word is
+      escaped, `* \TODO list`; S3 a second state hashtag stays an ordinary tag. Tasks in a table
+      row or blockquote are reported by the converter for the user, never rewritten.
     - Asked 2026-11-03. One cut across core, web and nvim — no dual reading, or a vault half
       converted reads two ways. Rule: after indent and `-`/`*`/`+` and a space, the first word,
       exactly a configured state, then a space or the line's end. Case-sensitive.
@@ -47,7 +63,6 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
       `EditableBulletItem.vue`/`EditableBulletList.vue`; backend `index.ts:587` capture writes
       `#TODO`; 21 test files.
     - **Nvim**: `taskline.lua` (parse, state swap at :140, capture at :264), `view.lua:49`, syntax.
-    - Waiting on decisions S1–S3 (`web/frontend/.agent/TODO.md`, *Waiting on you*).
 
 - #TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
     - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
