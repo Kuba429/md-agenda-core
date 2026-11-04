@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert a vault from `* #TODO title` to `* TODO title`.
+r"""Convert a vault from `* #TODO title` to `* TODO title`.
 
 Never edits the source vault: it is copied to OUT and only the copy is
 rewritten. Then three checks must pass, or OUT is left for inspection and the
@@ -12,9 +12,11 @@ exit status is non-zero:
   3. Every line of OUT that is not a converted task is byte-identical to SRC,
      and no line of OUT is a task the old vault did not have.
 
-Lines the new format cannot carry without a decision are reported, never
-guessed at: tasks that are not bullets (headings, prose) and plain bullets
-that already open with a state word (they would turn into tasks).
+Decided 2026-11-03: a task that is not a bullet (a heading, a prose line)
+becomes one, `## #TODO Heading` as `- TODO Heading`; a plain bullet already
+opening with a state word is escaped, `* \TODO list`, so it stays prose; a
+second state hashtag stays an ordinary tag. What still needs a person — a task
+in a table row or a blockquote, which a bullet would break — is reported.
 
     convert-state-keyword.py SRC OUT [--states TODO,DONE,...] [--no-core-check]
 """
@@ -171,12 +173,25 @@ def new_task(line, states):
     return Task(word, found, props, annotations_removed(line[keyword_end:]).strip())
 
 
+def bulletized(line):
+    """A heading or prose line as a bullet at its own indent: the heading marker goes."""
+    indent = line[: len(line) - len(line.lstrip())]
+    text = re.sub(r"^#{1,6}[ \t]+", "", line.lstrip()) if HEADING_RE.match(line) else line.lstrip()
+    return f"{indent}- {text}"
+
+
 def converted(line, states):
+    line = line if BULLET_RE.match(line) else bulletized(line)
     bullet = BULLET_RE.match(line)
     state_tag = next(((s, e, name) for s, e, name in tags(line) if name in states))
     without = without_tokens(line, [state_tag[:2]])
     lead, rest = without[: bullet.end()], without[bullet.end() :].lstrip(" ")
     return f"{lead}{state_tag[2]} {rest}" if rest else f"{lead}{state_tag[2]}"
+
+
+def escaped(line):
+    bullet = BULLET_RE.match(line)
+    return f"{line[: bullet.end()]}\\{line[bullet.end() :]}"
 
 
 def markdown_files(root):
@@ -233,7 +248,7 @@ def main():
     states = read_states(src, args.states)
     shutil.copytree(src, out, symlinks=True)
 
-    old_tasks, problems, changed = {}, [], 0
+    old_tasks, problems, notes, changed, escapes, bulletizations = {}, [], [], 0, set(), []
     for path in markdown_files(src):
         rel = path.relative_to(src).as_posix()
         text = path.read_text(encoding="utf-8")
@@ -247,12 +262,16 @@ def main():
             task = old_task(line, states)
             if task is None:
                 if new_task(line, states):
-                    problems.append(f"{address}: plain bullet opens with a state word, would become a task: {line.strip()}")
+                    new_lines[i] = escaped(line)
+                    escapes.add(address)
+                    changed += 1
                 continue
             old_tasks[address] = task
             if not BULLET_RE.match(line):
-                problems.append(f"{address}: task is not a bullet, the new format cannot carry it: {line.strip()}")
-                continue
+                if line.lstrip()[:1] in ("|", ">"):
+                    problems.append(f"{address}: task in a table or blockquote, a bullet would break it: {line.strip()}")
+                    continue
+                bulletizations.append(f"{address}: {line.strip()}")
             new_lines[i] = converted(line, states)
             changed += new_lines[i] != line
         if new_lines != lines:
@@ -270,7 +289,7 @@ def main():
             [f for f in failures if state_in_code_span(src, f, states)],
         )
         for found in code_span:
-            problems.append(f"{found.split(': ')[-1]}: core reads a state inside `inline code` as a task; it stays prose")
+            notes.append(f"{found.split(': ')[-1]}: old core misreads a state inside `inline code` as a task; it is prose")
         for address in sorted(visible - from_core):
             failures.append(f"check 1: the script sees a task core does not: {address}")
 
@@ -286,13 +305,17 @@ def main():
             address = f"{rel}:{i + 1}"
             old = old_tasks.get(address)
             new = None if code[i] else new_task(now, states)
+            if address in escapes:
+                if new is not None:
+                    failures.append(f"check 3: escaped bullet still reads as a task: {address}")
+                continue
             if old is None:
                 if was != now:
                     failures.append(f"check 3: non-task line changed: {address}")
                 elif new is not None and not any(address in p for p in problems):
                     failures.append(f"check 3: new task appeared: {address}")
                 continue
-            if not BULLET_RE.match(was):
+            if was == now and not BULLET_RE.match(was):
                 continue
             if new is None:
                 failures.append(f"check 2: task lost: {address}: {was.strip()!r} -> {now.strip()!r}")
@@ -300,6 +323,12 @@ def main():
                 failures.append(f"check 2: task changed: {address}: {old.comparable()} -> {new.comparable()}")
 
     print(f"{len(old_tasks)} tasks, {changed} lines rewritten, into {out}")
+    for line in sorted(escapes):
+        print(f"escaped: {line}")
+    for line in bulletizations:
+        print(f"bulletized: {line}")
+    for line in notes:
+        print(f"note: {line}")
     for line in problems:
         print(f"decide: {line}")
     for line in failures:
