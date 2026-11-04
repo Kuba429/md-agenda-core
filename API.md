@@ -37,13 +37,13 @@ answers the task it just made — and the answer is the command's usual answer
 plus `files`: every file it changed, as it was and as it would have been written.
 
 ```bash
-agenda-core --overlay '{"notes.md":"- a #TODO @id(1)\n"}' --no-write change --uid 1 --state DONE
+agenda-core --overlay '{"notes.md":"- TODO a @id(1)\n"}' --no-write change --uid 1 --state DONE
 # {"code":200,"task":{…,"state":"DONE"},
-#  "files":{"notes.md":{"before":"- a #TODO @id(1)\n","beforeSha256":"…","after":"- a #DONE @id(1)\n"}}}
+#  "files":{"notes.md":{"before":"- TODO a @id(1)\n","beforeSha256":"…","after":"- DONE a @id(1)\n"}}}
 
 agenda-core --overlay '{}' --no-write capture --title "new" --target inbox.md
 # {"code":200,"taskId":"inbox.md:1","task":{…},
-#  "files":{"inbox.md":{"before":null,"beforeSha256":null,"after":"* #TODO new\n"}}}
+#  "files":{"inbox.md":{"before":null,"beforeSha256":null,"after":"* TODO new\n"}}}
 ```
 
 - `before` is the content the command started from — the overlay's when the
@@ -376,7 +376,7 @@ agenda-core set --id <ID> --line <LINE>
 ```
 
 ```bash
-agenda-core set --id "agenda.md:5" --line "- New content #TODO @scheduled(2024-01-15)"
+agenda-core set --id "agenda.md:5" --line "- TODO New content @scheduled(2024-01-15)"
 ```
 
 ### Field-based mode
@@ -388,9 +388,9 @@ agenda-core set --id <ID> [--title <TEXT>] [--state <STATE>] [--property <KEY=VA
 | Flag | Description |
 |------|-------------|
 | `--title <TEXT>` | Replace task title |
-| `--state <STATE>` | Replace state tag |
+| `--state <STATE>` | Replace the state word |
 | `--property <KEY=VALUE>` | Add/update property (merge with existing) |
-| `--tag <TAG>` | Replace all non-state tags |
+| `--tag <TAG>` | Replace all tags |
 | `--body <BODY>` | Replace body content (indented lines below the task) |
 | `--remove-tags` | Remove all tags from task |
 | `--remove-properties` | Remove all properties from task |
@@ -487,7 +487,7 @@ the default file.
 
 ```bash
 agenda-core index                          # {"code":200,"written":12,"reassigned":1,"tasks":40,"files":6}
-agenda-core index --task-id "notes.md:12"  # {"code":200,"uid":"7","written":true,"address":"notes.md:12","text":"Buy milk #TODO @id(7)"}
+agenda-core index --task-id "notes.md:12"  # {"code":200,"uid":"7","written":true,"address":"notes.md:12","text":"TODO Buy milk @id(7)"}
 agenda-core index --task-id "notes.md:12" --path 0.2   # the third child of the first child of that bullet
 agenda-core index --uid 7 --path 1                     # the second child of the bullet wearing @id(7)
 agenda-core index --file notes.md --path 3.1           # the second child of the file's fourth top-level bullet
@@ -533,7 +533,7 @@ agenda-core bullet --uid 7
 agenda-core bullet --address notes.md:12
 # {"code":200,"bullet":{"address":"notes.md:12","uid":"7","path":"3.1",
 #   "text":"first child @id(7)\ncontinuation line",
-#   "body":"- grandchild #TODO @id(t1)\n- second",
+#   "body":"- TODO grandchild @id(t1)\n- second",
 #   "task":null}}
 agenda-core bullet --uid nope               # {"code":200,"bullet":null}
 ```
@@ -618,7 +618,7 @@ literal it is looking for — what references this bullet, before it is deleted.
 agenda-core search-bullets --text "garden bed" [--limit 50]
 # {"code":200,"query":"garden bed","tooShort":false,"truncated":false,
 #  "matches":[{"address":"notes.md:3","file":"notes.md","path":"0.0.0","uid":"7",
-#    "text":"dig the garden bed before #TODO @due(2026-10-01)",
+#    "text":"TODO dig the garden bed before @due(2026-10-01)",
 #    "trail":[{"text":"# Projects","uid":null},{"text":"the slow **garden** plan","uid":"2"}],
 #    "task":{"id":"notes.md:3","state":"TODO"},
 #    "hits":[[8,14],[15,18]]}]}
@@ -768,8 +768,8 @@ agenda-core links
   portal names a bullet, not a file), a link out of the vault, a file linking to
   itself, and anything inside a fence or inline code. A pair is listed once
   however many times it is written.
-- **A note's `tags` are its tags, not its states** — `#TODO` is what a task is,
-  not what the note is about — and a link's `#heading` is an anchor, not a tag.
+- **A note's `tags` are its `#tags`** — a task's state is a word, not a tag, so it
+  is never among them — and a link's `#heading` is an anchor, not a tag.
 
 ## `backlinks` — Every bullet linking to a file, or to a bullet
 
@@ -777,7 +777,7 @@ agenda-core links
 agenda-core backlinks --path notes/target.md
 # {"code":200,"path":"notes/target.md","backlinks":[
 #   {"file":"index.md","address":"index.md:10","uid":null,"path":"0.0.0",
-#    "text":"see [[target]] soon #TODO","body":"- a child\n- another child",
+#    "text":"TODO see [[target]] soon","body":"- a child\n- another child",
 #    "task":{…},"trail":[{"text":"projects","uid":null,"path":"0"},{"text":"reading list","uid":null,"path":"0.0"}]}]}
 ```
 
@@ -794,7 +794,7 @@ here.
 ```bash
 agenda-core backlinks --uid 7
 # {"code":200,"uid":"7","backlinks":[
-#   {"file":"notes/other.md","address":"notes/other.md:2","path":"0.0","text":"read [[id:7]] later #TODO",
+#   {"file":"notes/other.md","address":"notes/other.md:2","path":"0.0","text":"TODO read [[id:7]] later",
 #    …,"trail":[{"text":"projects","uid":null,"path":"0"}],"portal":false},
 #   {"file":"notes/other.md","address":"notes/other.md:4","path":"0.1","text":"![[id:7]]",…,"portal":true}]}
 ```
@@ -925,7 +925,7 @@ Notes on the fields, each of which has caught a client out:
   A bullet's parent is the nearest bullet above it still open. A non-blank line
   outside fenced code closes every open line at its indent or deeper — a bullet
   or prose, `#tag` lines included. A heading (`#` to `######` and a space, at any
-  indent) closes them all, so `- A #TODO` / `## B` / `  - B #TODO` leaves `B`
+  indent) closes them all, so `- TODO A` / `## B` / `  - TODO B` leaves `B`
   with no parent. A subtree ends after its last line of content; blank lines
   after it are the file's, and a subtask is inserted before them. A bullet's
   `text` runs to its first child, across blank lines.
@@ -943,7 +943,7 @@ Task object (in list/filtered output — no children, no body):
 {
   "id": "agenda.md:5",
   "title": "Buy groceries",
-  "raw": "- Buy groceries #TODO @scheduled(2024-01-15) #bug",
+  "raw": "- TODO Buy groceries @scheduled(2024-01-15) #bug",
   "state": "TODO",
   "tags": ["bug"],
   "properties": {"scheduled": "2024-01-15"},
@@ -959,17 +959,17 @@ Task object (via `--task-id` — with full child tree and body):
 {
   "id": "agenda.md:5",
   "title": "Buy groceries",
-  "raw": "- Buy groceries #TODO @scheduled(2024-01-15) #bug",
+  "raw": "- TODO Buy groceries @scheduled(2024-01-15) #bug",
   "state": "TODO",
   "tags": ["bug"],
   "properties": {"scheduled": "2024-01-15"},
-  "body": "- Subtask #DONE\nSome note text",
+  "body": "- DONE Subtask\nSome note text",
   "parent": null,
   "children": [
     {
       "id": "agenda.md:6",
       "title": "Subtask",
-      "raw": "  - Subtask #DONE",
+      "raw": "  - DONE Subtask",
       "state": "DONE",
       "tags": [],
       "properties": {},

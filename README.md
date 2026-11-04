@@ -4,18 +4,20 @@ The parser, query engine and CLI behind [md-agenda](https://github.com/Kuba429/m
 A task is a bullet line in an ordinary markdown file:
 
 ```markdown
-- Buy groceries #TODO @scheduled(2026-08-16) @priority(A) #errand
+- TODO Buy groceries @scheduled(2026-08-16) @priority(A) #errand
   - the corner shop closes at 6      <- the body: notes and subtasks
 ```
 
-- **State** — one ALL-CAPS hashtag. The vocabulary is config, not a constant:
-  ask `agenda-core states` rather than copying a list. A bullet with only
-  non-state tags is not a task, and neither is a non-bullet line carrying one,
-  nor anything inside a fenced code block.
+- **State** — the first word after the bullet marker and its one space, written
+  exactly as the vocabulary has it (`* TODO title`). The vocabulary is config, not
+  a constant: ask `agenda-core states` rather than copying a list. A bullet whose
+  first word is anything else is not a task (`* \TODO list` is how one opens with a
+  state word and stays prose), and neither is a heading, a prose line, or anything
+  inside a fenced code block. A `#TODO` hashtag is an ordinary tag.
 - **Properties** — `@key(value)`. Typed pairs, which is what makes sorting, date
   grouping and comparison possible. A new queryable attribute should almost
   always be a property rather than a tag.
-- **Tags** — `#tag`. Free labels with no built-in meaning. A tag (a state too) starts the line or follows whitespace, and ends the line or meets whitespace or `.,;:!?)]`, so `x.org/#a` and `a#b` are text.
+- **Tags** — `#tag`. Free labels with no built-in meaning. A tag starts the line or follows whitespace, and ends the line or meets whitespace or `.,;:!?)]`, so `x.org/#a` and `a#b` are text.
 - **Body** — the lines indented beneath, which may themselves be tasks. A blank
   line inside a body is content; the body ends where the indentation does.
 - **Identity** — `@id(...)`, written by `agenda-core index` and lifted out of the

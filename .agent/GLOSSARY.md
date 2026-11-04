@@ -24,11 +24,11 @@ the rest of the line alone. Text in, text out: no config, no vault. The web's
 
 ## Task
 
-One bullet line with a state tag, parsed (`task.rs`, reading through `line.rs`): `title` (state, tags and properties lifted
+One bullet line opening with a state word, parsed (`task.rs`, reading through `line.rs`): `title` (state, tags and properties lifted
 out), `state`, `tags`, `raw` (the line verbatim), `body` (the lines nested under it), `id`
 (`"filename:line"`), `parent`/`children`, `properties` (insertion-ordered `IndexMap`, so order
-round-trips) and `uid` (only once indexed). A bullet with only non-state tags, or a non-bullet
-line with one, is not a task.
+round-trips) and `uid` (only once indexed). A bullet opening with any other word, a heading or a
+prose line is not a task.
 
 **Field names are the contract and no client typechecks them** — read the struct, never trust
 existing client code.
@@ -41,7 +41,9 @@ no client has to hide it. `get --uid` resolves one back. Every id in the API is 
 
 ## State
 
-A task's stage, one ALL-CAPS hashtag. The live set is `AgendaConfig::states` (with `done_states`);
+A task's stage: the first word after the bullet marker, `* TODO title` — a word, not a hashtag
+(until 2026-11 it was `#TODO` anywhere on the line; `scripts/convert-state-keyword.py` moves a
+vault across). A `#TODO` written as a hashtag is an ordinary tag. The live set is `AgendaConfig::states` (with `done_states`);
 `grep::TASK_STATES` is only the default `new()` seeds from. Ask `agenda-core states`.
 
 ## Tag vs Property
