@@ -1,5 +1,5 @@
 - projects
-  - read [[id:7]] later #TODO
+  - TODO read [[id:7]] later
     - a child that also says [[id:7]]
   - ![[id:7]]
 - the old way: see ![[id:7]] inline

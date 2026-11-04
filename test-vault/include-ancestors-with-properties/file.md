@@ -1,7 +1,7 @@
-* #TODO project @priority(high)
-  * #DONE task_a @doneAt(2026-06-10)
-  * #DONE task_b @doneAt(2026-06-10)
-* #DONE standalone @doneAt(2026-06-10)
+* TODO project @priority(high)
+  * DONE task_a @doneAt(2026-06-10)
+  * DONE task_b @doneAt(2026-06-10)
+* DONE standalone @doneAt(2026-06-10)
 
 # Test Case: include-ancestors with properties
 ### assumptions

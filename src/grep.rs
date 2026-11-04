@@ -8,7 +8,7 @@ use regex::Regex;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::split_lines_lossy;
-use crate::line::tag_ranges;
+use crate::line::{lead_word, tag_ranges};
 use crate::query::{GrepStrategy, strategy_regex};
 use crate::source::VaultSource;
 
@@ -55,8 +55,17 @@ fn tags_pattern<'a>(names: impl Iterator<Item = &'a String>) -> String {
     )
 }
 
+/// Matches a bullet whose first word is one of `states`: `* TODO title` (`line::lead_word`).
+fn states_pattern<'a>(states: impl Iterator<Item = &'a String>) -> String {
+    let names: Vec<String> = states.map(|name| regex::escape(name)).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(r"(?m:^)[^\S\n]*[-*+] (?:{})(?m:$|[^\S\n])", names.join("|"))
+}
+
 pub fn pattern_get(states: &[String], excluded: Option<&HashSet<String>>) -> String {
-    tags_pattern(
+    states_pattern(
         states
             .iter()
             .filter(|state| excluded.is_none_or(|ex| !ex.contains(*state))),
@@ -64,14 +73,12 @@ pub fn pattern_get(states: &[String], excluded: Option<&HashSet<String>>) -> Str
 }
 
 pub fn pattern_get_include(states: &[String], included: &HashSet<String>) -> String {
-    tags_pattern(states.iter().filter(|state| included.contains(*state)))
+    states_pattern(states.iter().filter(|state| included.contains(*state)))
 }
 
-/// Pattern matching any state tag OR any of the given tags. The candidate
-/// pattern for a tag-filtered grep, which has to reach lines whose tag and state
-/// are written in either order.
-pub fn pattern_get_tags(states: &[String], tags: &[String]) -> String {
-    tags_pattern(states.iter().chain(tags))
+/// Pattern matching any of the given tags; whether the line is a task is the line check's.
+pub fn pattern_get_tags(tags: &[String]) -> String {
+    tags_pattern(tags.iter())
 }
 
 /// Pattern matching a `@key(value)` annotation. `property` is either a bare
@@ -94,12 +101,11 @@ pub fn pattern_get_property(property: &str) -> String {
 enum LineCheck {
     /// The rg pattern alone is exact — keep every match.
     PatternOnly,
-    /// Keep only lines carrying a state tag (i.e. actual task lines).
+    /// Keep only lines carrying a state (i.e. actual task lines).
     /// Used when the pattern can also match non-task lines (properties, unions).
     TaskLine,
-    /// Keep only task lines carrying at least one of the tags. The pattern is a
-    /// union of states and tags, so it also matches a plain bullet wearing the
-    /// tag and a task that only has a state.
+    /// Keep only task lines carrying at least one of the tags. The pattern is the
+    /// tags alone, so it also matches a plain bullet wearing one.
     TaggedTaskLine { tags: Vec<String> },
 }
 
@@ -110,7 +116,7 @@ enum LineCheck {
 /// picking them separately is how they came to be picked in two different places.
 fn line_check_for(strategy: &GrepStrategy) -> LineCheck {
     match strategy {
-        // The pattern is state tags and nothing else, so every match is a task line.
+        // The pattern is state words after a marker, so every match is a task line.
         GrepStrategy::All
         | GrepStrategy::IncludeState { .. }
         | GrepStrategy::ExcludeState { .. } => LineCheck::PatternOnly,
@@ -132,9 +138,7 @@ fn line_tag_names(line: &str) -> Vec<&str> {
 }
 
 fn line_has_any_state(states: &[String], line: &str) -> bool {
-    line_tag_names(line)
-        .iter()
-        .any(|name| states.iter().any(|state| state == name))
+    lead_word(line).is_some_and(|word| states.iter().any(|state| state == word.name))
 }
 
 fn line_check_passes(check: &LineCheck, line: Option<&str>, states: &[String]) -> bool {
@@ -434,7 +438,7 @@ mod tests {
             .map(|i| {
                 (
                     format!("file{}.md", i),
-                    format!("# File {}\n\n- Task {} #TODO\n", i, i),
+                    format!("# File {}\n\n- TODO Task {}\n", i, i),
                 )
             })
             .collect();
@@ -455,7 +459,7 @@ mod tests {
     fn test_tasks_grep_property_finds_the_annotated_task() {
         let vault = Vault::new(
             "test_vault_prop",
-            &[("test.md", "# Test\n\n- Task #TODO @scheduled(2024-01-15)\n")],
+            &[("test.md", "# Test\n\n- TODO Task @scheduled(2024-01-15)\n")],
         );
 
         let strategy = GrepStrategy::Property {
@@ -474,20 +478,22 @@ mod tests {
 
         let pattern = pattern_get_include(&default_states(), &included);
         let regex = Regex::new(&pattern).unwrap();
-        assert!(regex.is_match("- a #TODO"));
-        assert!(regex.is_match("- a #IN_PROGRESS"));
-        assert!(!regex.is_match("- a #DONE"));
+        assert!(regex.is_match("- TODO a"));
+        assert!(regex.is_match("- IN_PROGRESS a"));
+        assert!(!regex.is_match("- DONE a"));
     }
 
     #[test]
-    fn a_state_pattern_skips_a_tag_glued_to_a_word() {
+    fn a_state_pattern_is_the_word_right_after_a_marker() {
         let regex = Regex::new(&pattern_get(&default_states(), None)).unwrap();
-        assert!(regex.is_match("#TODO at the start"));
-        assert!(regex.is_match("- end #DONE"));
-        assert!(regex.is_match("- pay #TODO, then"));
-        assert!(!regex.is_match("- x.org/#TODO"));
-        assert!(!regex.is_match("- glued#TODO"));
-        assert!(!regex.is_match("- #TODOLIST"));
+        assert!(regex.is_match("- DONE"));
+        assert!(regex.is_match("\t* TODO pay, then"));
+        assert!(regex.is_match("text\n  + NEXT\tlater"));
+        assert!(!regex.is_match("TODO not a bullet"));
+        assert!(!regex.is_match("- a #TODO"));
+        assert!(!regex.is_match("- TODOLIST"));
+        assert!(!regex.is_match("-  TODO two spaces"));
+        assert!(!regex.is_match("## TODO heading"));
     }
 
     #[test]
@@ -496,7 +502,7 @@ mod tests {
             "test_vault_include",
             &[(
                 "test.md",
-                "# Test\n\n- TODO task #TODO\n- IN_PROGRESS task #IN_PROGRESS\n- DONE task #DONE\n",
+                "# Test\n\n- TODO TODO task\n- IN_PROGRESS IN_PROGRESS task\n- DONE DONE task\n",
             )],
         );
 
@@ -514,10 +520,7 @@ mod tests {
     fn test_tasks_grep_excluded_state_is_not_read() {
         let vault = Vault::new(
             "test_vault_exclude",
-            &[(
-                "test.md",
-                "# Test\n\n- TODO task #TODO\n- DONE task #DONE\n",
-            )],
+            &[("test.md", "# Test\n\n- TODO TODO task\n- DONE DONE task\n")],
         );
 
         let strategy = GrepStrategy::ExcludeState {
@@ -539,7 +542,7 @@ mod tests {
             "test_vault_tag",
             &[(
                 "test.md",
-                "# Test\n\n* bullet with #foo but no state\n- bullet with #bug but no state\n- real task #TODO #bug\n- another task #IN_PROGRESS\n",
+                "# Test\n\n* bullet with #foo but no state\n- bullet with #bug but no state\n- TODO real task #bug\n- IN_PROGRESS another task\n",
             )],
         );
 
@@ -563,7 +566,7 @@ mod tests {
             "test_vault_tag_states",
             &[(
                 "test.md",
-                "# Test\n\n- Bug task #TODO #bug\n- Feature task #TODO #feature\n- Bug done #DONE #bug\n",
+                "# Test\n\n- TODO Bug task #bug\n- TODO Feature task #feature\n- DONE Bug done #bug\n",
             )],
         );
 
@@ -583,7 +586,7 @@ mod tests {
             "test_vault_prop_value",
             &[(
                 "test.md",
-                "# Test\n\n- Task A #TODO @scheduled(2024-01-01)\n- Task B #TODO @scheduled(2024-01-02)\n- Task C #TODO @scheduled(2024-01-01)\n",
+                "# Test\n\n- TODO Task A @scheduled(2024-01-01)\n- TODO Task B @scheduled(2024-01-02)\n- TODO Task C @scheduled(2024-01-01)\n",
             )],
         );
 
@@ -603,7 +606,7 @@ mod tests {
             "test_vault_prop_key",
             &[(
                 "test.md",
-                "# Test\n\n- High task #TODO @priority(high)\n- Low task #TODO @priority(low)\n- High again #TODO @priority(high)\n",
+                "# Test\n\n- TODO High task @priority(high)\n- TODO Low task @priority(low)\n- TODO High again @priority(high)\n",
             )],
         );
 
@@ -621,7 +624,7 @@ mod tests {
     /// one — flush left, indented, or with its fence opened on a bullet.
     #[test]
     fn test_tasks_grep_skips_task_lines_inside_code_blocks() {
-        let content = "- #TODO real\n  - ```md\n- #TODO example\n    - #DONE nested example\n    ```\n  - #TODO after\n";
+        let content = "- TODO real\n  - ```md\n- TODO example\n    - DONE nested example\n    ```\n  - TODO after\n";
         let vault = Vault::new("test_vault_code_block", &[("test.md", content)]);
 
         assert_eq!(
@@ -642,15 +645,14 @@ mod tests {
 
     /// The union pattern is several patterns joined, so it reaches lines that are
     /// not tasks at all — the `@priority(high)` written on a body line here. Those
-    /// are dropped; a task the pattern reached for another reason is not, because
-    /// narrowing on a guess is what loses tasks.
+    /// are dropped; a task neither pattern names is never reached.
     #[test]
     fn test_tasks_grep_union_keeps_only_task_lines() {
         let vault = Vault::new(
             "test_vault_union",
             &[(
                 "test.md",
-                "# Test\n\n- A task #TODO #urgent\n    plain body @priority(high)\n- Another #NEXT\n",
+                "# Test\n\n- TODO A task #urgent\n    plain body @priority(high)\n- NEXT Another\n",
             )],
         );
 
@@ -667,8 +669,8 @@ mod tests {
 
         assert_eq!(
             ids(&vault.config(), &strategy),
-            vec!["test.md:3".to_string(), "test.md:5".to_string()],
-            "the body line is dropped; the untagged task is not"
+            vec!["test.md:3".to_string()],
+            "the body line is dropped"
         );
     }
 }

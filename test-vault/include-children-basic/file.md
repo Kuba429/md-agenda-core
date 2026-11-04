@@ -1,7 +1,7 @@
-* #TODO parent
-  * #TODO child1
-  * #DONE child2
-* #TODO other
+* TODO parent
+  * TODO child1
+  * DONE child2
+* TODO other
 
 # Test Case: include-children basic
 ### assumptions

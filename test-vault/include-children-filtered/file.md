@@ -1,9 +1,9 @@
-* #TODO parent #bug
-  * #TODO child1
-  * #DONE child2
-* #TODO other #bug
-  * #TODO child3
-* #TODO unrelated
+* TODO parent #bug
+  * TODO child1
+  * DONE child2
+* TODO other #bug
+  * TODO child3
+* TODO unrelated
 
 # Test Case: include-children filtered
 ### assumptions

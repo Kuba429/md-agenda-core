@@ -1,4 +1,4 @@
-- kept on disk #TODO @id(k1)
-- dropped by the overlay #TODO @id(r1)
+- TODO kept on disk @id(k1)
+- TODO dropped by the overlay @id(r1)
 - a portal source @id(p1)
   - its child

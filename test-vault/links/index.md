@@ -9,7 +9,7 @@ it counts:
 [[wikilink]] [[folder/note|alias]] [[note#heading]] [label](relative/path.md)
 ```
 
-- a task linking out #TODO #project
+- TODO a task linking out #project
   - see [b](notes/b.md) and [[c]], again as [[notes/b|the b note]]
   - a web page [web](https://example.com) is not a note
   - [[Missing Note]] does not exist yet

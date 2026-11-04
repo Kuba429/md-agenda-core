@@ -1,14 +1,14 @@
-* #TODO plan the garden
-  * #TODO buy seeds
+* TODO plan the garden
+  * TODO buy seeds
 
-  * #TODO dig the beds
+  * TODO dig the beds
 
 
-  * #DONE fence the plot
-    * #TODO measure the fence
+  * DONE fence the plot
+    * TODO measure the fence
 
-    * #TODO buy posts
-* #TODO water the lawn
+    * TODO buy posts
+* TODO water the lawn
 
 # Test Case: children separated by blank lines
 ### assumptions

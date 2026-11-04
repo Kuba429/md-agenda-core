@@ -1,6 +1,6 @@
-* #TODO first task
+* TODO first task
     - a plain bullet under it
-* #TODO second task @id(s2)
+* TODO second task @id(s2)
     - its note
 
 # Test Case

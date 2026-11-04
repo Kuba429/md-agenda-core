@@ -1,32 +1,32 @@
-* #TODO fence variants
-  * #TODO tilde fence
+* TODO fence variants
+  * TODO tilde fence
     ~~~python
     def f():
 
         return "```"
     ~~~
-  * #TODO four backticks
+  * TODO four backticks
     ````md
     ```
     - #TODO inside a nested example
     ```
 
     ````
-  * #TODO tilde does not close backticks
+  * TODO tilde does not close backticks
     ```
     ~~~
     - #TODO still code
     ```
-  * #TODO uneven fences
+  * TODO uneven fences
       ```
   code with less indent than its fence
 - #DONE not a task because the fence is still open
 
          ```
-  * #TODO after uneven fences
-* #TODO unclosed fence owner
+  * TODO after uneven fences
+* TODO unclosed fence owner
   ```
-  * #TODO seen despite the unclosed fence
+  * TODO seen despite the unclosed fence
 
 # Test Case: fence variants
 ### assumptions

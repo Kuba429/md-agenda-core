@@ -1,7 +1,7 @@
-* #TODO parent
-  * #TODO child_a
-  * #TODO child_b
-* #TODO standalone
+* TODO parent
+  * TODO child_a
+  * TODO child_b
+* TODO standalone
 
 # Test Case: include-ancestors siblings
 ### assumptions

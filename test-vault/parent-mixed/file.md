@@ -1,10 +1,10 @@
-* #TODO parent
-  * #TODO child1
+* TODO parent
+  * TODO child1
   Some note text
   > A quote
-  * #DONE child2
+  * DONE child2
   - non-task bullet
-* #TODO other
+* TODO other
 
 # Test Case: parent with children mixed with non-task lines
 ### assumptions

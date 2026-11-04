@@ -2,7 +2,7 @@
 //!
 //! Code is not outline. A blank line in a snippet has no indentation, a pasted
 //! snippet can sit flush left under a deeply nested bullet, and its text can
-//! look like a heading (`# comment`) or a task (`- #TODO example`). Every scan
+//! look like a heading (`# comment`) or a task (`- TODO example`). Every scan
 //! that reads structure out of indentation has to step over these lines, or a
 //! code block ends its task's subtree early and hides every subtask below it.
 
@@ -143,7 +143,7 @@ mod tests {
     fn indentation_does_not_decide_where_a_block_ends() {
         assert_eq!(
             marked(
-                "        - ```\nflush left\n  - #TODO looks like a task\n# looks like a heading\n```\n- after"
+                "        - ```\nflush left\n  - TODO looks like a task\n# looks like a heading\n```\n- after"
             ),
             vec![false, true, true, true, true, false]
         );
@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn an_unclosed_fence_hides_nothing() {
         assert_eq!(
-            marked("- #TODO a\n  ```\n  - #TODO b\n  - #TODO c"),
+            marked("- TODO a\n  ```\n  - TODO b\n  - TODO c"),
             vec![false; 4]
         );
     }

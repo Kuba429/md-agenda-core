@@ -1,8 +1,8 @@
-* #TODO task with body
+* TODO task with body
     This is the existing body
     It has multiple lines
 
-* #TODO task without body
+* TODO task without body
 
 # Test case
 ## Set body on task

@@ -13,13 +13,14 @@ use std::collections::{HashMap, HashSet};
 
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
 
-/// The first tag `config.states` recognises; never "any uppercase tag", which
-/// made `#TODOLIST` a state.
-pub fn state_tag(config: &AgendaConfig, line: &str) -> Option<String> {
-    line::tags(line)
-        .into_iter()
-        .map(|tag| tag.name.to_string())
-        .find(|tag| config.is_valid_state(tag))
+/// The word right after the bullet marker, when `config.states` knows it: `* TODO title`.
+/// Only a bullet carries one; a `#TODO` anywhere on the line is an ordinary tag.
+fn written_state<'a>(config: &AgendaConfig, line: &'a str) -> Option<line::LeadWord<'a>> {
+    line::lead_word(line).filter(|word| config.is_valid_state(word.name))
+}
+
+pub fn state_of(config: &AgendaConfig, line: &str) -> Option<String> {
+    written_state(config, line).map(|word| word.name.to_string())
 }
 
 pub fn is_false(v: &bool) -> bool {
@@ -47,17 +48,11 @@ pub struct Task {
 
 impl Task {
     pub fn tags_populate(&mut self, config: &AgendaConfig) {
-        let mut state_taken = false;
-        for written in line::tags(&self.raw) {
-            let tag = written.name.to_string();
-            // The first recognised state wins; a second is an ordinary tag.
-            if !state_taken && config.is_valid_state(&tag) {
-                state_taken = true;
-                self.state = tag;
-            } else {
-                self.tags.push(tag);
-            }
-        }
+        self.state = state_of(config, &self.raw).unwrap_or_default();
+        self.tags = line::tags(&self.raw)
+            .into_iter()
+            .map(|written| written.name.to_string())
+            .collect();
 
         let mut props = IndexMap::new();
         for written in line::properties(&self.raw) {
@@ -68,11 +63,10 @@ impl Task {
     }
 
     pub fn from_string(config: &AgendaConfig, line: &str, id: &str) -> Task {
-        let line = line::strip_heading(line);
         let mut t = Task {
             tags: vec![],
             state: "".to_string(),
-            raw: line.clone(),
+            raw: line.to_string(),
             title: "".to_string(),
             body: String::new(),
             id: id.to_string(),
@@ -84,10 +78,11 @@ impl Task {
         };
         t.tags_populate(config);
 
-        let mut annotations: Vec<std::ops::Range<usize>> = line::tags(&line)
+        let mut annotations: Vec<std::ops::Range<usize>> = line::tags(line)
             .into_iter()
             .map(|tag| tag.range)
-            .chain(line::properties(&line).into_iter().map(|prop| prop.range))
+            .chain(line::properties(line).into_iter().map(|prop| prop.range))
+            .chain(written_state(config, line).map(|word| word.range))
             .collect();
         annotations.sort_by_key(|range| range.start);
         let mut cleaned = String::new();
@@ -112,7 +107,7 @@ impl PartialEq for Task {
 impl Eq for Task {}
 
 pub fn has_state(config: &AgendaConfig, line: &str) -> bool {
-    state_tag(config, line).is_some()
+    written_state(config, line).is_some()
 }
 
 pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
@@ -483,7 +478,7 @@ fn task_line_render<'a>(
     properties: impl Iterator<Item = (&'a String, &'a String)>,
     tags: &[String],
 ) -> String {
-    let mut line = format!("{} #{} {}", bullet, state, title);
+    let mut line = format!("{} {} {}", bullet, state, title);
 
     if let Some(uid) = uid {
         line.push_str(&format!(" @{}({})", line::ID_PROPERTY, uid));
@@ -763,27 +758,20 @@ pub fn task_set_fields(
     Ok(task)
 }
 
-/// Matched as a whole tag: a substring match turns `#TODOLIST` into `#DONELIST`.
+/// The state word swapped where it stands, or written just past the marker when the
+/// bullet has none. Nothing else on the line moves.
 fn line_with_state(config: &AgendaConfig, line: &str, new_state: &str) -> String {
-    let tags = line::tags(line);
-    let existing = tags.iter().find(|tag| config.is_valid_state(tag.name));
-
-    if let Some(found) = existing {
+    if let Some(found) = written_state(config, line) {
         return format!(
-            "{}#{}{}",
+            "{}{}{}",
             &line[..found.range.start],
             new_state,
             &line[found.range.end..]
         );
     }
-
-    // No state yet: before the first tag, so the state reads first, or at the end.
-    match tags.first() {
-        Some(first) => {
-            let pos = first.range.start;
-            format!("{}#{} {}", &line[..pos], new_state, &line[pos..])
-        }
-        None => format!("{} #{}", line, new_state),
+    match line::state_slot(line) {
+        Some(at) => format!("{}{} {}", &line[..at], new_state, &line[at..]),
+        None => line.to_string(),
     }
 }
 
@@ -953,35 +941,61 @@ mod tests {
     }
 
     #[test]
-    fn test_state_tag_is_the_configured_vocabulary() {
+    fn test_the_state_is_the_configured_word_after_the_marker() {
         let config = test_config();
 
-        assert_eq!(state_tag(&config, "- a #TODO"), Some("TODO".to_string()));
+        assert_eq!(state_of(&config, "- TODO a"), Some("TODO".to_string()));
         assert_eq!(
-            state_tag(&config, "- a #IN_PROGRESS"),
+            state_of(&config, "\t* IN_PROGRESS a"),
             Some("IN_PROGRESS".to_string())
         );
-        assert_eq!(state_tag(&config, "- a #URGENT"), None);
-        assert_eq!(state_tag(&config, "- a #todo"), None);
-        assert_eq!(state_tag(&config, "- a #task"), None);
+        assert_eq!(state_of(&config, "- URGENT a"), None);
+        assert_eq!(state_of(&config, "- todo a"), None);
+        assert_eq!(state_of(&config, "- a TODO"), None);
+        assert_eq!(state_of(&config, "TODO a"), None);
     }
 
     #[test]
-    fn test_a_state_is_a_whole_tag() {
+    fn test_a_state_hashtag_is_an_ordinary_tag() {
         let config = test_config();
 
-        assert_eq!(state_tag(&config, "- a #TODOLIST"), None);
+        assert_eq!(state_of(&config, "- a #TODO"), None);
 
-        let task = Task::from_string(&config, "- a #TODOLIST", "f.md:1");
+        let task = Task::from_string(&config, "- DONE a #TODO", "f.md:1");
+        assert_eq!(task.state, "DONE");
+        assert_eq!(task.tags, vec!["TODO"]);
+        assert_eq!(task.title, "a");
+    }
+
+    #[test]
+    fn test_a_state_is_a_whole_word() {
+        let config = test_config();
+
+        let task = Task::from_string(&config, "- TODOLIST a", "f.md:1");
         assert_eq!(task.state, "");
-        assert_eq!(task.tags, vec!["TODOLIST"]);
+        assert_eq!(task.title, "TODOLIST a");
+    }
+
+    #[test]
+    fn test_a_state_is_set_where_it_stands_or_after_the_marker() {
+        let config = test_config();
+
+        assert_eq!(
+            line_with_state(&config, "  * TODO a #x", "DONE"),
+            "  * DONE a #x"
+        );
+        assert_eq!(line_with_state(&config, "- a #x", "NEXT"), "- NEXT a #x");
+        assert_eq!(
+            line_with_state(&config, "- TODOLIST", "NEXT"),
+            "- NEXT TODOLIST"
+        );
     }
 
     #[test]
     fn test_a_second_uppercase_tag_is_still_a_tag() {
         let config = test_config();
 
-        let task = Task::from_string(&config, "- thing #TODO #URGENT", "f.md:1");
+        let task = Task::from_string(&config, "- TODO thing #URGENT", "f.md:1");
 
         assert_eq!(task.state, "TODO");
         assert_eq!(task.tags, vec!["URGENT"]);
@@ -992,7 +1006,7 @@ mod tests {
         let mut config = test_config();
         config.states = vec!["OPEN".to_string(), "SHIPPED".to_string()];
 
-        let task = Task::from_string(&config, "- thing #OPEN #TODO", "f.md:1");
+        let task = Task::from_string(&config, "- OPEN thing #TODO", "f.md:1");
 
         assert_eq!(task.state, "OPEN");
         assert_eq!(task.tags, vec!["TODO"]);
@@ -1023,8 +1037,8 @@ mod tests {
         // Parent already indents its child by 3; a new subtask copies that,
         // not the 2-space config fallback.
         let lines = vec![
-            "* #TODO parent".to_string(),
-            "   * #TODO existing child".to_string(),
+            "* TODO parent".to_string(),
+            "   * TODO existing child".to_string(),
         ];
         assert_eq!(child_indent(&lines, 0, 0, &config), 3);
     }
@@ -1035,9 +1049,9 @@ mod tests {
         // No child bullet to copy — a body line and a sibling are ignored — so
         // the fallback subtask_indent (2) applies.
         let lines = vec![
-            "* #TODO parent".to_string(),
+            "* TODO parent".to_string(),
             "    body prose, not a bullet".to_string(),
-            "* #TODO sibling".to_string(),
+            "* TODO sibling".to_string(),
         ];
         assert_eq!(
             child_indent(&lines, 0, 0, &config),
@@ -1051,9 +1065,9 @@ mod tests {
         // The first bullet deeper than the parent is the direct child at 2; a
         // deeper grandchild does not override it.
         let lines = vec![
-            "  * #TODO parent".to_string(),
-            "    * #TODO child".to_string(),
-            "      * #TODO grandchild".to_string(),
+            "  * TODO parent".to_string(),
+            "    * TODO child".to_string(),
+            "      * TODO grandchild".to_string(),
         ];
         assert_eq!(child_indent(&lines, 0, 2, &config), 4);
     }
@@ -1061,90 +1075,90 @@ mod tests {
     #[test]
     fn test_parse_task_body_single_child() {
         let lines = vec![
-            "- Parent #TODO".to_string(),
-            "  - Child #DONE".to_string(),
-            "- Sibling #TODO".to_string(),
+            "- TODO Parent".to_string(),
+            "  - DONE Child".to_string(),
+            "- TODO Sibling".to_string(),
         ];
         let body = parse_task_body("test.md:1", &lines);
-        assert_eq!(body, "- Child #DONE");
+        assert_eq!(body, "- DONE Child");
     }
 
     #[test]
     fn test_parse_task_body_multiline_body() {
         let lines = vec![
-            "- Parent #TODO".to_string(),
-            "  - Child #DONE".to_string(),
+            "- TODO Parent".to_string(),
+            "  - DONE Child".to_string(),
             "  Some note text".to_string(),
             "  > A quote".to_string(),
-            "- Sibling #TODO".to_string(),
+            "- TODO Sibling".to_string(),
         ];
         let body = parse_task_body("test.md:1", &lines);
-        assert_eq!(body, "- Child #DONE\nSome note text\n> A quote");
+        assert_eq!(body, "- DONE Child\nSome note text\n> A quote");
     }
 
     #[test]
     fn test_parse_task_body_stops_at_same_indent() {
         let lines = vec![
-            "- Parent #TODO".to_string(),
-            "  - Child #DONE".to_string(),
-            "- Sibling #TODO".to_string(),
+            "- TODO Parent".to_string(),
+            "  - DONE Child".to_string(),
+            "- TODO Sibling".to_string(),
         ];
         let body = parse_task_body("test.md:1", &lines);
-        assert_eq!(body, "- Child #DONE");
+        assert_eq!(body, "- DONE Child");
     }
 
     #[test]
     fn test_parse_task_body_stops_at_less_indent() {
         let lines = vec![
-            "  - Indented parent #TODO".to_string(),
-            "    - Child #DONE".to_string(),
-            "- Root task #TODO".to_string(),
+            "  - TODO Indented parent".to_string(),
+            "    - DONE Child".to_string(),
+            "- TODO Root task".to_string(),
         ];
         let body = parse_task_body("test.md:1", &lines);
-        assert_eq!(body, "- Child #DONE");
+        assert_eq!(body, "- DONE Child");
     }
 
     #[test]
     fn test_parse_task_body_no_body() {
-        let lines = vec!["- Parent #TODO".to_string(), "- Sibling #TODO".to_string()];
+        let lines = vec!["- TODO Parent".to_string(), "- TODO Sibling".to_string()];
         let body = parse_task_body("test.md:1", &lines);
         assert_eq!(body, "");
     }
 
     #[test]
     fn test_parse_task_body_end_of_file() {
-        let lines = vec!["- Parent #TODO".to_string(), "  - Child #DONE".to_string()];
+        let lines = vec!["- TODO Parent".to_string(), "  - DONE Child".to_string()];
         let body = parse_task_body("test.md:1", &lines);
-        assert_eq!(body, "- Child #DONE");
+        assert_eq!(body, "- DONE Child");
     }
 
     #[test]
     fn test_parse_task_body_preserves_nested_indent() {
         let lines = vec![
-            "- Parent #TODO".to_string(),
-            "  - Child #DONE".to_string(),
-            "    - Grandchild #TODO".to_string(),
-            "- Sibling #TODO".to_string(),
+            "- TODO Parent".to_string(),
+            "  - DONE Child".to_string(),
+            "    - TODO Grandchild".to_string(),
+            "- TODO Sibling".to_string(),
         ];
         let body = parse_task_body("test.md:1", &lines);
-        assert_eq!(body, "- Child #DONE\n  - Grandchild #TODO");
+        assert_eq!(body, "- DONE Child\n  - TODO Grandchild");
     }
 
     #[test]
     fn test_parse_task_body_indented_task() {
         let lines = vec![
-            "  - Parent #TODO".to_string(),
-            "    - Child #DONE".to_string(),
+            "  - TODO Parent".to_string(),
+            "    - DONE Child".to_string(),
             "    Some note".to_string(),
-            "- Root #TODO".to_string(),
+            "- TODO Root".to_string(),
         ];
         let body = parse_task_body("test.md:1", &lines);
-        assert_eq!(body, "- Child #DONE\nSome note");
+        assert_eq!(body, "- DONE Child\nSome note");
     }
 
     #[test]
     fn test_task_from_string_basic() {
-        let task = Task::from_string(&test_config(), "* Buy milk #TODO @priority(1)", "test.md:1");
+        let task = Task::from_string(&test_config(), "* TODO Buy milk @priority(1)", "test.md:1");
         assert_eq!(task.title, "Buy milk");
         assert_eq!(task.state, "TODO");
         assert_eq!(task.id, "test.md:1");
@@ -1171,16 +1185,16 @@ mod tests {
     }
 
     #[test]
-    fn test_task_from_string_strips_heading() {
-        let task = Task::from_string(&test_config(), "# Heading line #TODO", "test.md:1");
-        assert_eq!(task.title, "Heading line");
+    fn test_a_heading_is_never_a_task() {
+        assert!(!has_state(&test_config(), "# TODO Heading"));
+        assert!(!has_state(&test_config(), "## Heading #TODO"));
     }
 
     #[test]
     fn test_task_from_string_multiple_properties() {
         let task = Task::from_string(
             &test_config(),
-            "* Complex task #TODO @priority(2) @scheduled(2024-01-15)",
+            "* TODO Complex task @priority(2) @scheduled(2024-01-15)",
             "test.md:1",
         );
         assert_eq!(task.state, "TODO");
@@ -1220,10 +1234,11 @@ mod tests {
     fn test_has_state() {
         let config = test_config();
 
-        assert!(has_state(&config, "#TODO"));
-        assert!(has_state(&config, "#DONE #something"));
-        assert!(!has_state(&config, "#todo"));
-        assert!(!has_state(&config, "#tag"));
+        assert!(has_state(&config, "- TODO"));
+        assert!(has_state(&config, "* DONE #something"));
+        assert!(!has_state(&config, "- todo"));
+        assert!(!has_state(&config, "- #TODO"));
+        assert!(!has_state(&config, "- \\TODO escaped"));
     }
 
     #[test]
@@ -1348,7 +1363,7 @@ mod tests {
                 title: "Task A".to_string(),
                 state: "DONE".to_string(),
                 tags: vec![],
-                raw: "* Task A #DONE".to_string(),
+                raw: "* DONE Task A".to_string(),
                 body: String::new(),
                 id: "test.md:1".to_string(),
                 parent: None,
@@ -1361,7 +1376,7 @@ mod tests {
                 title: "Task B".to_string(),
                 state: "TODO".to_string(),
                 tags: vec![],
-                raw: "* Task B #TODO".to_string(),
+                raw: "* TODO Task B".to_string(),
                 body: String::new(),
                 id: "test.md:2".to_string(),
                 parent: None,
@@ -1374,7 +1389,7 @@ mod tests {
                 title: "Task C".to_string(),
                 state: "IN_PROGRESS".to_string(),
                 tags: vec![],
-                raw: "* Task C #IN_PROGRESS".to_string(),
+                raw: "* IN_PROGRESS Task C".to_string(),
                 body: String::new(),
                 id: "test.md:3".to_string(),
                 parent: None,
@@ -1399,7 +1414,7 @@ mod tests {
                 title: "Task A".to_string(),
                 state: "TODO".to_string(),
                 tags: vec![],
-                raw: "* Task A #TODO @priority(2)".to_string(),
+                raw: "* TODO Task A @priority(2)".to_string(),
                 body: String::new(),
                 id: "test.md:1".to_string(),
                 parent: None,
@@ -1412,7 +1427,7 @@ mod tests {
                 title: "Task B".to_string(),
                 state: "TODO".to_string(),
                 tags: vec![],
-                raw: "* Task B #TODO @priority(1)".to_string(),
+                raw: "* TODO Task B @priority(1)".to_string(),
                 body: String::new(),
                 id: "test.md:2".to_string(),
                 parent: None,
@@ -1425,7 +1440,7 @@ mod tests {
                 title: "Task C".to_string(),
                 state: "TODO".to_string(),
                 tags: vec![],
-                raw: "* Task C #TODO @priority(1)".to_string(),
+                raw: "* TODO Task C @priority(1)".to_string(),
                 body: String::new(),
                 id: "test.md:3".to_string(),
                 parent: None,
@@ -1454,7 +1469,7 @@ mod tests {
                 title: "Task A".to_string(),
                 state: "TODO".to_string(),
                 tags: vec![],
-                raw: "* Task A #TODO @scheduled(2024-02-01)".to_string(),
+                raw: "* TODO Task A @scheduled(2024-02-01)".to_string(),
                 body: String::new(),
                 id: "test.md:1".to_string(),
                 parent: None,
@@ -1467,7 +1482,7 @@ mod tests {
                 title: "Task B".to_string(),
                 state: "TODO".to_string(),
                 tags: vec![],
-                raw: "* Task B #TODO @scheduled(2024-01-15)".to_string(),
+                raw: "* TODO Task B @scheduled(2024-01-15)".to_string(),
                 body: String::new(),
                 id: "test.md:2".to_string(),
                 parent: None,
@@ -1490,9 +1505,8 @@ mod tests {
 
     #[test]
     fn test_scan_direct_children_steps_over_blank_lines() {
-        let lines = lines_of(
-            "- #TODO parent\n  - #TODO a\n\n  - #TODO b\n\n\n  - #TODO c\n- #TODO sibling",
-        );
+        let lines =
+            lines_of("- TODO parent\n  - TODO a\n\n  - TODO b\n\n\n  - TODO c\n- TODO sibling");
         assert_eq!(
             scan_direct_child_lines(&test_config(), &lines, 1),
             vec![1, 3, 6]
@@ -1502,7 +1516,7 @@ mod tests {
     #[test]
     fn test_scan_direct_children_steps_over_a_blank_line_inside_a_child() {
         let lines =
-            lines_of("- #TODO parent\n  - #TODO a\n    - #TODO a1\n\n    - #TODO a2\n  - #TODO b");
+            lines_of("- TODO parent\n  - TODO a\n    - TODO a1\n\n    - TODO a2\n  - TODO b");
         assert_eq!(
             scan_direct_child_lines(&test_config(), &lines, 1),
             vec![1, 5]
@@ -1516,7 +1530,7 @@ mod tests {
     #[test]
     fn test_scan_direct_children_steps_over_code_blocks() {
         let lines = lines_of(
-            "- #TODO parent\n  - #TODO a\n    - ```\n\n- #TODO flush left code\n# comment\n      ```\n  - #TODO b\n  ```\n  - #TODO fake\n  ```\n  - #TODO c",
+            "- TODO parent\n  - TODO a\n    - ```\n\n- TODO flush left code\n# comment\n      ```\n  - TODO b\n  ```\n  - TODO fake\n  ```\n  - TODO c",
         );
         assert_eq!(
             scan_direct_child_lines(&test_config(), &lines, 1),
@@ -1531,7 +1545,7 @@ mod tests {
     #[test]
     fn test_compute_parent_steps_over_code_that_looks_like_a_heading() {
         let lines = lines_of(
-            "- #TODO parent\n  ```\n# not a heading\n- #TODO not a task\n  ```\n  - #TODO child",
+            "- TODO parent\n  ```\n# not a heading\n- TODO not a task\n  ```\n  - TODO child",
         );
         assert_eq!(
             compute_parent(&test_config(), "f.md:6", &lines),
@@ -1541,35 +1555,35 @@ mod tests {
 
     #[test]
     fn test_compute_parent_of_a_line_inside_code_is_none() {
-        let lines = lines_of("- #TODO parent\n  ```\n  - #TODO example\n  ```");
+        let lines = lines_of("- TODO parent\n  ```\n  - TODO example\n  ```");
         assert_eq!(compute_parent(&test_config(), "f.md:3", &lines), None);
     }
 
     #[test]
     fn test_body_end_includes_code_whatever_its_indent() {
         let lines =
-            lines_of("- #TODO task\n  ```\nflush left\n\n  ```\n  - #TODO child\n- #TODO next");
+            lines_of("- TODO task\n  ```\nflush left\n\n  ```\n  - TODO child\n- TODO next");
         assert_eq!(Outline::of(&lines).end(0), 6);
     }
 
     #[test]
     fn test_parse_task_body_keeps_a_code_block_with_blank_lines() {
         let lines = lines_of(
-            "- #TODO task\n  - ```ts\n    const a = 1;\n\n    ```\n  - #TODO child\n- #TODO next",
+            "- TODO task\n  - ```ts\n    const a = 1;\n\n    ```\n  - TODO child\n- TODO next",
         );
         assert_eq!(
             parse_task_body("f.md:1", &lines),
-            "- ```ts\n  const a = 1;\n\n  ```\n- #TODO child"
+            "- ```ts\n  const a = 1;\n\n  ```\n- TODO child"
         );
     }
 
     #[test]
     fn test_parse_task_body_dedent_ignores_flush_left_code() {
         let lines =
-            lines_of("- #TODO task\n    ```\nflush left\n      deeper\n    ```\n    - #TODO child");
+            lines_of("- TODO task\n    ```\nflush left\n      deeper\n    ```\n    - TODO child");
         assert_eq!(
             parse_task_body("f.md:1", &lines),
-            "```\nflush left\n  deeper\n```\n- #TODO child"
+            "```\nflush left\n  deeper\n```\n- TODO child"
         );
     }
 
@@ -1577,7 +1591,7 @@ mod tests {
     fn test_child_indent_skips_bullets_inside_code() {
         let config = test_config();
         let lines = lines_of(
-            "- #TODO parent\n    ```\n        - fake bullet\n    ```\n    - #TODO real child",
+            "- TODO parent\n    ```\n        - fake bullet\n    ```\n    - TODO real child",
         );
         assert_eq!(child_indent(&lines, 0, 0, &config), 4);
     }
@@ -1585,7 +1599,7 @@ mod tests {
     #[test]
     fn test_subtask_insert_index_skips_code() {
         let lines = lines_of(
-            "- #TODO parent\n  - #TODO child\n    ```\n# comment\n- bullet\n    ```\n- #TODO sibling",
+            "- TODO parent\n  - TODO child\n    ```\n# comment\n- bullet\n    ```\n- TODO sibling",
         );
         assert_eq!(subtask_insert_index(&lines, 0), 6);
     }

@@ -1,7 +1,7 @@
-- Plan the trip #TODO @scheduled(2026-10-12) @priority(A)
-- Pack the #work bag #TODO #home @id(c2)
-- Water plants #TODO #garden #daily #garden
-- Fix the #work-life balance #TODO
+- TODO Plan the trip @scheduled(2026-10-12) @priority(A)
+- TODO Pack the #work bag #home @id(c2)
+- TODO Water plants #garden #daily #garden
+- TODO Fix the #work-life balance
 
 ## Test Case
 

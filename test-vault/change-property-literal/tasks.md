@@ -1,4 +1,4 @@
-- Pay the rent #TODO @cost(10)
+- TODO Pay the rent @cost(10)
 
 ## Test Case
 

@@ -1,5 +1,5 @@
-* #TODO inbox_task
-* #DONE inbox_done
+* TODO inbox_task
+* DONE inbox_done
 
 # Test Case
 ## file: narrows a query to one file

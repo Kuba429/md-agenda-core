@@ -1,11 +1,11 @@
-* #TODO garden @id(1)
-  * #TODO weed
-  * #DONE plant
-    * #TODO water
-* #TODO house @id(2)
-  * #TODO paint #garden
-* #TODO unindexed
-  * #TODO orphan
+* TODO garden @id(1)
+  * TODO weed
+  * DONE plant
+    * TODO water
+* TODO house @id(2)
+  * TODO paint #garden
+* TODO unindexed
+  * TODO orphan
 
 # Test Case
 ## parent: names the tasks directly under the task wearing that @id

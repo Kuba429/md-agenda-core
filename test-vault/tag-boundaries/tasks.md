@@ -1,6 +1,6 @@
 - Read https://example.org/page#TODO for context
-- See https://example.org/notes#ops later #TODO
-- Pay the bill #TODO, then #urgent.
+- TODO See https://example.org/notes#ops later
+- TODO Pay the bill, then #urgent.
 - glued#TODO text
 - ##TODO twice
 - (#TODO) in brackets

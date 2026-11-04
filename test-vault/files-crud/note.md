@@ -6,4 +6,4 @@ as sorted vault-relative paths, skipping non-markdown files (`ignore.txt`).
 `file-set` writes a whole file (creating it when missing) and refuses paths
 that are absolute or contain `..`.
 
-- files task #TODO
+- TODO files task

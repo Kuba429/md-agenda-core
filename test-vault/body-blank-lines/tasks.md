@@ -1,8 +1,8 @@
-* #TODO paragraphed task
+* TODO paragraphed task
     first paragraph
 
     second paragraph
-* #TODO next task
+* TODO next task
     its body
 
 # Test case

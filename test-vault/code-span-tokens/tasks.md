@@ -1,8 +1,8 @@
-- Run `grep #urgent` on the logs #TODO #ops
-- Call  Bob #TODO @due(2026-10-12) @who(me)
-- Write the `#TODO` docs #DONE
-- Explain `@due(x)` and `@id(abc)` #TODO
-- Ship `@due(x)` notes #TODO @due(2026-10-20)
+- TODO Run `grep #urgent` on the logs #ops
+- TODO Call  Bob @due(2026-10-12) @who(me)
+- DONE Write the `#TODO` docs
+- TODO Explain `@due(x)` and `@id(abc)`
+- TODO Ship `@due(x)` notes @due(2026-10-20)
 
 ## Test Case
 

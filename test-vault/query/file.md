@@ -1,14 +1,14 @@
-* #TODO task_with_tag_foo #foo
-* #TODO task_with_tag_bar #bar
-* #TODO task_with_both_tags #foo #bar
-* #TODO task_with_foo_bar_tag #foo_bar
-* #TODO task_with_property_prio @priority(high)
-* #TODO task_with_tag_and_property #foo @priority(high)
-* #TODO task_with_property_scheduled @scheduled(2024-01-15)
-* #TODO meeting_notes_task
-* #IN_PROGRESS task_in_progress #foo
-* #DONE done_task #foo
-* #TODO task_with_scheduled_time @scheduled(2024-01-15T10:30)
+* TODO task_with_tag_foo #foo
+* TODO task_with_tag_bar #bar
+* TODO task_with_both_tags #foo #bar
+* TODO task_with_foo_bar_tag #foo_bar
+* TODO task_with_property_prio @priority(high)
+* TODO task_with_tag_and_property #foo @priority(high)
+* TODO task_with_property_scheduled @scheduled(2024-01-15)
+* TODO meeting_notes_task
+* IN_PROGRESS task_in_progress #foo
+* DONE done_task #foo
+* TODO task_with_scheduled_time @scheduled(2024-01-15T10:30)
 
 # Test Cases
 
@@ -51,8 +51,8 @@
 
 ## Test Case: query tasks with (tag foo OR tag bar) AND state TODO
 ### assumptions
-* TODO + foo: task_with_tag_foo, task_with_both_tags, task_with_tag_and_property
-* TODO + bar: task_with_tag_bar, task_with_both_tags
+* \TODO + foo: task_with_tag_foo, task_with_both_tags, task_with_tag_and_property
+* \TODO + bar: task_with_tag_bar, task_with_both_tags
 * union = task_with_tag_foo, task_with_tag_bar, task_with_both_tags, task_with_tag_and_property = 4
 
 ## Test Case: query tasks with content meeting

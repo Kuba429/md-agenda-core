@@ -132,7 +132,7 @@ pub fn vault_links(config: &AgendaConfig) -> VaultLinks {
                     links.insert(link);
                 }
             }
-            tags.extend(line_tags(config, &prose));
+            tags.extend(line_tags(&prose));
         }
 
         notes.push(Note {
@@ -417,14 +417,12 @@ fn percent_encode(path: &str) -> String {
 }
 
 /// The tags written on a line, outside its links — a link's `#heading` is an
-/// anchor, not a tag — and never a state, which is what a task *is* rather than
-/// what it is about.
-fn line_tags(config: &AgendaConfig, prose: &str) -> Vec<String> {
+/// anchor, not a tag. A task's state is a word, not a tag, so it is never among them.
+fn line_tags(prose: &str) -> Vec<String> {
     let without_links = line::without_links(prose);
     tag_ranges(&without_links)
         .into_iter()
         .map(|range| without_links[range.start + 1..range.end].to_string())
-        .filter(|tag| !config.is_valid_state(tag))
         .collect()
 }
 
@@ -598,8 +596,7 @@ mod tests {
 
     #[test]
     fn a_link_anchor_is_not_a_tag_and_a_state_is_not_one_either() {
-        let config = AgendaConfig::new(std::path::PathBuf::from("."));
-        let tags = line_tags(&config, "- [x](a.md#part) [[b#head]] #TODO #real");
+        let tags = line_tags("- TODO [x](a.md#part) [[b#head]] #real");
 
         assert_eq!(tags, vec!["real"]);
     }

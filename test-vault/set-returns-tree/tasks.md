@@ -1,8 +1,8 @@
-* #TODO parent task
+* TODO parent task
     some body prose
-    * #TODO child one
-        * #TODO grandchild
-    * #NEXT child two
+    * TODO child one
+        * TODO grandchild
+    * NEXT child two
 
 # Test Case: set returns the written task, resolved
 ### assumptions

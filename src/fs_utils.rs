@@ -170,7 +170,7 @@ mod tests {
     fn test_undecodable_line_survives_a_read() {
         let mut file = NamedTempFile::new().unwrap();
         // 0xFF is not valid UTF-8 in any position.
-        file.write_all(b"- #TODO first\n- caf\xFF latin-1\n- #TODO third\n")
+        file.write_all(b"- TODO first\n- caf\xFF latin-1\n- TODO third\n")
             .unwrap();
         file.flush().unwrap();
 
@@ -182,8 +182,8 @@ mod tests {
             "a file of three lines must read back as three lines, got {:?}",
             lines
         );
-        assert_eq!(lines[0], "- #TODO first");
-        assert_eq!(lines[2], "- #TODO third");
+        assert_eq!(lines[0], "- TODO first");
+        assert_eq!(lines[2], "- TODO third");
     }
 
     /// Line splitting must stay byte-for-byte what `BufRead::lines()` did, or

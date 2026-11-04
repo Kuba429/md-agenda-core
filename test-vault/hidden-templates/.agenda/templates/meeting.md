@@ -1,3 +1,3 @@
-- zanzibar agenda #TODO @id(tpl1)
+- TODO zanzibar agenda @id(tpl1)
   - zanzibar notes
 - plain zanzibar bullet

@@ -1,9 +1,9 @@
-* #TODO parent
-  * #TODO child_bug #bug
-  * #TODO child_urgent #urgent
-  * #DONE child_done
-  * #TODO child_no_tag
-* #TODO other
+* TODO parent
+  * TODO child_bug #bug
+  * TODO child_urgent #urgent
+  * DONE child_done
+  * TODO child_no_tag
+* TODO other
 
 # Test Case: parent with children with different tags/states
 ### assumptions

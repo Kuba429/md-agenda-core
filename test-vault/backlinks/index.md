@@ -7,7 +7,7 @@ expected answer is in `backlinks_scenario` in `integration_tests.rs`.
 
 - projects
   - reading list
-    - see [[target]] soon #TODO
+    - TODO see [[target]] soon
       - a child that also says [[target]]
       - another child
   - unrelated [[other]]

@@ -1,8 +1,8 @@
-* #TODO task1
-* #NEXT task2
-* #TODO task3 @scheduled(2025-04-20)
-* #TODO task4 #foo
-    * #TODO task5 #foo #bar
+* TODO task1
+* NEXT task2
+* TODO task3 @scheduled(2025-04-20)
+* TODO task4 #foo
+    * TODO task5 #foo #bar
 
 # Test cases
 ## query tasks with state 'NEXT'

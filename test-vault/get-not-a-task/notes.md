@@ -1,4 +1,4 @@
-- #TODO a task
+- TODO a task
     - a plain bullet under it
 - a plain bullet
 

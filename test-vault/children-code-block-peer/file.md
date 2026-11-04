@@ -1,17 +1,17 @@
-* #IN_PROGRESS migrate the blog
-    * #DONE export old posts
+* IN_PROGRESS migrate the blog
+    * DONE export old posts
     * ```sh
       rsync -a old/ new/
 
       echo done
       ```
-    * #TODO rewrite permalinks
+    * TODO rewrite permalinks
     ```yaml
     permalink: /:year/:slug/
 
     ```
-    * #TODO redirect old urls
-* #TODO announce the move
+    * TODO redirect old urls
+* TODO announce the move
 
 # Test Case: a code block as a peer of subtasks
 ### assumptions

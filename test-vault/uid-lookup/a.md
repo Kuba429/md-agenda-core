@@ -8,4 +8,4 @@ quoted in inline code are nobody's: 6 and 7 answer b.md's tasks. 9 answers nothi
   ```
   - #TODO fenced @id(6)
   ```
-- #TODO quoted `@id(7)` in code
+- TODO quoted `@id(7)` in code

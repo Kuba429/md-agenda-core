@@ -1,10 +1,10 @@
-* #TODO open_unscheduled
-* #TODO open_scheduled_day1 @scheduled(2026-07-06)
-* #NEXT open_scheduled_day2 @scheduled(2026-07-07)
-* #TODO open_scheduled_outside_week @scheduled(2026-07-20)
-* #DONE done_scheduled_day2 @scheduled(2026-07-07)
-* #DONE done_unscheduled
-* #ARCHIVED archived_scheduled_outside_week @scheduled(2026-07-20)
+* TODO open_unscheduled
+* TODO open_scheduled_day1 @scheduled(2026-07-06)
+* NEXT open_scheduled_day2 @scheduled(2026-07-07)
+* TODO open_scheduled_outside_week @scheduled(2026-07-20)
+* DONE done_scheduled_day2 @scheduled(2026-07-07)
+* DONE done_unscheduled
+* ARCHIVED archived_scheduled_outside_week @scheduled(2026-07-20)
 
 # Test Cases
 

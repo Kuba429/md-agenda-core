@@ -641,8 +641,8 @@ fn strategy_priority(s: &GrepStrategy) -> u8 {
 pub fn strategy_regex(strategy: &GrepStrategy, all_states: &[String]) -> String {
     match strategy {
         GrepStrategy::All => pattern_get(all_states, None),
-        GrepStrategy::Tag { tag } => pattern_get_tags(all_states, &[tag.clone()]),
-        GrepStrategy::MultiTag { tags } => pattern_get_tags(all_states, tags),
+        GrepStrategy::Tag { tag } => pattern_get_tags(std::slice::from_ref(tag)),
+        GrepStrategy::MultiTag { tags } => pattern_get_tags(tags),
         GrepStrategy::IncludeState { states } => pattern_get_include(all_states, states),
         GrepStrategy::ExcludeState { exclude } => pattern_get(all_states, Some(exclude)),
         GrepStrategy::Property { property } => pattern_get_property(property),
@@ -1428,7 +1428,7 @@ mod tests {
             .collect();
         let regex = strategy_regex(&strategy, &states);
         assert!(
-            Regex::new(&regex).unwrap().is_match("- a #TODO"),
+            Regex::new(&regex).unwrap().is_match("- TODO a"),
             "union regex must grep open states"
         );
         for day in ["2026-07-06", "2026-07-07"] {

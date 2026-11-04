@@ -1,5 +1,5 @@
-* #TODO parent_no_children
-* #TODO other
+* TODO parent_no_children
+* TODO other
 
 # Test Case: parent with no children
 ### assumptions

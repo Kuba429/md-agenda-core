@@ -1,8 +1,8 @@
-* #TODO grandparent
-  * #TODO parent
-    * #TODO child1
-    * #TODO child2
-  * #DONE parent_sibling
+* TODO grandparent
+  * TODO parent
+    * TODO child1
+    * TODO child2
+  * DONE parent_sibling
 
 # Test Case: parent is itself a child of another task
 ### assumptions

@@ -1,2 +1,2 @@
-* #TODO daily_task
-* #WAIT daily_waiting
+* TODO daily_task
+* WAIT daily_waiting

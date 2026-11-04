@@ -4,10 +4,10 @@ Expected: the flush-left prose ends `A`'s subtree: `B` has no parent and `A` no
 children. The indented prose under `C` pops only `C1`, so `C2` is `C`'s child,
 not `C1`'s.
 
-- A #TODO
+- TODO A
 flush prose
-  - B #TODO
-- C #TODO
-  - C1 #TODO
+  - TODO B
+- TODO C
+  - TODO C1
   between the children
-    - C2 #TODO
+    - TODO C2

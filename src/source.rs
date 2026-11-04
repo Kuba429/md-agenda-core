@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn missing_file_is_none_not_empty() {
-        let source = memory(&[("a.md", "- one #TODO\n")]);
+        let source = memory(&[("a.md", "- TODO one\n")]);
 
         assert_eq!(source.read_lines("b.md"), None);
         assert_eq!(source.read_string("b.md"), None);
@@ -411,12 +411,12 @@ mod tests {
     #[test]
     fn a_file_that_is_not_utf8_reads_with_replacement_characters() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("l.md"), b"- caf\xe9 #TODO\n").unwrap();
+        std::fs::write(dir.path().join("l.md"), b"- TODO caf\xe9\n").unwrap();
         let source = VaultSource::Dir(dir.path().to_path_buf());
 
         assert_eq!(
             source.read_string("l.md").as_deref(),
-            Some("- caf\u{fffd} #TODO\n")
+            Some("- TODO caf\u{fffd}\n")
         );
     }
 

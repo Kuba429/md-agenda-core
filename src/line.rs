@@ -191,9 +191,27 @@ pub(crate) fn without_links(prose: &str) -> String {
         .into_owned()
 }
 
-/// The line without a leading heading marker: `## Title` reads as `Title`.
-pub(crate) fn strip_heading(line: &str) -> String {
-    HEADING_RE.replace(line, "").to_string()
+/// The word written right after a bullet's marker and its one space: where a task's state
+/// sits, `* TODO title`. Whatever it says — it is a state only when the vocabulary knows it.
+pub(crate) struct LeadWord<'a> {
+    pub(crate) range: Range<usize>,
+    pub(crate) name: &'a str,
+}
+
+pub(crate) fn lead_word(line: &str) -> Option<LeadWord<'_>> {
+    let start = state_slot(line)?;
+    let rest = &line[start..];
+    let length = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    (length > 0).then(|| LeadWord {
+        range: start..start + length,
+        name: &rest[..length],
+    })
+}
+
+/// Where a bullet's state is written: just past its marker and the space after it.
+pub(crate) fn state_slot(line: &str) -> Option<usize> {
+    let marker = bullet_marker(line)?;
+    Some(line.len() - line.trim_start().len() + marker.len() + 1)
 }
 
 /// A heading of any level, `#` to `######` and a space; it ends the outline above it.
@@ -430,8 +448,20 @@ mod tests {
     }
 
     #[test]
+    fn the_lead_word_is_the_one_right_after_the_marker() {
+        let lead = |line| lead_word(line).map(|word| (word.name, word.range));
+        assert_eq!(lead("* TODO title"), Some(("TODO", 2..6)));
+        assert_eq!(lead("\t- DONE"), Some(("DONE", 3..7)));
+        assert_eq!(lead("  + NEXT\tthen"), Some(("NEXT", 4..8)));
+        assert_eq!(lead("* `TODO` code"), Some(("`TODO`", 2..8)));
+        assert_eq!(lead("*  TODO two spaces"), None);
+        assert_eq!(lead("TODO not a bullet"), None);
+        assert_eq!(lead("* "), None);
+    }
+
+    #[test]
     fn bullet_text_drops_indent_marker_and_trailing_space() {
-        assert_eq!(bullet_text("\t- a #TODO @id(1)  "), "a #TODO @id(1)");
+        assert_eq!(bullet_text("\t- TODO a @id(1)  "), "TODO a @id(1)");
         assert_eq!(bullet_text("* b"), "b");
         assert_eq!(bullet_text("plain"), "plain");
     }
@@ -485,13 +515,6 @@ mod tests {
     }
 
     #[test]
-    fn a_heading_marker_is_stripped() {
-        assert_eq!(strip_heading("# Title"), "Title");
-        assert_eq!(strip_heading("## Subtitle"), "Subtitle");
-        assert_eq!(strip_heading("No heading"), "No heading");
-    }
-
-    #[test]
     fn a_heading_is_one_to_six_hashes_and_a_space() {
         assert!(is_heading("# a"));
         assert!(is_heading("  # a"));
@@ -504,7 +527,7 @@ mod tests {
 
     #[test]
     fn a_uid_is_the_last_id_outside_code() {
-        assert_eq!(uid("- a #TODO @id(7)"), Some("7"));
+        assert_eq!(uid("- TODO a @id(7)"), Some("7"));
         assert_eq!(uid("- a @id(5) b @id(1)"), Some("1"));
         assert_eq!(uid("- a `@id(x)`"), None);
         assert_eq!(uid("- a `@id(x)` @id(2)"), Some("2"));
@@ -513,20 +536,20 @@ mod tests {
 
     #[test]
     fn a_removed_tag_takes_exactly_one_space_wherever_it_sits() {
-        assert_eq!(without_tag("- a #x b #TODO", "x"), "- a b #TODO");
-        assert_eq!(without_tag("- a #TODO #x", "x"), "- a #TODO");
+        assert_eq!(without_tag("- TODO a #x b", "x"), "- TODO a b");
+        assert_eq!(without_tag("- TODO a #x", "x"), "- TODO a");
         assert_eq!(without_tag("#x #x #TODO a", "x"), "#TODO a");
-        assert_eq!(without_tag("- a #x #x #TODO", "x"), "- a #TODO");
-        assert_eq!(without_tag("- a#x #TODO", "x"), "- a#x #TODO");
-        assert_eq!(without_tag("- a #xy #TODO", "x"), "- a #xy #TODO");
+        assert_eq!(without_tag("- TODO a #x #x", "x"), "- TODO a");
+        assert_eq!(without_tag("- TODO a#x", "x"), "- TODO a#x");
+        assert_eq!(without_tag("- TODO a #xy", "x"), "- TODO a #xy");
     }
 
     #[test]
     fn an_added_tag_keeps_the_line_as_it_ends() {
-        assert_eq!(with_tag("- a #TODO", "x"), "- a #TODO #x");
-        assert_eq!(with_tag("- a #TODO ", "x"), "- a #TODO #x");
-        assert_eq!(with_tag("- a #TODO #xy", "x"), "- a #TODO #xy #x");
-        assert_eq!(with_tag("- a #x #TODO", "x"), "- a #x #TODO");
+        assert_eq!(with_tag("- TODO a", "x"), "- TODO a #x");
+        assert_eq!(with_tag("- TODO a ", "x"), "- TODO a #x");
+        assert_eq!(with_tag("- TODO a #xy", "x"), "- TODO a #xy #x");
+        assert_eq!(with_tag("- TODO a #x", "x"), "- TODO a #x");
     }
 
     #[test]
@@ -555,8 +578,8 @@ mod tests {
     #[test]
     fn a_uid_is_appended_when_the_line_has_none() {
         assert_eq!(
-            with_uid("- Buy milk #TODO @priority(A)  ", "abc"),
-            "- Buy milk #TODO @priority(A) @id(abc)"
+            with_uid("- TODO Buy milk @priority(A)  ", "abc"),
+            "- TODO Buy milk @priority(A) @id(abc)"
         );
     }
 
@@ -572,20 +595,20 @@ mod tests {
     #[test]
     fn a_uid_in_inline_code_is_not_replaced() {
         assert_eq!(
-            with_uid("- Run `@id(x)` #TODO", "1"),
-            "- Run `@id(x)` #TODO @id(1)"
+            with_uid("- TODO Run `@id(x)`", "1"),
+            "- TODO Run `@id(x)` @id(1)"
         );
         assert_eq!(
-            with_uid("- `@id(x)` #TODO @id(7)", "1"),
-            "- `@id(x)` #TODO @id(1)"
+            with_uid("- TODO `@id(x)` @id(7)", "1"),
+            "- TODO `@id(x)` @id(1)"
         );
     }
 
     #[test]
     fn nothing_else_on_the_line_is_touched() {
         assert_eq!(
-            with_uid("    + Odd   spacing #TODO @z(1) @a(2) #tag", "x"),
-            "    + Odd   spacing #TODO @z(1) @a(2) #tag @id(x)"
+            with_uid("    + TODO Odd   spacing @z(1) @a(2) #tag", "x"),
+            "    + TODO Odd   spacing @z(1) @a(2) #tag @id(x)"
         );
     }
 

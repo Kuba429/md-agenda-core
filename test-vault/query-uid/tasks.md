@@ -1,7 +1,7 @@
-* #TODO first @id(1)
-* #TODO second @id(2)
-* #DONE third @id(3)
-* #TODO unindexed
+* TODO first @id(1)
+* TODO second @id(2)
+* DONE third @id(3)
+* TODO unindexed
 - a plain bullet @id(4)
 
 # Test Case

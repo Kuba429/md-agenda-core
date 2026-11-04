@@ -1,11 +1,11 @@
-- #TODO document the syntax
+- TODO document the syntax
   - ```markdown
 - #TODO flush left example
 # a heading inside code
     - #DONE nested example
   ```
-  - #TODO real subtask after code
-- #TODO tidy up
+  - TODO real subtask after code
+- TODO tidy up
 
 # Test Case: what a code block contains is not outline
 ### assumptions

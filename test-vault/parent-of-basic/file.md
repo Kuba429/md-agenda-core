@@ -1,8 +1,8 @@
-* #TODO parent
-  * #TODO child
-* #TODO top_level
+* TODO parent
+  * TODO child
+* TODO top_level
 * plain bullet, not a task
-  * #TODO orphan_child
+  * TODO orphan_child
 
 ## Test Case: resolve the parent task of a child (`get --parent-of`)
 ### assumptions

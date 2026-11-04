@@ -1,8 +1,8 @@
-* #TODO task with body
+* TODO task with body
     First body line
     Second body line
 
-* #TODO task without body
+* TODO task without body
 
 # Test case
 ## Include body on get

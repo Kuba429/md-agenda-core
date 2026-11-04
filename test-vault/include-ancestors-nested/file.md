@@ -1,7 +1,7 @@
-* #TODO grandparent
-  * #TODO parent
-    * #TODO child
-* #TODO other
+* TODO grandparent
+  * TODO parent
+    * TODO child
+* TODO other
 
 # Test Case: include-ancestors nested
 ### assumptions

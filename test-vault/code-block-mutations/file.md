@@ -1,25 +1,25 @@
-- #TODO parent with code
-  - #TODO existing child
+- TODO parent with code
+  - TODO existing child
     ```sh
 # comment flush left
 - not a bullet, flush left
 
     ```
-- #TODO parent whose first bullet is code
+- TODO parent whose first bullet is code
     ```
         - fake bullet deep inside code
     ```
-    - #TODO real child
-- #TODO task with a code body
+    - TODO real child
+- TODO task with a code body
   ```js
 const flush = true;
 
   ```
-  - #TODO subtask under the code body
-- #DONE sibling at the end
-- #TODO indexed example
+  - TODO subtask under the code body
+- DONE sibling at the end
+- TODO indexed example
   - ```md
-    - #TODO an example, not a task
+    - TODO an example, not a task
     ```
 
 # Test Case: writes around code blocks

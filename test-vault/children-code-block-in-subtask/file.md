@@ -1,20 +1,20 @@
-- #TODO set up the build
-  - #TODO write the config
+- TODO set up the build
+  - TODO write the config
     - ```ts
       export default {
         entry: "src/main.ts",
 
       };
       ```
-  - #TODO add a watch script
+  - TODO add a watch script
     - notes
       - ```json
         { "watch": true }
 
         ```
-      - #WAIT ask about hot reload
-  - #TODO wire up CI
-- #TODO ship it
+      - WAIT ask about hot reload
+  - TODO wire up CI
+- TODO ship it
 
 # Test Case: a subtask with a code block as its child bullet, followed by peers
 ### assumptions

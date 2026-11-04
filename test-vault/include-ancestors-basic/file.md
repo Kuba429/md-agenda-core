@@ -1,5 +1,5 @@
-* #TODO parent
-  * #TODO child
+* TODO parent
+  * TODO child
 
 # Test Case: include-ancestors basic
 ### assumptions

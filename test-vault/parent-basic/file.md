@@ -1,7 +1,7 @@
-* #TODO parent_task
-  * #TODO child1
-  * #DONE child2
-* #TODO other_task
+* TODO parent_task
+  * TODO child1
+  * DONE child2
+* TODO other_task
 
 # Test Case: parent with direct children
 ### assumptions

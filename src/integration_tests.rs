@@ -988,7 +988,7 @@ mod body_blank_lines {
         let written = std::fs::read_to_string(&tasks_file).unwrap();
         assert!(!written.contains("second paragraph"), "{}", written);
         assert!(!written.contains("first paragraph"), "{}", written);
-        assert!(written.contains("* #TODO next task"), "{}", written);
+        assert!(written.contains("* TODO next task"), "{}", written);
 
         std::fs::write(&tasks_file, original).unwrap();
     }
@@ -1464,17 +1464,10 @@ mod cli_hyphen_values {
 
     #[test]
     fn set_line_accepts_a_dash_bullet() {
-        let args = Args::parse_from([
-            "agenda-core",
-            "set",
-            "--id",
-            "f.md:1",
-            "--line",
-            "- #TODO t",
-        ]);
+        let args = Args::parse_from(["agenda-core", "set", "--id", "f.md:1", "--line", "- TODO t"]);
 
         match args.command {
-            Commands::Set { line, .. } => assert_eq!(line.as_deref(), Some("- #TODO t")),
+            Commands::Set { line, .. } => assert_eq!(line.as_deref(), Some("- TODO t")),
             other => panic!("expected Set, got {:?}", other),
         }
     }
@@ -1579,7 +1572,7 @@ mod files_crud {
         let config = AgendaConfig::new(vault_path("files-crud"));
         let content = file_content_get(&config, "sub/nested.md").unwrap();
 
-        assert_eq!(content, "- nested task #TODO\n");
+        assert_eq!(content, "- TODO nested task\n");
     }
 
     #[test]
@@ -1593,11 +1586,11 @@ mod files_crud {
         let dir = tempfile::tempdir().unwrap();
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        file_content_set(&config, "new/file.md", "- a #TODO\n  - b").unwrap();
+        file_content_set(&config, "new/file.md", "- TODO a\n  - b").unwrap();
         let content = file_content_get(&config, "new/file.md").unwrap();
 
         // A missing trailing newline is added; nothing else changes.
-        assert_eq!(content, "- a #TODO\n  - b\n");
+        assert_eq!(content, "- TODO a\n  - b\n");
         assert_eq!(files_list(&config), vec!["new/file.md"]);
     }
 
@@ -1741,9 +1734,9 @@ mod files_crud {
         assert!(dir.path().join("daily/2026-07-18").exists());
 
         // Existing: content is returned untouched — ensure never clobbers.
-        file_content_set(&config, "daily/2026-07-18", "- wrote something #TODO").unwrap();
+        file_content_set(&config, "daily/2026-07-18", "- TODO wrote something").unwrap();
         let kept = file_content_ensure(&config, "daily/2026-07-18").unwrap();
-        assert_eq!(kept, "- wrote something #TODO\n");
+        assert_eq!(kept, "- TODO wrote something\n");
     }
 
     #[test]
@@ -1927,7 +1920,7 @@ mod input_source {
         let config = AgendaConfig::from_content(
             [(
                 "notes.md".to_string(),
-                "- one #TODO #work\n- two #TODO #home\n- three #DONE #work\n".to_string(),
+                "- TODO one #work\n- TODO two #home\n- DONE three #work\n".to_string(),
             )]
             .into_iter()
             .collect(),
@@ -1946,7 +1939,7 @@ mod input_source {
     #[test]
     fn a_file_not_handed_in_does_not_exist() {
         let config = AgendaConfig::from_content(
-            [("a.md".to_string(), "- one #TODO\n".to_string())]
+            [("a.md".to_string(), "- TODO one\n".to_string())]
                 .into_iter()
                 .collect(),
         );
@@ -1986,7 +1979,7 @@ mod index_vault {
 
     #[test]
     fn an_id_written_in_inline_code_is_text() {
-        let dir = vault(&[("notes.md", "- Run `@id(x)` on the box #TODO\n")]);
+        let dir = vault(&[("notes.md", "- TODO Run `@id(x)` on the box\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         let report = index_vault(&config).unwrap();
@@ -1994,16 +1987,13 @@ mod index_vault {
         assert_eq!(report.written, 1);
         assert_eq!(
             read(&dir, "notes.md"),
-            "- Run `@id(x)` on the box #TODO @id(1)\n"
+            "- TODO Run `@id(x)` on the box @id(1)\n"
         );
     }
 
     #[test]
     fn a_duplicate_is_reissued_on_the_id_the_reader_sees_and_settles() {
-        let dir = vault(&[(
-            "notes.md",
-            "- A #TODO @id(1)\n- Two #TODO @id(5) x @id(1)\n",
-        )]);
+        let dir = vault(&[("notes.md", "- TODO A @id(1)\n- TODO Two @id(5) x @id(1)\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         let first = index_vault(&config).unwrap();
@@ -2011,10 +2001,7 @@ mod index_vault {
         let second = index_vault(&config).unwrap();
 
         assert_eq!(first.reassigned, 1);
-        assert_eq!(
-            after_first,
-            "- A #TODO @id(1)\n- Two #TODO @id(5) x @id(2)\n"
-        );
+        assert_eq!(after_first, "- TODO A @id(1)\n- TODO Two @id(5) x @id(2)\n");
         assert_eq!((second.written, second.reassigned), (0, 0));
         assert_eq!(read(&dir, "notes.md"), after_first);
     }
@@ -2023,7 +2010,7 @@ mod index_vault {
     fn every_task_gains_an_id_and_nothing_else_does() {
         let dir = vault(&[(
             "notes.md",
-            "# A heading\n- Buy milk #TODO\nsome prose\n    - sub one #TODO\n",
+            "# A heading\n- TODO Buy milk\nsome prose\n    - TODO sub one\n",
         )]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
@@ -2033,8 +2020,8 @@ mod index_vault {
         let lines: Vec<String> = read(&dir, "notes.md").lines().map(String::from).collect();
         assert_eq!(lines[0], "# A heading");
         assert_eq!(lines[2], "some prose");
-        assert!(lines[1].starts_with("- Buy milk #TODO @id("));
-        assert!(lines[3].starts_with("    - sub one #TODO @id("));
+        assert!(lines[1].starts_with("- TODO Buy milk @id("));
+        assert!(lines[3].starts_with("    - TODO sub one @id("));
     }
 
     /// One task, one line, one file.
@@ -2046,8 +2033,8 @@ mod index_vault {
     #[test]
     fn one_task_gains_an_id_and_the_rest_of_the_vault_is_untouched() {
         let dir = vault(&[
-            ("notes.md", "- Buy milk #TODO\n- Call Ana #TODO\n"),
-            ("other.md", "- Elsewhere #TODO\n"),
+            ("notes.md", "- TODO Buy milk\n- TODO Call Ana\n"),
+            ("other.md", "- TODO Elsewhere\n"),
         ]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
@@ -2055,16 +2042,16 @@ mod index_vault {
 
         assert!(report.written);
         let lines: Vec<String> = read(&dir, "notes.md").lines().map(String::from).collect();
-        assert_eq!(lines[0], "- Buy milk #TODO");
-        assert_eq!(lines[1], format!("- Call Ana #TODO @id({})", report.uid));
-        assert_eq!(read(&dir, "other.md"), "- Elsewhere #TODO\n");
+        assert_eq!(lines[0], "- TODO Buy milk");
+        assert_eq!(lines[1], format!("- TODO Call Ana @id({})", report.uid));
+        assert_eq!(read(&dir, "other.md"), "- TODO Elsewhere\n");
     }
 
     /// It is the same allocation a pass makes — the smallest free id, with the
     /// vault as the authority for what is taken.
     #[test]
     fn the_id_is_the_smallest_free_one() {
-        let dir = vault(&[("notes.md", "- taken #TODO @id(1)\n- next #TODO\n")]);
+        let dir = vault(&[("notes.md", "- TODO taken @id(1)\n- TODO next\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         let report = index_task(&config, &IndexTarget::address("notes.md:2")).unwrap();
@@ -2076,21 +2063,21 @@ mod index_vault {
     /// it and nothing is written.
     #[test]
     fn a_task_that_already_has_an_id_keeps_it() {
-        let dir = vault(&[("notes.md", "- Buy milk #TODO @id(abc)\n")]);
+        let dir = vault(&[("notes.md", "- TODO Buy milk @id(abc)\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         let report = index_task(&config, &IndexTarget::address("notes.md:1")).unwrap();
 
         assert_eq!(report.uid, "abc");
         assert!(!report.written);
-        assert_eq!(read(&dir, "notes.md"), "- Buy milk #TODO @id(abc)\n");
+        assert_eq!(read(&dir, "notes.md"), "- TODO Buy milk @id(abc)\n");
     }
 
     /// Unlike `mint_id`, which refuses to start numbering a vault nobody asked
     /// to index, this *is* somebody asking — for one task.
     #[test]
     fn it_gives_the_first_id_in_a_vault_that_has_none() {
-        let dir = vault(&[("notes.md", "- alone #TODO\n")]);
+        let dir = vault(&[("notes.md", "- TODO alone\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         let report = index_task(&config, &IndexTarget::address("notes.md:1")).unwrap();
@@ -2101,7 +2088,7 @@ mod index_vault {
 
     #[test]
     fn an_address_that_names_no_task_is_an_error() {
-        let dir = vault(&[("notes.md", "# A heading\n- a task #TODO\n")]);
+        let dir = vault(&[("notes.md", "# A heading\n- TODO a task\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         assert!(
@@ -2126,14 +2113,14 @@ mod index_vault {
     /// and an id the pass did not count is one it hands out twice.
     #[test]
     fn a_plain_bullets_id_is_never_handed_out_again() {
-        let dir = vault(&[("notes.md", "- prose @id(1)\n- a task #TODO\n")]);
+        let dir = vault(&[("notes.md", "- prose @id(1)\n- TODO a task\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         index_vault(&config).unwrap();
 
         let lines: Vec<String> = read(&dir, "notes.md").lines().map(String::from).collect();
         assert_eq!(lines[0], "- prose @id(1)");
-        assert_eq!(lines[1], "- a task #TODO @id(2)");
+        assert_eq!(lines[1], "- TODO a task @id(2)");
 
         let report = index_task(&config, &IndexTarget::address("notes.md:2")).unwrap();
         assert_eq!(report.uid, "2");
@@ -2145,7 +2132,7 @@ mod index_vault {
     fn a_duplicate_id_on_a_plain_bullet_is_reissued() {
         let dir = vault(&[(
             "notes.md",
-            "- one #TODO @id(1)\n- copied prose @id(1)\n- plain prose\n",
+            "- TODO one @id(1)\n- copied prose @id(1)\n- plain prose\n",
         )]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
@@ -2153,7 +2140,7 @@ mod index_vault {
 
         assert_eq!((report.reassigned, report.written, report.tasks), (1, 0, 1));
         let lines: Vec<String> = read(&dir, "notes.md").lines().map(String::from).collect();
-        assert_eq!(lines[0], "- one #TODO @id(1)");
+        assert_eq!(lines[0], "- TODO one @id(1)");
         assert_eq!(lines[1], "- copied prose @id(2)");
         assert_eq!(lines[2], "- plain prose");
     }
@@ -2161,7 +2148,7 @@ mod index_vault {
     /// A plain bullet is a source of identity too. One line changes.
     #[test]
     fn a_plain_bullet_gains_an_id_by_address() {
-        let dir = vault(&[("notes.md", "- a task #TODO\n- just prose\n  - a child\n")]);
+        let dir = vault(&[("notes.md", "- TODO a task\n- just prose\n  - a child\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         let report = index_task(&config, &IndexTarget::address("notes.md:2")).unwrap();
@@ -2172,7 +2159,7 @@ mod index_vault {
         assert_eq!(
             read(&dir, "notes.md"),
             format!(
-                "- a task #TODO\n- just prose @id({})\n  - a child\n",
+                "- TODO a task\n- just prose @id({})\n  - a child\n",
                 report.uid
             )
         );
@@ -2185,7 +2172,7 @@ mod index_vault {
     fn a_bullet_is_reached_by_path_under_a_task_a_uid_or_a_file() {
         let dir = vault(&[(
             "notes.md",
-            "- root #TODO @id(r)\n  - first\n    runs on\n\n    ```\n    - fake\n    ```\n    - one\n    - two\n  - second\n- other\n- third\n",
+            "- TODO root @id(r)\n  - first\n    runs on\n\n    ```\n    - fake\n    ```\n    - one\n    - two\n  - second\n- other\n- third\n",
         )]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
@@ -2233,7 +2220,7 @@ mod index_vault {
     /// A button the user can press twice must be safe to press twice.
     #[test]
     fn running_it_again_changes_nothing() {
-        let dir = vault(&[("notes.md", "- Buy milk #TODO\n- Call Ana #DONE\n")]);
+        let dir = vault(&[("notes.md", "- TODO Buy milk\n- DONE Call Ana\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         index_vault(&config).unwrap();
@@ -2251,7 +2238,7 @@ mod index_vault {
     fn a_copied_id_is_reissued_and_the_first_one_keeps_it() {
         let dir = vault(&[(
             "notes.md",
-            "- original #TODO @id(same00)\n- the copy #TODO @id(same00)\n",
+            "- TODO original @id(same00)\n- TODO the copy @id(same00)\n",
         )]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
@@ -2260,8 +2247,8 @@ mod index_vault {
         assert_eq!((report.written, report.reassigned), (0, 1));
         let content = read(&dir, "notes.md");
         let lines: Vec<&str> = content.lines().collect();
-        assert_eq!(lines[0], "- original #TODO @id(same00)");
-        assert!(lines[1].starts_with("- the copy #TODO @id("));
+        assert_eq!(lines[0], "- TODO original @id(same00)");
+        assert!(lines[1].starts_with("- TODO the copy @id("));
         assert!(!lines[1].contains("same00"));
     }
 
@@ -2269,14 +2256,14 @@ mod index_vault {
     /// restyle a line, or the first run would rewrite the whole vault's text.
     #[test]
     fn an_indexed_line_is_otherwise_untouched() {
-        let dir = vault(&[("notes.md", "+ Odd   spacing #TODO @z(1) @a(2) #tag\n")]);
+        let dir = vault(&[("notes.md", "+ TODO Odd   spacing @z(1) @a(2) #tag\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         index_vault(&config).unwrap();
 
         let content = read(&dir, "notes.md");
         assert!(
-            content.starts_with("+ Odd   spacing #TODO @z(1) @a(2) #tag @id("),
+            content.starts_with("+ TODO Odd   spacing @z(1) @a(2) #tag @id("),
             "was {:?}",
             content
         );
@@ -2288,7 +2275,7 @@ mod index_vault {
     fn removing_every_property_keeps_the_identity() {
         use crate::task::{TaskFields, task_set_fields};
 
-        let dir = vault(&[("notes.md", "- Buy milk #TODO @priority(A) @id(keep01)\n")]);
+        let dir = vault(&[("notes.md", "- TODO Buy milk @priority(A) @id(keep01)\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         task_set_fields(
@@ -2310,14 +2297,14 @@ mod index_vault {
     /// carrying ten random characters on every line.
     #[test]
     fn a_fresh_vault_is_numbered_from_one() {
-        let dir = vault(&[("a.md", "- one #TODO\n- two #TODO\n")]);
+        let dir = vault(&[("a.md", "- TODO one\n- TODO two\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         index_vault(&config).unwrap();
 
         let content = read(&dir, "a.md");
-        assert!(content.contains("- one #TODO @id(1)"), "was {:?}", content);
-        assert!(content.contains("- two #TODO @id(2)"), "was {:?}", content);
+        assert!(content.contains("- TODO one @id(1)"), "was {:?}", content);
+        assert!(content.contains("- TODO two @id(2)"), "was {:?}", content);
     }
 
     /// The vault is the authority, not the counter: a number worn by a task
@@ -2325,19 +2312,19 @@ mod index_vault {
     /// whole vault is read before the first id is allocated.
     #[test]
     fn a_number_already_used_later_in_the_vault_is_not_reused() {
-        let dir = vault(&[("a.md", "- needs one #TODO\n- has one #TODO @id(1)\n")]);
+        let dir = vault(&[("a.md", "- TODO needs one\n- TODO has one @id(1)\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         index_vault(&config).unwrap();
 
         let content = read(&dir, "a.md");
         assert!(
-            content.contains("- has one #TODO @id(1)"),
+            content.contains("- TODO has one @id(1)"),
             "was {:?}",
             content
         );
         assert!(
-            content.contains("- needs one #TODO @id(2)"),
+            content.contains("- TODO needs one @id(2)"),
             "was {:?}",
             content
         );
@@ -2347,18 +2334,18 @@ mod index_vault {
     /// it — and keeps going even though the earlier numbers are still in use.
     #[test]
     fn a_later_task_continues_the_sequence() {
-        let dir = vault(&[("a.md", "- one #TODO\n- two #TODO\n")]);
+        let dir = vault(&[("a.md", "- TODO one\n- TODO two\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
         index_vault(&config).unwrap();
 
         std::fs::write(
             dir.path().join("a.md"),
-            "- one #TODO @id(1)\n- two #TODO @id(2)\n- three #TODO\n",
+            "- TODO one @id(1)\n- TODO two @id(2)\n- TODO three\n",
         )
         .unwrap();
         index_vault(&config).unwrap();
 
-        assert!(read(&dir, "a.md").contains("- three #TODO @id(3)"));
+        assert!(read(&dir, "a.md").contains("- TODO three @id(3)"));
     }
 
     /// An index pass rebuilds the numbering from the vault, so a gap left by a
@@ -2370,57 +2357,46 @@ mod index_vault {
     /// disagree about what `@id(2)` names.
     #[test]
     fn a_gap_left_by_a_deleted_task_is_filled() {
-        let dir = vault(&[("a.md", "- one #TODO\n- two #TODO\n")]);
+        let dir = vault(&[("a.md", "- TODO one\n- TODO two\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
         index_vault(&config).unwrap();
 
         // "two" (id 2) is gone, and a new task takes its place in the file.
-        std::fs::write(dir.path().join("a.md"), "- one #TODO @id(1)\n- new #TODO\n").unwrap();
+        std::fs::write(dir.path().join("a.md"), "- TODO one @id(1)\n- TODO new\n").unwrap();
         index_vault(&config).unwrap();
 
         let content = read(&dir, "a.md");
-        assert!(content.contains("- new #TODO @id(2)"), "was {:?}", content);
+        assert!(content.contains("- TODO new @id(2)"), "was {:?}", content);
     }
 
     /// The smallest free number wins, even when higher ones are in use — a
     /// vault whose early ids were freed does not keep growing its id width.
     #[test]
     fn indexing_starts_at_one_when_one_is_free() {
-        let dir = vault(&[(
-            "a.md",
-            "- keeps #TODO @id(5)\n- needs #TODO\n- also #TODO\n",
-        )]);
+        let dir = vault(&[("a.md", "- TODO keeps @id(5)\n- TODO needs\n- TODO also\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
         index_vault(&config).unwrap();
 
         let content = read(&dir, "a.md");
-        assert!(
-            content.contains("- keeps #TODO @id(5)"),
-            "was {:?}",
-            content
-        );
-        assert!(
-            content.contains("- needs #TODO @id(1)"),
-            "was {:?}",
-            content
-        );
-        assert!(content.contains("- also #TODO @id(2)"), "was {:?}", content);
+        assert!(content.contains("- TODO keeps @id(5)"), "was {:?}", content);
+        assert!(content.contains("- TODO needs @id(1)"), "was {:?}", content);
+        assert!(content.contains("- TODO also @id(2)"), "was {:?}", content);
     }
 
     /// A cache left by an earlier pass must not stop the next one filling gaps:
     /// the vault is the authority, and the file is thrown away before the walk.
     #[test]
     fn a_stale_cache_does_not_hold_the_numbering_up() {
-        let dir = vault(&[("a.md", "- one #TODO\n")]);
+        let dir = vault(&[("a.md", "- TODO one\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
         index_vault(&config).unwrap();
 
         // Everything is renumbered from scratch on the next pass.
-        std::fs::write(dir.path().join("a.md"), "- fresh #TODO\n").unwrap();
+        std::fs::write(dir.path().join("a.md"), "- TODO fresh\n").unwrap();
         index_vault(&config).unwrap();
 
-        assert!(read(&dir, "a.md").contains("- fresh #TODO @id(1)"));
+        assert!(read(&dir, "a.md").contains("- TODO fresh @id(1)"));
     }
 
     /// Content handed in has nowhere to be written back to; writing to a
@@ -2428,7 +2404,7 @@ mod index_vault {
     #[test]
     fn handed_in_content_cannot_be_indexed() {
         let config = AgendaConfig::from_content(
-            [("a.md".to_string(), "- one #TODO\n".to_string())]
+            [("a.md".to_string(), "- TODO one\n".to_string())]
                 .into_iter()
                 .collect(),
         );
@@ -2471,7 +2447,7 @@ mod get_by_uid {
     /// address in the file has moved.
     #[test]
     fn a_task_is_found_after_its_address_changed() {
-        let (dir, config) = indexed("- alpha #TODO\n- target #TODO\n");
+        let (dir, config) = indexed("- TODO alpha\n- TODO target\n");
         let uid = uid_of(&config, "target");
         let before = MarkdownTaskRepository::new(config.clone())
             .load_all_tasks(false)
@@ -2485,7 +2461,7 @@ mod get_by_uid {
         let content = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
         std::fs::write(
             dir.path().join("a.md"),
-            format!("- new one #TODO\n- new two #TODO\n{}", content),
+            format!("- TODO new one\n- TODO new two\n{}", content),
         )
         .unwrap();
 
@@ -2503,7 +2479,7 @@ mod get_by_uid {
     /// A subtask carries one too, so a click on a nested row can be resolved.
     #[test]
     fn a_subtask_carries_its_own_id() {
-        let (_dir, config) = indexed("- parent #TODO\n    - child #TODO\n");
+        let (_dir, config) = indexed("- TODO parent\n    - TODO child\n");
 
         let uid = uid_of(&config, "child");
 
@@ -2548,7 +2524,7 @@ mod capture_ids {
 
     #[test]
     fn a_captured_task_is_born_with_an_id_in_an_indexed_vault() {
-        let (_dir, config) = vault("- alpha #TODO\n");
+        let (_dir, config) = vault("- TODO alpha\n");
         index_vault(&config).unwrap();
 
         capture(&config, "beta");
@@ -2558,7 +2534,7 @@ mod capture_ids {
 
     #[test]
     fn a_vault_with_no_ids_is_left_without_them() {
-        let (_dir, config) = vault("- alpha #TODO\n");
+        let (_dir, config) = vault("- TODO alpha\n");
 
         capture(&config, "beta");
 
@@ -2570,7 +2546,7 @@ mod capture_ids {
     /// top of an id that is already in use — including one typed by hand.
     #[test]
     fn the_new_id_avoids_one_the_vault_already_wears() {
-        let (_dir, config) = vault("- alpha #TODO @id(1)\n- gamma #TODO @id(2)\n");
+        let (_dir, config) = vault("- TODO alpha @id(1)\n- TODO gamma @id(2)\n");
 
         capture(&config, "beta");
 
@@ -2583,7 +2559,7 @@ mod capture_ids {
     /// the first's id back out of the vault.
     #[test]
     fn two_captures_get_different_ids() {
-        let (_dir, config) = vault("- alpha #TODO @id(1)\n");
+        let (_dir, config) = vault("- TODO alpha @id(1)\n");
 
         capture(&config, "beta");
         capture(&config, "gamma");
@@ -2606,7 +2582,7 @@ mod capture_ids {
 
         assert_eq!(id, "a.md:3");
         let written = std::fs::read_to_string(_dir.path().join("a.md")).unwrap();
-        assert_eq!(written, "- 2026\n  - 03-07\n    * #TODO beta\n- other\n");
+        assert_eq!(written, "- 2026\n  - 03-07\n    * TODO beta\n- other\n");
     }
 
     /// A line that is no bullet at all is still refused: there is nothing there
@@ -2639,12 +2615,12 @@ mod capture_ids {
     /// `file-set` does.
     #[test]
     fn a_target_in_a_missing_folder_is_created() {
-        let (dir, config) = vault("- alpha #TODO\n");
+        let (dir, config) = vault("- TODO alpha\n");
 
         task_capture(&config, "beta", "inbox/new.md", None, &HashMap::new(), &[]).unwrap();
 
         let written = std::fs::read_to_string(dir.path().join("inbox/new.md")).unwrap();
-        assert_eq!(written, "* #TODO beta\n");
+        assert_eq!(written, "* TODO beta\n");
     }
 }
 
@@ -2796,11 +2772,11 @@ mod children_code_block_peer {
     fn the_body_carries_both_code_blocks_whole() {
         assert_eq!(
             tree(SCENARIO, "migrate the blog").body,
-            "* #DONE export old posts\n\
+            "* DONE export old posts\n\
              * ```sh\n  rsync -a old/ new/\n\n  echo done\n  ```\n\
-             * #TODO rewrite permalinks\n\
+             * TODO rewrite permalinks\n\
              ```yaml\npermalink: /:year/:slug/\n\n```\n\
-             * #TODO redirect old urls"
+             * TODO redirect old urls"
         );
     }
 
@@ -3098,7 +3074,7 @@ mod code_block_mutations {
         let after = lines(&dir);
         let before = original();
         assert_eq!(after[..7], before[..7], "the code block is untouched");
-        assert_eq!(after[7], "  * #TODO new child");
+        assert_eq!(after[7], "  * TODO new child");
         assert_eq!(after[8..], before[7..]);
 
         let parent = task_get_by_id(&config, "file.md:1");
@@ -3121,7 +3097,7 @@ mod code_block_mutations {
         .unwrap();
 
         assert_eq!(id, "file.md:13");
-        assert_eq!(lines(&dir)[12], "    * #TODO captured child");
+        assert_eq!(lines(&dir)[12], "    * TODO captured child");
 
         let parent = task_get_by_id(&config, "file.md:8");
         let children: Vec<&str> = parent.children.iter().map(|c| c.title.as_str()).collect();
@@ -3133,7 +3109,7 @@ mod code_block_mutations {
         let task = tree(SCENARIO, "task with a code body");
         assert_eq!(
             task.body,
-            "```js\nconst flush = true;\n\n```\n- #TODO subtask under the code body"
+            "```js\nconst flush = true;\n\n```\n- TODO subtask under the code body"
         );
         assert_eq!(task.children.len(), 1);
     }
@@ -3154,7 +3130,7 @@ mod code_block_mutations {
 
         let after = lines(&dir);
         assert_eq!(after[13].trim(), "replaced");
-        assert_eq!(after[14], "- #DONE sibling at the end");
+        assert_eq!(after[14], "- DONE sibling at the end");
         assert!(!after.iter().any(|line| line.contains("const flush")));
         assert_eq!(after.len(), original().len() - 4);
     }
@@ -3166,7 +3142,7 @@ mod code_block_mutations {
         let report = index_vault(&config).unwrap();
 
         let after = lines(&dir);
-        assert_eq!(after[21], "    - #TODO an example, not a task");
+        assert_eq!(after[21], "    - TODO an example, not a task");
         assert!(after[0].contains("@id("));
         assert_eq!(report.tasks, 8);
     }
@@ -3201,7 +3177,7 @@ mod portals {
         assert_eq!(bullet.path, "0.0");
         assert_eq!(bullet.uid.as_deref(), Some("c1"));
         assert_eq!(bullet.text, "first child @id(c1)\ncontinuation line");
-        assert_eq!(bullet.body, "- grandchild #TODO @id(t1)");
+        assert_eq!(bullet.body, "- TODO grandchild @id(t1)");
         assert!(bullet.task.is_none(), "not a task line");
     }
 
@@ -3213,7 +3189,7 @@ mod portals {
         assert_eq!(bullet.text, "Project @id(p1)");
         assert_eq!(
             bullet.body,
-            "- first child @id(c1)\n  continuation line\n  - grandchild #TODO @id(t1)\n- second child"
+            "- first child @id(c1)\n  continuation line\n  - TODO grandchild @id(t1)\n- second child"
         );
     }
 
@@ -3292,11 +3268,11 @@ mod portals {
 
         assert_eq!(bullet.uid.as_deref(), Some("c1"));
         assert_eq!(bullet.text, "renamed @id(c1)\nstill renamed");
-        assert_eq!(bullet.body, "- grandchild #TODO @id(t1)");
+        assert_eq!(bullet.body, "- TODO grandchild @id(t1)");
         assert_eq!(
             read(&dir, "a.md"),
             a_md_with_second_line_block(
-                "  - renamed @id(c1)\n    still renamed\n    - grandchild #TODO @id(t1)"
+                "  - renamed @id(c1)\n    still renamed\n    - TODO grandchild @id(t1)"
             )
         );
     }
@@ -3312,7 +3288,7 @@ mod portals {
         assert_eq!(
             read(&dir, "a.md"),
             a_md_with_second_line_block(
-                "  - run `@id(x)` now @id(c1)\n    - grandchild #TODO @id(t1)"
+                "  - run `@id(x)` now @id(c1)\n    - TODO grandchild @id(t1)"
             )
         );
     }
@@ -3560,7 +3536,7 @@ mod stale_address {
         let original = read();
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let result = task_line_set(&config, "tasks.md:2", "* #TODO replaced");
+        let result = task_line_set(&config, "tasks.md:2", "* TODO replaced");
         let after = read();
         restore(&original);
 
@@ -3617,8 +3593,8 @@ mod stale_address {
 
         assert_eq!(response["code"], 200, "response: {}", response);
         assert_eq!(response["task"]["id"], "tasks.md:3");
-        assert!(after.contains("* #TODO second task @id(s2)\n    - rewritten note\n"));
-        assert!(after.contains("* #TODO first task\n    - a plain bullet under it\n"));
+        assert!(after.contains("* TODO second task @id(s2)\n    - rewritten note\n"));
+        assert!(after.contains("* TODO first task\n    - a plain bullet under it\n"));
     }
 
     #[test]
@@ -3641,11 +3617,11 @@ mod stale_address {
         assert_eq!(response["code"], 200, "response: {}", response);
         assert_eq!(response["task"]["id"], "tasks.md:3");
         assert!(
-            after.contains("* #DONE second task @id(s2) @priority(1)\n"),
+            after.contains("* DONE second task @id(s2) @priority(1)\n"),
             "after: {}",
             after
         );
-        assert!(after.contains("* #TODO first task\n"));
+        assert!(after.contains("* TODO first task\n"));
     }
 
     #[test]
@@ -3686,7 +3662,7 @@ mod stale_address {
         restore(&original);
 
         assert_eq!(
-            after.contains("#NOT_A_STATE"),
+            after.contains("NOT_A_STATE"),
             after.contains("@k(v)"),
             "after: {}",
             after
@@ -3856,7 +3832,7 @@ mod search_bullets {
         assert_eq!(first.uid.as_deref(), Some("7"));
         assert_eq!(
             first.text,
-            "dig the garden bed before #TODO @due(2026-10-01)"
+            "TODO dig the garden bed before @due(2026-10-01)"
         );
         let task = first.task.as_ref().expect("a task line");
         assert_eq!(task.id, "notes.md:3");
@@ -3873,7 +3849,7 @@ mod search_bullets {
                 ("the slow **garden** plan", Some("2"))
             ]
         );
-        assert_eq!(first.hits, vec![[8, 14], [15, 18]]);
+        assert_eq!(first.hits, vec![[13, 19], [20, 23]]);
     }
 
     #[test]
@@ -4101,7 +4077,7 @@ mod backlinks_scenario {
                 (
                     "index.md:10",
                     "0.0.0",
-                    "see [[target]] soon #TODO",
+                    "TODO see [[target]] soon",
                     vec!["projects", "reading list"],
                 ),
                 (
@@ -4186,7 +4162,7 @@ mod bullet_backlinks_scenario {
                 (
                     "notes/other.md:2",
                     "0.0",
-                    "read [[id:7]] later #TODO",
+                    "TODO read [[id:7]] later",
                     false,
                     vec!["projects"]
                 ),
@@ -4505,8 +4481,8 @@ mod overlay_scenario {
     use clap::Parser;
     use std::collections::BTreeMap;
 
-    const NOTES: &str = "- kept on disk #TODO @id(k1)\n- typed in the browser #TODO @id(t1)\n- a portal source, edited @id(p1)\n  - its child\n";
-    const FRESH: &str = "- born in memory #TODO\n";
+    const NOTES: &str = "- TODO kept on disk @id(k1)\n- TODO typed in the browser @id(t1)\n- a portal source, edited @id(p1)\n  - its child\n";
+    const FRESH: &str = "- TODO born in memory\n";
 
     fn held() -> BTreeMap<String, String> {
         [("notes.md", NOTES), ("fresh.md", FRESH)]
@@ -4649,7 +4625,7 @@ mod overlay_scenario {
         assert_eq!(notes["beforeSha256"], content_sha256(&disk["notes.md"]));
         let after = notes["after"].as_str().unwrap();
         assert!(
-            after.starts_with("- #DONE kept on disk @id(k1)\n"),
+            after.starts_with("- DONE kept on disk @id(k1)\n"),
             "{}",
             after
         );
@@ -4680,7 +4656,7 @@ mod overlay_scenario {
         assert_eq!(answer["files"]["notes.md"]["before"], NOTES);
         assert_eq!(
             answer["files"]["notes.md"]["after"],
-            NOTES.replace("browser #TODO", "browser #DONE")
+            NOTES.replace("TODO typed in the browser", "DONE typed in the browser")
         );
     }
 
@@ -4710,7 +4686,7 @@ mod overlay_scenario {
             file["after"]
                 .as_str()
                 .unwrap()
-                .starts_with("* #TODO new one @id(")
+                .starts_with("* TODO new one @id(")
         );
     }
 
@@ -4824,7 +4800,7 @@ mod overlay_scenario {
         assert_eq!(on_disk(&dir), disk);
         let file = &answer["files"]["capture.md"];
         assert_eq!(file["before"], serde_json::Value::Null);
-        assert!(file["after"].as_str().unwrap().starts_with("* #TODO added"));
+        assert!(file["after"].as_str().unwrap().starts_with("* TODO added"));
     }
 
     /// A write that did not go through has nothing to show.
@@ -4998,7 +4974,7 @@ mod change_tags_scenario {
         assert_eq!(answer["code"], 200);
         assert_eq!(
             line(&dir, 1),
-            "- Plan the trip #TODO @scheduled(2026-10-12) @priority(A) #travel"
+            "- TODO Plan the trip @scheduled(2026-10-12) @priority(A) #travel"
         );
         assert_eq!(answer["task"]["tags"], serde_json::json!(["travel"]));
     }
@@ -5009,7 +4985,7 @@ mod change_tags_scenario {
 
         change(&config, 2, &[], &["work"]);
 
-        assert_eq!(line(&dir, 2), "- Pack the bag #TODO #home @id(c2)");
+        assert_eq!(line(&dir, 2), "- TODO Pack the bag #home @id(c2)");
     }
 
     #[test]
@@ -5018,7 +4994,7 @@ mod change_tags_scenario {
 
         change(&config, 3, &[], &["garden"]);
 
-        assert_eq!(line(&dir, 3), "- Water plants #TODO #daily");
+        assert_eq!(line(&dir, 3), "- TODO Water plants #daily");
     }
 
     #[test]
@@ -5042,7 +5018,7 @@ mod change_tags_scenario {
 
         change(&config, 4, &[], &["work", "absent"]);
 
-        assert_eq!(line(&dir, 4), "- Fix the #work-life balance #TODO");
+        assert_eq!(line(&dir, 4), "- TODO Fix the #work-life balance");
     }
 
     #[test]
@@ -5119,7 +5095,7 @@ mod change_tokens_scenario {
         assert_eq!(answer["code"], 200, "{}", answer);
         assert_eq!(
             line(&dir, 1),
-            "- Pay the rent #TODO @cost($5 $0 $$ $name ${1})"
+            "- TODO Pay the rent @cost($5 $0 $$ $name ${1})"
         );
     }
 
@@ -5165,7 +5141,7 @@ mod change_tokens_scenario {
 
         assert_eq!(
             line(&dir, 1),
-            "- Run `grep #urgent` on the logs #TODO #ops #urgent"
+            "- TODO Run `grep #urgent` on the logs #ops #urgent"
         );
     }
 
@@ -5178,7 +5154,7 @@ mod change_tokens_scenario {
             &["change", "--task-id", "tasks.md:2", "--property", "due"],
         );
 
-        assert_eq!(line(&dir, 2), "- Call  Bob #TODO @who(me)");
+        assert_eq!(line(&dir, 2), "- TODO Call  Bob @who(me)");
     }
 
     #[test]
@@ -5192,7 +5168,7 @@ mod change_tokens_scenario {
         );
 
         assert_eq!(task["task"]["state"], "DONE");
-        assert_eq!(line(&dir, 3), "- Write the `#TODO` docs #TODO");
+        assert_eq!(line(&dir, 3), "- TODO Write the `#TODO` docs");
     }
 
     #[test]
@@ -5224,7 +5200,7 @@ mod change_tokens_scenario {
 
         assert_eq!(
             line(&dir, 4),
-            "- Explain `@due(x)` and `@id(abc)` #TODO @due(2026-10-21)"
+            "- TODO Explain `@due(x)` and `@id(abc)` @due(2026-10-21)"
         );
     }
 
@@ -5237,7 +5213,7 @@ mod change_tokens_scenario {
             &["change", "--task-id", "tasks.md:5", "--property", "due"],
         );
 
-        assert_eq!(line(&dir, 5), "- Ship `@due(x)` notes #TODO");
+        assert_eq!(line(&dir, 5), "- TODO Ship `@due(x)` notes");
     }
 
     #[test]
@@ -5304,7 +5280,7 @@ mod tab_indent_scenario {
         let answer = run(&dir, &["set", "--id", "tasks.md:2", "--title", "renamed"]);
 
         assert_eq!(answer["code"], 200, "{}", answer);
-        assert_eq!(line(&dir, 2), "\t- #TODO renamed");
+        assert_eq!(line(&dir, 2), "\t- TODO renamed");
         let task = run(&dir, &["task", "--task-id", "tasks.md:2"]);
         assert_eq!(task["task"]["parent"], "tasks.md:1");
     }
@@ -5319,7 +5295,7 @@ mod tab_indent_scenario {
         );
 
         assert_eq!(answer["code"], 200, "{}", answer);
-        assert_eq!(line(&dir, 2), "\t- child one #TODO @k(v)");
+        assert_eq!(line(&dir, 2), "\t- TODO child one @k(v)");
     }
 
     #[test]
@@ -5332,7 +5308,7 @@ mod tab_indent_scenario {
         );
 
         assert_eq!(answer["code"], 200, "{}", answer);
-        assert_eq!(line(&dir, 5), "\u{a0}- no-break indent #TODO @k(v)");
+        assert_eq!(line(&dir, 5), "\u{a0}- TODO no-break indent @k(v)");
     }
 
     #[test]
@@ -5345,9 +5321,9 @@ mod tab_indent_scenario {
         );
 
         assert_eq!(answer["code"], 200, "{}", answer);
-        assert_eq!(line(&dir, 3).trim(), "- child two #TODO");
+        assert_eq!(line(&dir, 3).trim(), "- TODO child two");
         assert!(line(&dir, 4).contains("new one"), "{}", line(&dir, 4));
-        assert_eq!(line(&dir, 5), "- Sibling #TODO");
+        assert_eq!(line(&dir, 5), "- TODO Sibling");
     }
 }
 
@@ -5425,7 +5401,7 @@ mod one_outline_rule {
 
         assert_eq!(
             task_get_by_id(&config(), &a).body,
-            "#later follow up\n- A1 #TODO"
+            "#later follow up\n- TODO A1"
         );
         assert_eq!(child_ids(&a), vec![format!("{}:8", file)]);
         assert_eq!(captured_under(file, 6), format!("{}:9", file));
@@ -5476,7 +5452,7 @@ mod one_outline_rule {
         task_set_fields(&config, &a, &fields).unwrap();
         let written = std::fs::read_to_string(dir.path().join(file)).unwrap();
         assert!(
-            written.ends_with("- #TODO A\n    new\n  ## sub\n  more\n"),
+            written.ends_with("- TODO A\n    new\n  ## sub\n  more\n"),
             "{}",
             written
         );

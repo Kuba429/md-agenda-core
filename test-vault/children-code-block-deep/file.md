@@ -1,5 +1,5 @@
-* #IN_PROGRESS rebuild the kitchen @project(house) #diy
-    * #DELEGATED order cabinets
+* IN_PROGRESS rebuild the kitchen @project(house) #diy
+    * DELEGATED order cabinets
       * measurements?
         - ~~ask the carpenter first~~
         - options
@@ -25,21 +25,21 @@
               };
 
               ```
-        * #TODO confirm the measurements
-    * #TODO pick the tiles
+        * TODO confirm the measurements
+    * TODO pick the tiles
       - ```
         grout: grey
 
         ```
-      * #NEXT order tile samples
+      * NEXT order tile samples
         - ```txt
           sample A
 
           sample B
           ```
-        * #TODO compare samples
-    * #TODO paint the walls
-    - #CANCELLED hire a plumber
+        * TODO compare samples
+    * TODO paint the walls
+    - CANCELLED hire a plumber
         - ### plumbing
           - notes
             - ```md
@@ -48,9 +48,9 @@
               - #TODO not a task either
               ```
         - reuse the old pipes
-    * #TODO install lights
+    * TODO install lights
       - keep it simple
-* #TODO clean up
+* TODO clean up
 
 # Test Case: code blocks nested several levels down, with peers at every level
 ### assumptions

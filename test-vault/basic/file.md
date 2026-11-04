@@ -1,4 +1,4 @@
-* #TODO task
+* TODO task
 
 # Test case
 ## query all tasks without any filters

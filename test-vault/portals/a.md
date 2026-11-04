@@ -1,7 +1,7 @@
 - Project @id(p1)
   - first child @id(c1)
     continuation line
-    - grandchild #TODO @id(t1)
+    - TODO grandchild @id(t1)
   - second child
 - ![[id:c1]]
 
