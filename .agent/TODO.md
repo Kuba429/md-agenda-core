@@ -30,10 +30,14 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
       Resume: `git switch state-keyword && git merge vibe`.
     - Progress:
         - [x] converter, on `vibe` (it must run while the installed core still reads hashtags)
-        - [ ] core: parser, writers, grep pattern, unit tests
-        - [ ] core: `test-vault` fixtures converted (the converter itself does it), integration tests green
-        - [ ] core: `API.md`, `README.md`, `.agent/GLOSSARY.md`
-        - [ ] web: frontend parser and writers, backend capture, unit + component + e2e green
+        - [x] core: parser, writers, grep pattern, unit tests (`9c5d469d`) — `line::lead_word`/
+          `state_slot`, `task::state_of` (was `state_tag`); the rg pattern is
+          `^[^\S\n]*[-*+] (STATES)(\s|$)`; a tag query's pattern is the tags alone; `links`
+          no longer filters states out of tags
+        - [x] core: `test-vault` fixtures converted by the converter, all checks passed; 547 tests
+          green (`9c5d469d`)
+        - [x] core: `API.md`, `README.md`, `AGENTS.md`, `.agent/GLOSSARY.md` (`bb91e3f9`)
+        - [ ] web (next): frontend parser and writers, backend capture, unit + component + e2e green
         - [ ] nvim: `taskline.lua`, `view.lua`, syntax, README
         - [ ] ship: convert the real vault (the user runs it), merge into `vibe`, `cargo install`
     - Decided 2026-11-04: S1 a non-bullet task (heading, prose) is bulletized, `## #TODO H` as
