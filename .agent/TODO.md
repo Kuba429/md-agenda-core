@@ -37,10 +37,17 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
         - [x] core: `test-vault` fixtures converted by the converter, all checks passed; 547 tests
           green (`9c5d469d`)
         - [x] core: `API.md`, `README.md`, `AGENTS.md`, `.agent/GLOSSARY.md` (`bb91e3f9`)
-        - [ ] web (next): frontend parser and writers, backend capture, unit + component + e2e green —
-          chunks W1–W3, N1 in `web/frontend/docs/handoff-2026-11-04-state-keyword.md`
-        - [ ] nvim: `taskline.lua`, `view.lua`, syntax, README
-        - [ ] ship: convert the real vault (the user runs it), merge into `vibe`, `cargo install`
+        - [x] web: frontend grammar (`task/grammar.ts` `leadWord`/`writtenState`/`stateOnLine`),
+          readers and writers, backend capture; unit 1691, component 841, backend 80, e2e 342
+          green against the branch build (2026-11-05)
+        - [x] nvim: `taskline.lua`, highlight, README; smoke 108 green against the branch build
+        - [ ] ship (next, the user): convert the real vault, then from the repo root:
+          `git switch state-keyword && git merge vibe`, `git switch vibe && git merge state-keyword`,
+          `cargo install --path core`, restart the servers, `./push-upstream.sh`
+        - Open after ship: the outline's `bulletMarker` takes several spaces after the marker and
+          core one (`-  TODO x` is a task to the web, prose to core); the export dialog's
+          Markdown/Plain text switch no longer changes anything (only the state differed); the
+          `.agent/TODO.md` files are written `- #TODO …` themselves
     - Decided 2026-11-04: S1 a non-bullet task (heading, prose) is bulletized, `## #TODO H` as
       `- TODO H`, the heading level dropped; S2 a plain bullet opening with a state word is
       escaped, `* \TODO list`; S3 a second state hashtag stays an ordinary tag. Tasks in a table
