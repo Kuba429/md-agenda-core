@@ -93,7 +93,7 @@ holds the mechanical workflow and outranks this file for that.
   unchecked. `file-move`, `file-delete` and `file-put` still write directly; all three are
   refused under `--no-write`.
 - **A client's unwritten text is an overlay, and `--no-write` writes into it** (2026-10-09, for
-  the web client's in-memory repository, `docs/task-repository-plan.md`). The client holds
+  the web client's in-memory repository). The client holds
   edits it has not synced; queries must see them and a mutation must start from them. One
   mechanism serves both: reads take overlaid files from the request; under `--no-write` a write
   lands in the overlay — so a later read in the same command sees it (**the sink feeds the
