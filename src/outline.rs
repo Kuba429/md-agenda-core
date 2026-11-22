@@ -1,17 +1,17 @@
 //! The outline of one markdown file: which bullet each line hangs under, and
-//! which lines each line's subtree covers. The one rule (C9) every reader of
+//! which lines each line's subtree covers. The one rule (C10) every reader of
 //! structure asks — a task's parent, children and body, where a subtask is
 //! inserted, a bullet's path, text and body, search's trails:
 //!
-//! - a non-blank line outside fenced code closes every open line at its indent
-//!   or deeper — a bullet or not;
-//! - a heading (`#`–`######` and a space, at any indent) closes them all;
-//! - a blank line and a line inside a fence close nothing, and belong to the
-//!   subtree they sit in.
+//! - a bullet closes every open bullet at its indent or deeper;
+//! - any other line — prose, a heading, code, a blank line, at any indent —
+//!   closes nothing: it belongs to the nearest open bullet, as its text or its
+//!   body.
 //!
-//! A bullet's parent is the nearest bullet still open when it is read. A
-//! subtree ends after its last line of content: blank lines after it belong to
-//! the file.
+//! A line before the file's first bullet belongs to no bullet. A subtree ends
+//! after its last line of content: blank lines after it belong to the file.
+//! A file with an unbulleted line at column 0 after a bullet is no outline to
+//! the clients (D122); core still reads it this way.
 
 use crate::code_block::code_lines;
 use crate::line;
@@ -57,31 +57,30 @@ impl Outline {
                 continue;
             }
 
+            if !line::is_bullet(text) {
+                outline.parent[i] = open.last().map(|each| each.line);
+                content_end = i + 1;
+                continue;
+            }
+
             let indent = line::indent(text);
-            let heading = line::is_heading(text);
             while let Some(top) = open.last() {
-                if !heading && top.indent < indent {
+                if top.indent < indent {
                     break;
                 }
                 outline.end[top.line] = content_end;
                 open.pop();
             }
 
-            let parent = open
-                .iter()
-                .rev()
-                .map(|each| each.line)
-                .find(|&at| outline.bullet[at]);
+            let parent = open.last().map(|each| each.line);
             outline.parent[i] = parent;
-            if line::is_bullet(text) {
-                outline.bullet[i] = true;
-                let siblings_before = match parent {
-                    Some(at) => &mut children_seen[at],
-                    None => &mut roots_seen,
-                };
-                outline.position[i] = *siblings_before;
-                *siblings_before += 1;
-            }
+            outline.bullet[i] = true;
+            let siblings_before = match parent {
+                Some(at) => &mut children_seen[at],
+                None => &mut roots_seen,
+            };
+            outline.position[i] = *siblings_before;
+            *siblings_before += 1;
 
             open.push(Open { line: i, indent });
             content_end = i + 1;
@@ -185,21 +184,33 @@ mod tests {
     }
 
     #[test]
-    fn prose_closes_what_is_at_its_indent_or_deeper() {
+    fn prose_at_any_indent_closes_nothing() {
         let tree = outline("- a\n  - b\n  prose\n    - c\nflush\n  - d");
-        assert_eq!(tree.parent(3), Some(0));
-        assert_eq!(tree.end(1), 2);
-        assert_eq!(tree.end(0), 4);
-        assert_eq!(tree.parent(5), None);
+        assert_eq!(tree.parent(2), Some(1));
+        assert_eq!(tree.parent(3), Some(1));
+        assert_eq!(tree.parent(4), Some(3));
+        assert_eq!(tree.parent(5), Some(0));
+        assert_eq!(tree.end(1), 5);
+        assert_eq!(tree.end(0), 6);
     }
 
     #[test]
-    fn any_heading_closes_everything_and_a_tag_line_does_not() {
-        let tree = outline("- a\n  #later\n  - b\n  ### h\n    - c");
+    fn a_heading_at_any_level_is_the_bullets_text() {
+        let tree = outline("- a\n  #later\n  - b\n## h\n    - c\n- d");
         assert_eq!(tree.parent(2), Some(0));
-        assert_eq!(tree.end(0), 3);
-        assert_eq!(tree.parent(4), None);
-        assert_eq!(tree.path(4), "1");
+        assert_eq!(tree.parent(3), Some(2));
+        assert_eq!(tree.parent(4), Some(2));
+        assert_eq!(tree.path(4), "0.0.0");
+        assert_eq!(tree.end(0), 5);
+        assert_eq!(tree.path(5), "1");
+    }
+
+    #[test]
+    fn text_before_the_first_bullet_is_nobodys() {
+        let tree = outline("# Title\nintro\n- a\n  - b");
+        assert_eq!(tree.parent(1), None);
+        assert_eq!(tree.path(2), "0");
+        assert_eq!(tree.children(None), vec![2]);
     }
 
     #[test]
@@ -212,9 +223,10 @@ mod tests {
 
     #[test]
     fn a_bullets_text_runs_to_its_first_child() {
-        let tree = outline("- a\n  one\n\n  two\n  - b\n  after");
+        let tree = outline("- a\n  one\n\n  two\n  - b\n  after\n- c");
         assert_eq!(tree.text_end(0), 4);
-        assert_eq!(tree.text_end(4), 5);
+        assert_eq!(tree.text_end(4), 6);
+        assert_eq!(tree.end(4), 6);
         assert_eq!(tree.end(0), 6);
     }
 }
