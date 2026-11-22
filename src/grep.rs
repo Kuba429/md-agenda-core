@@ -8,7 +8,7 @@ use regex::Regex;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::split_lines_lossy;
-use crate::line::{lead_word, tag_ranges};
+use crate::line::{lead_word, tags};
 use crate::query::{GrepStrategy, strategy_regex};
 use crate::source::VaultSource;
 
@@ -131,10 +131,7 @@ fn line_check_for(strategy: &GrepStrategy) -> LineCheck {
 }
 
 fn line_tag_names(line: &str) -> Vec<&str> {
-    tag_ranges(line)
-        .into_iter()
-        .map(|range| &line[range.start + 1..range.end])
-        .collect()
+    tags(line).into_iter().map(|written| written.name).collect()
 }
 
 fn line_has_any_state(states: &[String], line: &str) -> bool {

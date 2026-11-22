@@ -12,7 +12,7 @@ use crate::bullet_search::{TrailStep, trail_of, without_id};
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::index::bullet_wearing;
-use crate::line::{self, Target, WrittenLink, prose, tag_ranges};
+use crate::line::{self, Target, WrittenLink, prose};
 use crate::outline::Outline;
 use crate::search::{TextMatch, search_bullet_links};
 use once_cell::sync::Lazy;
@@ -419,10 +419,9 @@ fn percent_encode(path: &str) -> String {
 /// The tags written on a line, outside its links — a link's `#heading` is an
 /// anchor, not a tag. A task's state is a word, not a tag, so it is never among them.
 fn line_tags(prose: &str) -> Vec<String> {
-    let without_links = line::without_links(prose);
-    tag_ranges(&without_links)
+    line::tags(prose)
         .into_iter()
-        .map(|range| without_links[range.start + 1..range.end].to_string())
+        .map(|written| written.name.to_string())
         .collect()
 }
 

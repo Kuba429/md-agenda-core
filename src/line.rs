@@ -182,13 +182,18 @@ pub(crate) fn targets(line: &str) -> Vec<Target<'_>> {
     links(line).into_iter().map(|link| link.target).collect()
 }
 
-/// The prose with each link reduced to what it shows: a wikilink to a space, a markdown
-/// link to its label, so a `#heading` anchor inside one is not read as a tag.
+/// The prose with every link blanked byte for byte, label and target alike: a tag is never
+/// read inside a link (D125), so `[see #x](u)`, `[[note #x]]` and a `#heading` anchor are text,
+/// and every range found still indexes the line as written.
 pub(crate) fn without_links(prose: &str) -> String {
-    let without_wikilinks = WIKILINK_RE.replace_all(prose, " ");
-    MARKDOWN_LINK_RE
-        .replace_all(&without_wikilinks, "$1")
-        .into_owned()
+    let mut blanked = prose.to_string();
+    for link in WIKILINK_RE
+        .find_iter(prose)
+        .chain(MARKDOWN_LINK_RE.find_iter(prose))
+    {
+        blanked.replace_range(link.range(), &" ".repeat(link.len()));
+    }
+    blanked
 }
 
 /// The word written right after a bullet's marker and its one space: where a task's state
@@ -275,11 +280,10 @@ pub(crate) struct WrittenTag<'a> {
 }
 
 /// Every tag on a line, in order — never one inside inline code, where
-/// `` `#x` `` is text. The code is blanked byte for byte, so the ranges still
-/// index the line as written.
+/// `` `#x` `` is text, nor inside a link. Both are blanked byte for byte, so the
+/// ranges still index the line as written.
 pub(crate) fn tags(line: &str) -> Vec<WrittenTag<'_>> {
-    let prose = prose(line);
-    tag_ranges(&prose)
+    tag_ranges(&without_links(&prose(line)))
         .into_iter()
         .map(|range| WrittenTag {
             name: &line[range.start + 1..range.end],

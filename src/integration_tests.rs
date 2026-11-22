@@ -5230,13 +5230,38 @@ mod change_tokens_scenario {
         let fragment = run(&dir, &["task", "--task-id", "tasks.md:2"]);
         let punctuated = run(&dir, &["task", "--task-id", "tasks.md:3"]);
 
-        assert_eq!(ids, vec!["tasks.md:2", "tasks.md:3"]);
+        assert_eq!(
+            ids,
+            vec![
+                "tasks.md:2",
+                "tasks.md:3",
+                "tasks.md:7",
+                "tasks.md:8",
+                "tasks.md:9"
+            ]
+        );
         assert_eq!(fragment["task"]["tags"], serde_json::json!([]));
         assert_eq!(punctuated["task"]["tags"], serde_json::json!(["urgent"]));
         assert_eq!(
             run(&dir, &["get", "--query", "tag:ops"]),
             serde_json::json!([])
         );
+    }
+
+    #[test]
+    fn a_tag_inside_a_link_is_no_tag() {
+        let dir = copy("tag-boundaries");
+
+        let label = run(&dir, &["task", "--task-id", "tasks.md:7"]);
+        let wikilink = run(&dir, &["task", "--task-id", "tasks.md:8"]);
+        let after = run(&dir, &["task", "--task-id", "tasks.md:9"]);
+
+        assert_eq!(label["task"]["tags"], serde_json::json!([]));
+        assert_eq!(wikilink["task"]["tags"], serde_json::json!([]));
+        assert_eq!(after["task"]["tags"], serde_json::json!(["after"]));
+        for query in ["tag:inlabel", "tag:inwiki"] {
+            assert_eq!(run(&dir, &["get", "--query", query]), serde_json::json!([]));
+        }
     }
 }
 
