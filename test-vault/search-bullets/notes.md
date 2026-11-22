@@ -1,3 +1,4 @@
+A loose garden bed paragraph
 - # Projects
   - the slow **garden** plan @id(2)
     - TODO dig the garden bed before @due(2026-10-01) @id(7)
@@ -8,5 +9,4 @@
     ```
     - garden bed in code
     ```
-A loose garden bed paragraph
 - żółw garden bed

@@ -3813,11 +3813,11 @@ mod search_bullets {
         assert_eq!(
             addresses("garden bed"),
             vec![
-                "notes.md:3",
-                "notes.md:11",
+                "notes.md:1",
+                "notes.md:4",
                 "notes.md:12",
-                "notes.md:5",
-                "notes.md:4"
+                "notes.md:6",
+                "notes.md:5"
             ]
         );
     }
@@ -3825,19 +3825,16 @@ mod search_bullets {
     #[test]
     fn a_match_carries_its_place_task_trail_and_hits() {
         let found = search_bullets(&config(), "garden bed", 50).unwrap();
-        let first = &found.matches[0];
+        let dig = &found.matches[1];
 
-        assert_eq!(first.file, "notes.md");
-        assert_eq!(first.path, "0.0.0");
-        assert_eq!(first.uid.as_deref(), Some("7"));
-        assert_eq!(
-            first.text,
-            "TODO dig the garden bed before @due(2026-10-01)"
-        );
-        let task = first.task.as_ref().expect("a task line");
-        assert_eq!(task.id, "notes.md:3");
+        assert_eq!(dig.file, "notes.md");
+        assert_eq!(dig.path, "0.0.0");
+        assert_eq!(dig.uid.as_deref(), Some("7"));
+        assert_eq!(dig.text, "TODO dig the garden bed before @due(2026-10-01)");
+        let task = dig.task.as_ref().expect("a task line");
+        assert_eq!(task.id, "notes.md:4");
         assert_eq!(task.state, "TODO");
-        let trail: Vec<(&str, Option<&str>)> = first
+        let trail: Vec<(&str, Option<&str>)> = dig
             .trail
             .iter()
             .map(|step| (step.text.as_str(), step.uid.as_deref()))
@@ -3849,7 +3846,7 @@ mod search_bullets {
                 ("the slow **garden** plan", Some("2"))
             ]
         );
-        assert_eq!(first.hits, vec![[13, 19], [20, 23]]);
+        assert_eq!(dig.hits, vec![[13, 19], [20, 23]]);
     }
 
     #[test]
@@ -3858,7 +3855,7 @@ mod search_bullets {
 
         assert_eq!(found.matches.len(), 1);
         let paragraph = &found.matches[0];
-        assert_eq!(paragraph.address, "notes.md:11");
+        assert_eq!(paragraph.address, "notes.md:1");
         assert_eq!(paragraph.path, "");
         assert!(paragraph.trail.is_empty());
         assert_eq!(paragraph.text, "A loose garden bed paragraph");
@@ -3869,7 +3866,7 @@ mod search_bullets {
         let found = search_bullets(&config(), "compost", 50).unwrap();
 
         assert_eq!(found.matches.len(), 1);
-        assert_eq!(found.matches[0].address, "notes.md:5");
+        assert_eq!(found.matches[0].address, "notes.md:6");
         assert_eq!(
             found.matches[0].text,
             "wrapped bullet\ncompost for the garden bed on its second line"
@@ -3916,7 +3913,7 @@ mod search_bullets {
 
     #[test]
     fn a_quoted_phrase_is_one_word() {
-        assert_eq!(addresses("\"bed of the\""), vec!["notes.md:4"]);
+        assert_eq!(addresses("\"bed of the\""), vec!["notes.md:5"]);
         assert!(addresses("\"garden words\"").is_empty());
     }
 
@@ -3938,7 +3935,7 @@ mod search_bullets {
             .collect();
         assert_eq!(
             found,
-            vec!["a.md:3", "a.md:11", "a.md:12", "a.md:5", "a.md:4"]
+            vec!["a.md:1", "a.md:4", "a.md:12", "a.md:6", "a.md:5"]
         );
     }
 }
@@ -5438,7 +5435,10 @@ mod one_outline_rule {
         assert_eq!(child_ids(&a), vec![step.clone()]);
         assert_eq!(task_get_by_id(&config(), &a).body, "## Plan\n- TODO step");
         assert_eq!(bullet_by_address(&config(), &step).unwrap().path, "0.0");
-        assert_eq!(bullet_by_address(&config(), &a).unwrap().text, "TODO A\n## Plan");
+        assert_eq!(
+            bullet_by_address(&config(), &a).unwrap().text,
+            "TODO A\n## Plan"
+        );
     }
 
     #[test]
@@ -5504,7 +5504,11 @@ mod one_outline_rule {
         );
         let written = set_body(file, 6, "one\n\ntwo");
         assert!(written.contains("\n\n"), "{}", written);
-        assert!(written.ends_with("one\n\n    two\n- TODO next\n"), "{}", written);
+        assert!(
+            written.ends_with("one\n\n    two\n- TODO next\n"),
+            "{}",
+            written
+        );
     }
 
     #[test]
