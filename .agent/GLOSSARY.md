@@ -100,8 +100,9 @@ file's lines, and a `write()` back through the source. The single seam for touch
 
 ## Outline
 
-`outline.rs` — one file's tree, built in one pass under the one rule (C9): a non-blank line
-outside code closes every open line at its indent or deeper, a heading closes them all. Answers
+`outline.rs` — one file's tree, built in one pass under the one rule (C10): a bullet closes every
+open bullet at its indent or deeper; any other line closes nothing and is the nearest open
+bullet's. Answers
 `end` (where a line's subtree stops — the one definition, shared by reader and writer; a blank
 line inside is content, trailing blanks are the file's), `text_end`, `children`, `ancestors`,
 `path`, `walk`, `is_bullet`, `code`. Parent, children, body, insert index, bullet paths and

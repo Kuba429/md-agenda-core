@@ -56,8 +56,12 @@ holds the mechanical workflow and outranks this file for that.
   `  #later` made `capture` insert mid-body; the bullet tree ignored prose and headings; and
   `search-bullets` cut a bullet's text at a blank line that `bullet` read through. Now one pass
   with an open-lines stack answers parent, end, children, path and text end, and every reader
-  asks it: a non-blank non-code line closes what is open at its indent or deeper, a heading
-  (`#`–`######` + space, `line::is_heading`) closes all, a `#tag` line is prose. **A new reader
+  asks it. **C10 (2026-11-22) replaced C9's closing rule:** only a bullet closes (what is open at
+  its indent or deeper); prose, a heading or a fence at any indent is the nearest open bullet's
+  text, so `line::is_heading` went. A file with such a line at column 0 is an invalid outline to
+  the clients (D122), read this way all the same. Probing it, 44 test files kept their notes at
+  column 0 *after* the bullets, now the last bullet's text; the five whose tests noticed moved
+  their notes above the first bullet or gained a last task to hold them. **A new reader
   of structure asks `Outline`; it never walks indentation itself.** A subtask is inserted at
   `end`, so it lands before the blank lines that follow a subtree, not after them.
 - **Every scan reading structure from indentation must step over blank lines and code.**
@@ -145,8 +149,8 @@ holds the mechanical workflow and outranks this file for that.
 - **A path is how a client names a bullet it cannot address.** The outline editor's document has no
   blank lines and its own indent width, so a `path:line` from it is a guess. `bullet.rs`'s walk
   mirrors `markdown.ts::parseMarkdownIntoTree` and the answer carries the line's `text` so the
-  caller verifies before trusting the id. Since C9 they disagree on prose and headings (below,
-  *Batch C*), and can on odd indents (the web floors to levels of two).
+  caller verifies before trusting the id. C10 made them agree on prose and headings (below,
+  *Batch C*); they can still disagree on odd indents (the web floors to levels of two).
 
 ## Batch C — where the web's `parseMarkdownIntoTree` disagrees with C9 (2026-10-30)
 
@@ -170,6 +174,11 @@ a case for batch C to align (then re-run `make-bullet-fixtures.ts`).
 6. **Blank lines inside a bullet's text.** `bullet` answers `note\nfirst line\n\nlater prose`;
    web's text skips the blank (`note\nfirst line\nlater prose`). Not the tree, but the text a
    portal compares as `drawn`.
+
+**Settled by C10 (2026-11-22):** the user's answers (web D120–D123) made every case above the
+bullet's text — core moved to the web's reading, not the reverse; the web then kept blank lines
+(6) and the flush fence (5) and stopped closing on a flush line. The history below is how it
+stood under C9.
 
 Batch C (2026-10-30) aligned the web where no page draws differently: a flush-left line —
 cases 1, 2's flush heading, 5's fence — closes every open bullet in `parseMarkdownIntoTree`,

@@ -8,7 +8,7 @@
 //! bullet sits in the tree — the third child of the first child — and that is
 //! what a **path** is.
 //!
-//! The tree is `outline.rs`'s (C9). The web client's parser
+//! The tree is `outline.rs`'s (C10). The web client's parser
 //! (`web/frontend/src/utils/markdown.ts::parseMarkdownIntoTree`) must read the
 //! same one; where it does not yet is listed in `.agent/LOG.md`.
 

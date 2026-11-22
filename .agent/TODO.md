@@ -135,7 +135,7 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 ### Refactor and performance review — 2026-10-17
 
 **Not agreed yet** (the user, 2026-10-30): walk it through with context first, in groups.
-C9 and the batch A items landed (2026-10-30, merged in batch C); **C10 is ready** (web Planned 39; chunk 39a of `web/frontend/docs/handoff-2026-11-03-batch.md`); the rest waits on that walkthrough.
+C9 and the batch A items landed (2026-10-30, merged in batch C); **C10 landed** (2026-11-22, web item 39); the rest waits on that walkthrough.
 
 
 Three read-only reviews (task/grep/repository/search · cli/query/config/date · source/index/

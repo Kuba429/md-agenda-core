@@ -923,15 +923,18 @@ Notes on the fields, each of which has caught a client out:
   ancestors, plain bullets in between stepped over.
 - **One outline rule** decides parent, children, body, a bullet's `path`, `text`
   and `body`, search's `trail`, and where `capture --target` inserts a subtask.
-  A bullet's parent is the nearest bullet above it still open. A non-blank line
-  outside fenced code closes every open line at its indent or deeper — a bullet
-  or prose, `#tag` lines included. A heading (`#` to `######` and a space, at any
-  indent) closes them all, so `- TODO A` / `## B` / `  - TODO B` leaves `B`
-  with no parent. A subtree ends after its last line of content; blank lines
-  after it are the file's, and a subtask is inserted before them. A bullet's
-  `text` runs to its first child, across blank lines.
+  A bullet's parent is the nearest bullet above it still open, and only a
+  bullet closes: one at the same or a smaller indent ends a bullet's subtree.
+  Any other line — prose, a heading, a fence, at any indent, even column 0 — is
+  the nearest open bullet's text or body (C10), so `- TODO A` / `## B` /
+  `  - TODO B` makes `## B` A's text and `B` A's child; lines before the first
+  bullet are nobody's. A subtree ends after its last line of content; blank
+  lines after it are the file's, and a subtask is inserted before them. A
+  bullet's `text` runs to its first child, across blank lines. A file with an
+  unbulleted line at column 0 after a bullet is no outline to the clients, which
+  draw it as markdown; core still reads it this way.
 - **Fenced code blocks are not outline.** Their lines are never tasks, never
-  end a body or a subtree whatever their indent, and never count as headings;
+  end a body or a subtree whatever their indent;
   blank lines don't end a subtree either. A fence that is never closed is not a
   fence.
 - **`uid`** is present only on an indexed task, and is omitted entirely
