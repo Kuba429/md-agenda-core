@@ -5406,17 +5406,61 @@ mod one_outline_rule {
         .unwrap()
     }
 
-    #[test]
-    fn a_heading_ends_the_outline_whatever_its_level() {
-        let file = "heading-ends-outline.md";
-        let a = format!("{}:7", file);
-        let b = format!("{}:9", file);
+    fn set_body(file: &str, line: usize, body: &str) -> String {
+        let (dir, config) = copy_of(file);
+        let fields = TaskFields {
+            body: Some(body),
+            ..TaskFields::default()
+        };
+        task_set_fields(&config, &format!("{}:{}", file, line), &fields).unwrap();
+        std::fs::read_to_string(dir.path().join(file)).unwrap()
+    }
 
-        assert_eq!(child_ids(&a), Vec::<String>::new());
-        assert_eq!(task_get_by_id(&config(), &a).body, "");
-        assert_eq!(listed_parent(&b), None);
-        assert_eq!(bullet_by_address(&config(), &b).unwrap().path, "1");
-        assert_eq!(captured_under(file, 7), format!("{}:8", file));
+    #[test]
+    fn a_flush_heading_under_a_bullet_is_its_text() {
+        let file = "flush-heading.md";
+        let a = format!("{}:6", file);
+        let b = format!("{}:8", file);
+
+        assert_eq!(child_ids(&a), vec![b.clone()]);
+        assert_eq!(task_get_by_id(&config(), &a).body, "## B\n  - TODO B");
+        assert_eq!(listed_parent(&b), Some(a));
+        assert_eq!(bullet_by_address(&config(), &b).unwrap().path, "0.0");
+        assert_eq!(captured_under(file, 6), format!("{}:9", file));
+    }
+
+    #[test]
+    fn a_heading_indented_under_a_bullet_is_its_text() {
+        let file = "heading-under-bullet.md";
+        let a = format!("{}:6", file);
+        let step = format!("{}:8", file);
+
+        assert_eq!(child_ids(&a), vec![step.clone()]);
+        assert_eq!(task_get_by_id(&config(), &a).body, "## Plan\n- TODO step");
+        assert_eq!(bullet_by_address(&config(), &step).unwrap().path, "0.0");
+        assert_eq!(bullet_by_address(&config(), &a).unwrap().text, "TODO A\n## Plan");
+    }
+
+    #[test]
+    fn a_flush_fence_under_a_bullet_is_its_text() {
+        let file = "flush-fence.md";
+        let a = format!("{}:6", file);
+        let b = format!("{}:10", file);
+
+        assert_eq!(child_ids(&a), vec![b.clone()]);
+        assert_eq!(bullet_by_address(&config(), &b).unwrap().path, "0.0");
+        assert_eq!(
+            task_get_by_id(&config(), &a).body,
+            "```\n- TODO not a task\n```\n  - TODO B"
+        );
+        let addresses: Vec<String> = MarkdownTaskRepository::new(config())
+            .load_all_tasks(false)
+            .unwrap()
+            .into_iter()
+            .map(|task| task.id)
+            .filter(|id| id.starts_with(file))
+            .collect();
+        assert_eq!(addresses, vec![a, b]);
     }
 
     #[test]
@@ -5451,36 +5495,44 @@ mod one_outline_rule {
     }
 
     #[test]
-    fn a_non_bullet_line_pops_every_ancestor_at_its_indent_or_deeper() {
-        let file = "prose-pops.md";
-        let at = |line: usize| format!("{}:{}", file, line);
+    fn a_blank_line_inside_a_bullets_text_is_kept_and_written_back() {
+        let file = "blank-line-kept.md";
 
-        assert_eq!(listed_parent(&at(9)), None);
-        assert_eq!(child_ids(&at(7)), Vec::<String>::new());
-        assert_eq!(listed_parent(&at(13)), Some(at(10)));
-        assert_eq!(child_ids(&at(10)), vec![at(11), at(13)]);
-        assert_eq!(bullet_by_address(&config(), &at(13)).unwrap().path, "2.1");
+        assert_eq!(
+            task_get_by_id(&config(), &format!("{}:6", file)).body,
+            "first line\n\nlater prose"
+        );
+        let written = set_body(file, 6, "one\n\ntwo");
+        assert!(written.contains("\n\n"), "{}", written);
+        assert!(written.ends_with("one\n\n    two\n- TODO next\n"), "{}", written);
     }
 
     #[test]
-    fn an_indented_heading_ends_the_body_too() {
-        let file = "heading-inside-body.md";
-        let a = format!("{}:6", file);
+    fn a_non_bullet_line_closes_nothing_whatever_its_indent() {
+        let file = "prose-closes-nothing.md";
+        let at = |line: usize| format!("{}:{}", file, line);
 
-        assert_eq!(task_get_by_id(&config(), &a).body, "body");
-
-        let (dir, config) = copy_of(file);
-        let fields = TaskFields {
-            body: Some("new"),
-            ..TaskFields::default()
-        };
-        task_set_fields(&config, &a, &fields).unwrap();
-        let written = std::fs::read_to_string(dir.path().join(file)).unwrap();
-        assert!(
-            written.ends_with("- TODO A\n    new\n  ## sub\n  more\n"),
-            "{}",
-            written
+        assert_eq!(listed_parent(&at(8)), Some(at(6)));
+        assert_eq!(child_ids(&at(6)), vec![at(8)]);
+        assert_eq!(listed_parent(&at(12)), Some(at(10)));
+        assert_eq!(child_ids(&at(9)), vec![at(10)]);
+        assert_eq!(bullet_by_address(&config(), &at(12)).unwrap().path, "1.0.0");
+        assert_eq!(
+            task_get_by_id(&config(), &at(10)).body,
+            "between the children\n  - TODO C2"
         );
+    }
+
+    #[test]
+    fn an_indented_heading_is_in_the_body() {
+        let file = "indented-heading-in-body.md";
+
+        assert_eq!(
+            task_get_by_id(&config(), &format!("{}:6", file)).body,
+            "body\n## sub\nmore"
+        );
+        let written = set_body(file, 6, "new");
+        assert!(written.ends_with("- TODO A\n    new\n"), "{}", written);
     }
 }
 
