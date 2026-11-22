@@ -182,18 +182,14 @@ pub(crate) fn targets(line: &str) -> Vec<Target<'_>> {
     links(line).into_iter().map(|link| link.target).collect()
 }
 
-/// The prose with every link blanked byte for byte, label and target alike: a tag is never
-/// read inside a link (D125), so `[see #x](u)`, `[[note #x]]` and a `#heading` anchor are text,
-/// and every range found still indexes the line as written.
-pub(crate) fn without_links(prose: &str) -> String {
-    let mut blanked = prose.to_string();
-    for link in WIKILINK_RE
+/// Where each link sits in the prose, label and target alike: a tag is never read inside one
+/// (D125), so `[see #x](u)`, `[[note #x]]` and a `#heading` anchor are text.
+fn link_ranges(prose: &str) -> Vec<Range<usize>> {
+    WIKILINK_RE
         .find_iter(prose)
         .chain(MARKDOWN_LINK_RE.find_iter(prose))
-    {
-        blanked.replace_range(link.range(), &" ".repeat(link.len()));
-    }
-    blanked
+        .map(|link| link.range())
+        .collect()
 }
 
 /// The word written right after a bullet's marker and its one space: where a task's state
@@ -283,8 +279,11 @@ pub(crate) struct WrittenTag<'a> {
 /// `` `#x` `` is text, nor inside a link. Both are blanked byte for byte, so the
 /// ranges still index the line as written.
 pub(crate) fn tags(line: &str) -> Vec<WrittenTag<'_>> {
-    tag_ranges(&without_links(&prose(line)))
+    let prose = prose(line);
+    let links = link_ranges(&prose);
+    tag_ranges(&prose)
         .into_iter()
+        .filter(|tag| !links.iter().any(|link| link.contains(&tag.start)))
         .map(|range| WrittenTag {
             name: &line[range.start + 1..range.end],
             range,
@@ -475,6 +474,27 @@ mod tests {
         let line = "- a #one `#two` b #three-x. x.org/#no a#no";
         let names: Vec<&str> = tags(line).iter().map(|tag| tag.name).collect();
         assert_eq!(names, ["one", "three-x"]);
+    }
+
+    #[test]
+    fn a_tag_glued_to_a_link_is_text_and_one_after_a_space_is_a_tag() {
+        let names = |line: &str| {
+            tags(line)
+                .into_iter()
+                .map(|t| t.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        for glued in [
+            "a [[b]]#x",
+            "a #x[[b]]",
+            "#x[y](u)",
+            "[y](u)#x",
+            "[see #x here](u)",
+            "[[note #x]]",
+        ] {
+            assert_eq!(names(glued), Vec::<String>::new(), "{glued}");
+        }
+        assert_eq!(names("[y](u) #x"), vec!["x"]);
     }
 
     #[test]
