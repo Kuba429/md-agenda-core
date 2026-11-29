@@ -51,7 +51,8 @@ pub(crate) fn strip_indent(line: &str, columns: usize) -> &str {
     ""
 }
 
-/// Whether the line is a bullet: `-`, `*` or `+` and a space, after any indent.
+/// Whether the line is a bullet: `-`, `*` or `+` after any indent, then whitespace or the
+/// end of the line (a lone marker is an empty bullet).
 pub(crate) fn is_bullet(line: &str) -> bool {
     bullet_marker(line).is_some()
 }
@@ -62,7 +63,7 @@ pub(crate) fn bullet_marker(line: &str) -> Option<&'static str> {
     ["-", "*", "+"].into_iter().find(|marker| {
         trimmed
             .strip_prefix(marker)
-            .is_some_and(|rest| rest.starts_with(' '))
+            .is_some_and(|rest| rest.chars().next().is_none_or(char::is_whitespace))
     })
 }
 
@@ -70,13 +71,11 @@ pub(crate) fn bullet_marker(line: &str) -> Option<&'static str> {
 /// rest — `@id` included — as written.
 pub(crate) fn bullet_text(line: &str) -> String {
     let trimmed = line.trim_start();
-    trimmed
-        .strip_prefix("- ")
-        .or_else(|| trimmed.strip_prefix("* "))
-        .or_else(|| trimmed.strip_prefix("+ "))
-        .unwrap_or(trimmed)
-        .trim_end()
-        .to_string()
+    let text = match bullet_marker(trimmed) {
+        Some(marker) => &trimmed[marker.len()..],
+        None => trimmed,
+    };
+    text.trim().to_string()
 }
 
 /// The line split into its leading whitespace and the rest, at a byte boundary.
@@ -211,7 +210,8 @@ pub(crate) fn lead_word(line: &str) -> Option<LeadWord<'_>> {
 /// Where a bullet's state is written: just past its marker and the space after it.
 pub(crate) fn state_slot(line: &str) -> Option<usize> {
     let marker = bullet_marker(line)?;
-    Some(line.len() - line.trim_start().len() + marker.len() + 1)
+    let after_marker = line.len() - line.trim_start().len() + marker.len();
+    Some((after_marker + 1).min(line.len()))
 }
 
 /// The durable `@id(...)` a line carries, outside inline code; the last one when it carries
@@ -426,11 +426,11 @@ mod tests {
     }
 
     #[test]
-    fn a_bullet_is_a_marker_and_a_space() {
-        for line in ["- a", "* a", "+ a", "\t- a", "  * a"] {
+    fn a_bullet_is_a_marker_then_whitespace_or_the_end() {
+        for line in ["- a", "* a", "+ a", "\t- a", "  * a", "-", "  +", "* "] {
             assert!(is_bullet(line), "{line}");
         }
-        for line in ["-a", "a - b", "#TODO", "", "-", "1. a"] {
+        for line in ["-a", "a - b", "#TODO", "", "--", "***", "---", "1. a"] {
             assert!(!is_bullet(line), "{line}");
         }
     }

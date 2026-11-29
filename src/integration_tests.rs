@@ -5559,3 +5559,46 @@ mod uid_lookup {
         assert_eq!(task_wearing(&config, "9"), None);
     }
 }
+
+/// A bare marker is an empty bullet (OE-FMT-4), and a bullet whose own line opens a
+/// code fence hands its text back dedented, so a client writing it back adds the
+/// indent once.
+#[cfg(test)]
+mod bullet_lines {
+    use crate::bullet::bullet_by_address;
+    use crate::config::AgendaConfig;
+    use tempfile::TempDir;
+
+    fn config(content: &str) -> (TempDir, AgendaConfig) {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.md"), content).unwrap();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        (dir, config)
+    }
+
+    #[test]
+    fn a_lone_marker_is_an_empty_bullet() {
+        let (_dir, config) = config("- a\n-\n- b\n");
+        let empty = bullet_by_address(&config, "a.md:2").unwrap();
+        assert_eq!((empty.text.as_str(), empty.path.as_str()), ("", "1"));
+        assert_eq!(bullet_by_address(&config, "a.md:3").unwrap().path, "2");
+    }
+
+    #[test]
+    fn each_marker_kind_alone_or_with_trailing_space_is_empty() {
+        let (_dir, config) = config("* \n+\n  -\n");
+        for (address, path) in [("a.md:1", "0"), ("a.md:2", "1"), ("a.md:3", "1.0")] {
+            let bullet = bullet_by_address(&config, address).unwrap();
+            assert_eq!((bullet.text.as_str(), bullet.path.as_str()), ("", path));
+        }
+    }
+
+    #[test]
+    fn a_marker_glued_to_text_or_a_rule_is_not_a_bullet() {
+        let (_dir, config) = config("- a\n-x\n--\n***\n---\n- b\n");
+        for address in ["a.md:2", "a.md:3", "a.md:4", "a.md:5"] {
+            assert!(bullet_by_address(&config, address).is_err(), "{address}");
+        }
+        assert_eq!(bullet_by_address(&config, "a.md:6").unwrap().path, "1");
+    }
+}

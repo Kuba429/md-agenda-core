@@ -77,7 +77,8 @@ fn opening_fence(line: &str) -> Option<Fence> {
 
 fn strip_list_marker(line: &str) -> Option<&str> {
     if let Some(marker) = line::bullet_marker(line) {
-        return Some(&line[marker.len() + 1..]);
+        let rest = &line.trim_start()[marker.len()..];
+        return Some(rest.strip_prefix(' ').unwrap_or(rest));
     }
 
     let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
