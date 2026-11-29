@@ -5601,4 +5601,12 @@ mod bullet_lines {
         }
         assert_eq!(bullet_by_address(&config, "a.md:6").unwrap().path, "1");
     }
+
+    #[test]
+    fn a_bullet_opening_a_fence_dedents_its_code() {
+        let (_dir, config) = config("- top\n  - ```js\n    let x = 1;\n    ```\n");
+        let bullet = bullet_by_address(&config, "a.md:2").unwrap();
+        assert_eq!(bullet.text, "```js\nlet x = 1;\n```");
+        assert_eq!(bullet.body, "");
+    }
 }

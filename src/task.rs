@@ -253,19 +253,22 @@ pub(crate) fn body_in(outline: &Outline, lines: &[String], index: usize) -> Stri
     dedent_lines(&lines[index + 1..end], &outline.code()[index + 1..end])
 }
 
-/// Blank lines and flush-left code must not drag the dedent down to zero.
+/// Blank lines and flush-left code must not drag the dedent down to zero; with no prose
+/// line to measure (a bullet that opens a fence), the code lines are measured instead.
 pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
     if raw_lines.is_empty() {
         return String::new();
     }
 
-    let min_indent = raw_lines
-        .iter()
-        .zip(code)
-        .filter(|(line, is_code)| !**is_code && !line.trim().is_empty())
-        .map(|(line, _)| line::indent(line))
-        .min()
-        .unwrap_or(0);
+    let indent_of = |only_prose: bool| {
+        raw_lines
+            .iter()
+            .zip(code)
+            .filter(|(line, is_code)| !(only_prose && **is_code) && !line.trim().is_empty())
+            .map(|(line, _)| line::indent(line))
+            .min()
+    };
+    let min_indent = indent_of(true).or_else(|| indent_of(false)).unwrap_or(0);
 
     raw_lines
         .iter()
