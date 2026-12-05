@@ -81,12 +81,14 @@ one seam, and as the extension point for a non-file backend.
 
 ## VaultSource
 
-`source.rs` — the one loader every read goes through, and the one door every write of a file's
-text goes through (`write_file`). `Dir` reads the user's vault; `Memory` (`--input`) is a JSON
-map of path to content handed in on the command line, for a client that has the text but not
-on disk, and `is_writable()` refuses a mutation against it. `Overlay` (`--overlay`) is the
-directory with some files' content handed in over it; a write lands in the overlay, which
-remembers each file's content before the first write so `--no-write` can answer `files`.
+`source.rs` — the one loader every read goes through, and the one door every file effect goes
+through: text writes (`write_file`), whole-file writes, bytes read/write, remove, rename, folder
+listing, and whether a scratch hint may be kept (`may_remember`). `Dir` reads the user's vault;
+`Memory` (`--input`) is a JSON map of path to content handed in on the command line, for a client
+that has the text but not on disk, and refuses every write itself. `Overlay` (`--overlay`) is the
+directory with some files' content handed in over it; a line write lands in the overlay, which
+remembers each file's content before the first write so `--no-write` can answer `files`; a
+whole-file effect (put, set, ensure, delete, move, a vault-wide index) is refused there.
 
 ## TaskFileRef
 

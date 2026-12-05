@@ -344,3 +344,12 @@ tests broke.
   for a year after removal, and every copy had six states of nine.
 - **A changelog inside a reference is sediment.** What is still true belongs in the section
   documenting that behaviour; what changed is in `git log`.
+
+- **A file effect is a source method; never `std::fs` in a domain module** (2026-12-05). The CLI
+  used to keep two hand-written allowlists of writing commands and five domain functions asked
+  `is_writable()`; a new writing command had to be added by hand or it wrote through `--input`.
+  Now `VaultSource` answers every effect per adapter (`Dir` disk, `Memory` refuses, `Overlay`
+  holds line edits and refuses whole-file effects), so the first write refuses. `command_writes`
+  in `cli.rs` stays for one reason: `--overlay` needs `--no-write` for a write, and only writing
+  commands answer `files`. A function that must do work before its first write (reading stdin in
+  `file-put`, a vault-wide `index`) asks `accepts_whole_file` first.
