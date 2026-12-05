@@ -280,10 +280,6 @@ impl IndexTarget {
 /// Unlike `mint_id`, gives the first id in a vault that has none: somebody
 /// asked for this bullet to be identifiable.
 pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskIndexReport, String> {
-    if !config.source.is_writable() {
-        return Err("the vault cannot be written to".to_string());
-    }
-
     let (filename, start) = match &target.root {
         IndexRoot::Address(address) => {
             let (filename, line_number) = split_address(address)?;
