@@ -3,6 +3,7 @@ use crate::fs_utils::lines_content;
 use crate::grep::{TaskAddress, tasks_grep};
 use crate::line;
 use crate::outline::Outline;
+use crate::outlined_file::OutlinedFile;
 use crate::query::GrepStrategy;
 use crate::repository::TaskRepository;
 use indexmap::{IndexMap, IndexSet};
@@ -124,40 +125,23 @@ pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
     Some(resolve_task_tree(config, address))
 }
 
-/// One file's lines with its outline, read once and asked many times — what
-/// resolving trees reads instead of a file per node.
-struct OutlinedFile {
-    filename: String,
-    lines: Vec<String>,
-    outline: Outline,
-}
-
 impl OutlinedFile {
-    fn read(config: &AgendaConfig, filename: &str) -> Option<OutlinedFile> {
-        let lines = config.source.read_lines(filename)?;
-        Some(OutlinedFile {
-            filename: filename.to_string(),
-            outline: Outline::of(&lines),
-            lines,
-        })
-    }
-
     /// The 0-based line a `path:line` address names, when the file has it.
     fn index_of(&self, task_id: &str) -> Option<usize> {
         task_line_get(task_id)
             .checked_sub(1)
-            .filter(|&index| index < self.lines.len())
+            .filter(|&index| index < self.lines().len())
     }
 
     fn address(&self, index: usize) -> String {
-        format!("{}:{}", self.filename, index + 1)
+        format!("{}:{}", self.filename(), index + 1)
     }
 
     /// The task on line `index` with its body and parent, no children.
     fn task(&self, config: &AgendaConfig, index: usize) -> Task {
-        let mut task = Task::from_string(config, &self.lines[index], &self.address(index));
-        task.body = body_in(&self.outline, &self.lines, index);
-        task.parent = parent_task_line(config, &self.outline, &self.lines, index)
+        let mut task = Task::from_string(config, self.line(index), &self.address(index));
+        task.body = body_in(self.outline(), self.lines(), index);
+        task.parent = parent_task_line(config, self.outline(), self.lines(), index)
             .map(|parent| self.address(parent));
         task
     }
@@ -165,7 +149,7 @@ impl OutlinedFile {
     /// The task on line `index` with its whole subtree.
     fn tree(&self, config: &AgendaConfig, index: usize) -> Task {
         let mut task = self.task(config, index);
-        task.children = child_task_lines(config, &self.outline, &self.lines, index)
+        task.children = child_task_lines(config, self.outline(), self.lines(), index)
             .into_iter()
             .map(|child| self.tree(config, child))
             .collect();
@@ -173,7 +157,7 @@ impl OutlinedFile {
     }
 
     fn has_matched_ancestor(&self, index: usize, matched: &HashSet<&str>) -> bool {
-        self.outline
+        self.outline()
             .ancestors(index)
             .any(|at| matched.contains(self.address(at).as_str()))
     }
@@ -198,7 +182,7 @@ impl<'a> OutlinedFiles<'a> {
         let config = self.config;
         self.read
             .entry(filename)
-            .or_insert_with_key(|filename| OutlinedFile::read(config, filename))
+            .or_insert_with_key(|filename| OutlinedFile::read(&config.source, filename))
             .as_ref()
     }
 }
@@ -284,7 +268,7 @@ pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
 }
 
 pub fn resolve_task_tree(config: &AgendaConfig, task_id: &str) -> Task {
-    let file = OutlinedFile::read(config, &task_filename_get(task_id));
+    let file = OutlinedFile::read(&config.source, &task_filename_get(task_id));
     match file
         .as_ref()
         .and_then(|file| Some((file, file.index_of(task_id)?)))
