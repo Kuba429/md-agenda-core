@@ -20,7 +20,7 @@ B's intended file-set change). **Self-deleting: the last step deletes this file.
 
 Ticked by the orchestrator with the commit range.
 
-- [ ] S0 Set-up, baseline, benchmark vault and baseline numbers
+- [x] S0 Set-up, baseline, benchmark vault and baseline numbers (36c42d16..2c57bf2a)
 - [ ] A1 Contract: every writer's exact output pinned; one shared tempdir helper
 - [ ] A2 `OutlinedFile` module; task.rs writers move onto it
 - [ ] A3 bullet.rs and index.rs move onto it; the ~12 helpers become one; docs
@@ -274,6 +274,8 @@ After Checkpoint C (already merged and pushed):
   kind continues from it.
 
 ## Orchestrator's notes
+
+- S0: core 580 passed, 1 ignored; clippy 5 warnings (baseline). Bench vault has fewer wikilinks than the 2026-10-17 review's — compare ratios against *Baseline* only. `parent:5` has no children there (times the query path).
 
 ## Edge cases found
 
