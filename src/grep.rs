@@ -61,7 +61,7 @@ fn states_pattern<'a>(states: impl Iterator<Item = &'a String>) -> String {
     if names.is_empty() {
         return String::new();
     }
-    format!(r"(?m:^)[^\S\n]*[-*+] (?:{})(?m:$|[^\S\n])", names.join("|"))
+    format!(r"(?m:^)[^\S\n]*[-*+][^\S\n]+(?:{})(?m:$|[^\S\n])", names.join("|"))
 }
 
 pub fn pattern_get(states: &[String], excluded: Option<&HashSet<String>>) -> String {
@@ -489,7 +489,7 @@ mod tests {
         assert!(!regex.is_match("TODO not a bullet"));
         assert!(!regex.is_match("- a #TODO"));
         assert!(!regex.is_match("- TODOLIST"));
-        assert!(!regex.is_match("-  TODO two spaces"));
+        assert!(regex.is_match("-  TODO two spaces"));
         assert!(!regex.is_match("## TODO heading"));
     }
 

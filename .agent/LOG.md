@@ -215,6 +215,17 @@ tests broke.
 - The cost of that fix was the signature, not the logic: `Task::from_string`, `has_state`,
   `compute_parent`, `scan_direct_child_lines`, `task_get_from_lines` and `is_task_line` all take
   `&AgendaConfig`. That is the price of the vocabulary being config, and the reason it had drifted.
+- **The state is a keyword, not a hashtag** (shipped 2026-12; asked 2026-11-03). After indent,
+  `-`/`*`/`+` and a space, the first word, exactly a configured state and case-sensitive, followed
+  by a space or the line's end: `* TODO title`. One cut across core, web and nvim, no dual reading
+  — a vault half converted reads two ways. A state hashtag in a title is an ordinary tag, and the
+  state-inside-inline-code and heading-as-task bugs ended with it.
+- **Converting a vault** (`scripts/convert-state-keyword.py SRC OUT`) copies, rewrites only the
+  copy, and refuses to pass unless the old core and the script see the same tasks, every task reads
+  back unchanged, and every other line is byte-identical. It must run while the installed core
+  still reads hashtags. A non-bullet task (heading, prose) is bulletized, `## #TODO H` as
+  `- TODO H`, the heading level dropped; a plain bullet opening with a state word is escaped,
+  `* \TODO list`; a task in a table row or blockquote is reported, never rewritten.
 
 ## The vault's own config
 

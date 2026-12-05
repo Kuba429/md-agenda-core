@@ -36,6 +36,14 @@ mod task_grep {
     }
 
     #[test]
+    fn marker_spacing_does_not_hide_the_state() {
+        assert_eq!(
+            titles("marker-spacing", &GrepStrategy::All),
+            vec!["one space", "two spaces", "a tab"]
+        );
+    }
+
+    #[test]
     fn filter_state_next_returns_1_task() {
         let strategy = GrepStrategy::IncludeState {
             states: states(&["NEXT"]),

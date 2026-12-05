@@ -190,15 +190,16 @@ fn link_ranges(prose: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// The word written right after a bullet's marker and its one space: where a task's state
-/// sits, `* TODO title`. Whatever it says — it is a state only when the vocabulary knows it.
+/// The word written right after a bullet's marker and the whitespace after it (OE-FMT-4:
+/// the text is what follows the marker, trimmed): where a task's state sits, `* TODO title`. Whatever it says — it is a state only when the vocabulary knows it.
 pub(crate) struct LeadWord<'a> {
     pub(crate) range: Range<usize>,
     pub(crate) name: &'a str,
 }
 
 pub(crate) fn lead_word(line: &str) -> Option<LeadWord<'_>> {
-    let start = state_slot(line)?;
+    let slot = state_slot(line)?;
+    let start = slot + (line.len() - slot - line[slot..].trim_start().len());
     let rest = &line[start..];
     let length = rest.find(char::is_whitespace).unwrap_or(rest.len());
     (length > 0).then(|| LeadWord {
@@ -450,7 +451,9 @@ mod tests {
         assert_eq!(lead("\t- DONE"), Some(("DONE", 3..7)));
         assert_eq!(lead("  + NEXT\tthen"), Some(("NEXT", 4..8)));
         assert_eq!(lead("* `TODO` code"), Some(("`TODO`", 2..8)));
-        assert_eq!(lead("*  TODO two spaces"), None);
+        assert_eq!(lead("*  TODO two spaces"), Some(("TODO", 3..7)));
+        assert_eq!(lead("-\t DONE"), Some(("DONE", 3..7)));
+        assert_eq!(lead("-   "), None);
         assert_eq!(lead("TODO not a bullet"), None);
         assert_eq!(lead("* "), None);
     }
