@@ -236,7 +236,7 @@ pub fn bullet_add(
     text: &str,
     position: ChildPosition,
 ) -> Result<BulletRef, String> {
-    let text = addable_text(config, text)?;
+    let text = addable_text(text)?;
     let (filename, index) =
         bullet_wearing(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
     let Some(lines) = config.source.read_lines(&filename) else {
@@ -269,7 +269,7 @@ pub fn bullet_append_to_file(
     file: &str,
     text: &str,
 ) -> Result<BulletRef, String> {
-    let text = addable_text(config, text)?;
+    let text = addable_text(text)?;
     resolve_vault_path(config, file)?;
     let Some(lines) = config.source.read_lines(file) else {
         return Err(format!("No such file: {}", file));
@@ -281,12 +281,8 @@ pub fn bullet_append_to_file(
     insert_and_answer(config, file, lines, at, format!("- {}", text))
 }
 
-/// The text a new bullet line may carry — one line, not empty — once the vault
-/// is known to take writes.
-fn addable_text<'a>(config: &AgendaConfig, text: &'a str) -> Result<&'a str, String> {
-    if !config.source.is_writable() {
-        return Err("the vault cannot be written to".to_string());
-    }
+/// The text a new bullet line may carry — one line, not empty.
+fn addable_text(text: &str) -> Result<&str, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("The text of a bullet cannot be empty".to_string());
