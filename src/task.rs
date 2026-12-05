@@ -186,16 +186,16 @@ impl<'a> OutlinedFiles<'a> {
     }
 }
 
-pub fn compute_parent(
+pub(crate) fn compute_parent(
     config: &AgendaConfig,
     task_id: &str,
-    file_lines: &[String],
+    file: &OutlinedFile,
 ) -> Option<String> {
     let line_nr = task_line_get(task_id);
-    if line_nr == 0 || line_nr > file_lines.len() {
+    if line_nr == 0 || line_nr > file.lines().len() {
         return None;
     }
-    let parent = parent_task_line(config, &Outline::of(file_lines), file_lines, line_nr - 1)?;
+    let parent = parent_task_line(config, file.outline(), file.lines(), line_nr - 1)?;
     Some(format!("{}:{}", task_filename_get(task_id), parent + 1))
 }
 
@@ -217,16 +217,18 @@ pub(crate) fn parent_task_line(
 
 pub fn task_parent_get(config: &AgendaConfig, child_id: &str) -> Option<Task> {
     let (file, _) = load_at(config, child_id).ok()?;
-    let parent_id = compute_parent(config, child_id, file.lines())?;
+    let parent_id = compute_parent(config, child_id, &file)?;
     Some(task_get_by_id(config, &parent_id))
 }
 
-pub fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
+#[cfg(test)]
+fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
     let line_nr = task_line_get(task_id);
     if line_nr == 0 || line_nr > file_lines.len() {
         return String::new();
     }
-    body_in(&Outline::of(file_lines), file_lines, line_nr - 1)
+    let file = OutlinedFile::from_lines("", file_lines.to_vec());
+    body_in(file.outline(), file.lines(), line_nr - 1)
 }
 
 /// The subtree under line `index`, dedented: `Outline::end` is the one
@@ -468,7 +470,8 @@ fn scan_direct_child_lines(
     lines: &[String],
     parent_line_nr: usize,
 ) -> Vec<usize> {
-    child_task_lines(config, &Outline::of(lines), lines, parent_line_nr - 1)
+    let file = OutlinedFile::from_lines("", lines.to_vec());
+    child_task_lines(config, file.outline(), lines, parent_line_nr - 1)
 }
 
 fn child_task_lines(
@@ -938,7 +941,12 @@ mod tests {
             .iter()
             .map(|l| l.to_string())
             .collect();
-        assert_eq!(Outline::of(&lines).end(0), 3);
+        assert_eq!(
+            OutlinedFile::from_lines("f.md", lines.clone())
+                .outline()
+                .end(0),
+            3
+        );
     }
 
     #[test]
@@ -1427,7 +1435,11 @@ mod tests {
             "- TODO parent\n  ```\n# not a heading\n- TODO not a task\n  ```\n  - TODO child",
         );
         assert_eq!(
-            compute_parent(&test_config(), "f.md:6", &lines),
+            compute_parent(
+                &test_config(),
+                "f.md:6",
+                &OutlinedFile::from_lines("f.md", lines.clone())
+            ),
             Some("f.md:1".to_string())
         );
     }
@@ -1435,14 +1447,26 @@ mod tests {
     #[test]
     fn test_compute_parent_of_a_line_inside_code_is_none() {
         let lines = lines_of("- TODO parent\n  ```\n  - TODO example\n  ```");
-        assert_eq!(compute_parent(&test_config(), "f.md:3", &lines), None);
+        assert_eq!(
+            compute_parent(
+                &test_config(),
+                "f.md:3",
+                &OutlinedFile::from_lines("f.md", lines.clone())
+            ),
+            None
+        );
     }
 
     #[test]
     fn test_body_end_includes_code_whatever_its_indent() {
         let lines =
             lines_of("- TODO task\n  ```\nflush left\n\n  ```\n  - TODO child\n- TODO next");
-        assert_eq!(Outline::of(&lines).end(0), 6);
+        assert_eq!(
+            OutlinedFile::from_lines("f.md", lines.clone())
+                .outline()
+                .end(0),
+            6
+        );
     }
 
     #[test]
@@ -1471,6 +1495,11 @@ mod tests {
         let lines = lines_of(
             "- TODO parent\n  - TODO child\n    ```\n# comment\n- bullet\n    ```\n- TODO sibling",
         );
-        assert_eq!(Outline::of(&lines).end(0), 6);
+        assert_eq!(
+            OutlinedFile::from_lines("f.md", lines.clone())
+                .outline()
+                .end(0),
+            6
+        );
     }
 }
