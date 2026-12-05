@@ -68,11 +68,9 @@ Then:
    - refuse `--input` + a writing command *before* running (`cli.rs:406`). After: the handler
      runs, the source refuses, the answer is the handler's `{"code":400,…}`. Same code, maybe a
      different `error` text.
-   - refuse `--overlay` without `--no-write` for a writing command (`cli.rs:427`). This one is
-     about the *flag combination*, not the source; it can stay as one small rule if no cleaner
-     shape appears (e.g. the overlay is only ever built with `--no-write`; `--overlay` alone means
-     "read with these files" and a write then refuses at the source). Decide in the contract step
-     by what both clients send — grep them (below).
+   - refuse `--overlay` without `--no-write` for a writing command (`cli.rs:427`). Decided (K1):
+     it stays, as one small flag rule in `cli.rs` — it is about the flag combination, not the
+     source. Everything else `command_writes`/`command_writes_lines` decide moves to the source.
    - attach `files` under `--no-write` (`cli.rs:1282`): attach whenever the source is an
      `Overlay` (its `changes()` is empty for a read — check the answer shape of a read under
      `--overlay --no-write` stays as today).
