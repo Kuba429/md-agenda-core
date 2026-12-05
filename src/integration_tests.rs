@@ -5924,7 +5924,6 @@ mod file_effects_scenario {
     }
 
     #[test]
-    #[ignore = "C2: file-bytes reads the handed-in content under --input"]
     fn file_bytes_under_input_answers_the_handed_in_content() {
         let dir = copy();
 

@@ -1,8 +1,6 @@
 use crate::config::AgendaConfig;
-use crate::fs_utils::write_atomic;
 use crate::source::inside_vault;
 use sha2::{Digest, Sha256};
-use std::fs;
 use std::path::PathBuf;
 
 /// Resolves a vault-relative file path, refusing anything that could reach
@@ -34,9 +32,12 @@ pub fn file_content_get(config: &AgendaConfig, path: &str) -> Result<String, Str
 /// exactly as it is — this never clobbers. Used to open a note that should
 /// exist to type into (a daily note) without a missing-file error first.
 pub fn file_content_ensure(config: &AgendaConfig, path: &str) -> Result<String, String> {
-    let full = resolve_vault_path(config, path)?;
-    if full.exists() {
-        return fs::read_to_string(&full).map_err(|e| format!("Cannot read {}: {}", path, e));
+    inside_vault(path)?;
+    if config.source.contains(path) {
+        return config
+            .source
+            .read_bytes(path)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     }
     config.source.write_file(path, "")?;
     Ok(String::new())
@@ -50,29 +51,20 @@ pub fn file_content_put_bytes(
     path: &str,
     bytes: &[u8],
 ) -> Result<(), String> {
-    let full = resolve_vault_path(config, path)?;
-    if let Some(parent) = full.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {}", path, e))?;
-    }
-    write_atomic(&full, bytes).map_err(|e| format!("Cannot write {}: {}", path, e))
+    config.source.write_bytes(path, bytes)
 }
 
 /// Reads a vault file's raw bytes, verbatim — the binary-safe counterpart of
 /// `file_content_get`, for serving an image back to a client.
 pub fn file_content_read_bytes(config: &AgendaConfig, path: &str) -> Result<Vec<u8>, String> {
-    let full = resolve_vault_path(config, path)?;
-    fs::read(&full).map_err(|e| format!("Cannot read {}: {}", path, e))
+    config.source.read_bytes(path)
 }
 
 /// Removes one file. A directory is refused rather than emptied — the one thing a
 /// caller deleting a file never means — and a missing file is an error, so a
 /// delete that did nothing says so.
 pub fn file_content_delete(config: &AgendaConfig, path: &str) -> Result<(), String> {
-    let full = resolve_vault_path(config, path)?;
-    if full.is_dir() {
-        return Err(format!("{} is a directory, not a file", path));
-    }
-    fs::remove_file(&full).map_err(|e| format!("Cannot delete {}: {}", path, e))
+    config.source.remove(path)
 }
 
 /// What `file-get` answers as `sha256`, and `file-set --expect-sha256` compares:
