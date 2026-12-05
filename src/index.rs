@@ -232,10 +232,6 @@ fn taken_ids(config: &AgendaConfig) -> HashSet<String> {
 /// `None` for a vault with no ids (D2): a capture must not start writing ids
 /// into notes whose owner never asked for an index.
 pub fn mint_id(config: &AgendaConfig) -> Option<String> {
-    if !config.source.is_writable() {
-        return None;
-    }
-
     let taken = taken_ids(config);
     if taken.is_empty() {
         return None;
