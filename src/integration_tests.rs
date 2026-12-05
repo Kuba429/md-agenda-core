@@ -1974,11 +1974,7 @@ mod index_vault {
     use tempfile::TempDir;
 
     fn vault(files: &[(&str, &str)]) -> TempDir {
-        let dir = TempDir::new().unwrap();
-        for (name, content) in files {
-            std::fs::write(dir.path().join(name), content).unwrap();
-        }
-        dir
+        crate::test_support::TempVault::new(files).into_parts().0
     }
 
     fn read(dir: &TempDir, name: &str) -> String {
@@ -2434,9 +2430,7 @@ mod get_by_uid {
     use tempfile::TempDir;
 
     fn indexed(content: &str) -> (TempDir, AgendaConfig) {
-        let dir = TempDir::new().unwrap();
-        std::fs::write(dir.path().join("a.md"), content).unwrap();
-        let config = AgendaConfig::new(dir.path().to_path_buf());
+        let (dir, config) = crate::test_support::TempVault::with_file("a.md", content).into_parts();
         index_vault(&config).unwrap();
         (dir, config)
     }
@@ -2509,10 +2503,7 @@ mod capture_ids {
     use tempfile::TempDir;
 
     fn vault(content: &str) -> (TempDir, AgendaConfig) {
-        let dir = TempDir::new().unwrap();
-        std::fs::write(dir.path().join("a.md"), content).unwrap();
-        let config = AgendaConfig::new(dir.path().to_path_buf());
-        (dir, config)
+        crate::test_support::TempVault::with_file("a.md", content).into_parts()
     }
 
     fn capture(config: &AgendaConfig, title: &str) -> String {
@@ -3039,14 +3030,7 @@ mod code_block_mutations {
     const SCENARIO: &str = "code-block-mutations";
 
     fn copy() -> (TempDir, AgendaConfig) {
-        let dir = TempDir::new().unwrap();
-        std::fs::copy(
-            vault_path(SCENARIO).join("file.md"),
-            dir.path().join("file.md"),
-        )
-        .unwrap();
-        let config = AgendaConfig::new(dir.path().to_path_buf());
-        (dir, config)
+        crate::test_support::TempVault::from_scenario(SCENARIO, &["file.md"]).into_parts()
     }
 
     fn lines(dir: &TempDir) -> Vec<String> {
@@ -3217,13 +3201,7 @@ mod portals {
     }
 
     fn copy() -> (tempfile::TempDir, AgendaConfig) {
-        let dir = tempfile::TempDir::new().unwrap();
-        std::fs::create_dir_all(dir.path().join("sub")).unwrap();
-        for name in ["a.md", "sub/b.md"] {
-            std::fs::copy(vault_path("portals").join(name), dir.path().join(name)).unwrap();
-        }
-        let config = AgendaConfig::new(dir.path().to_path_buf());
-        (dir, config)
+        crate::test_support::TempVault::from_scenario("portals", &["a.md", "sub/b.md"]).into_parts()
     }
 
     fn read(dir: &tempfile::TempDir, name: &str) -> String {
@@ -3378,12 +3356,8 @@ mod bullet_add {
     use crate::config::AgendaConfig;
 
     fn copy() -> (tempfile::TempDir, AgendaConfig) {
-        let dir = tempfile::TempDir::new().unwrap();
-        for name in ["a.md", "b.md", "empty.md"] {
-            std::fs::copy(vault_path("bullet-add").join(name), dir.path().join(name)).unwrap();
-        }
-        let config = AgendaConfig::new(dir.path().to_path_buf());
-        (dir, config)
+        crate::test_support::TempVault::from_scenario("bullet-add", &["a.md", "b.md", "empty.md"])
+            .into_parts()
     }
 
     /// The scenario file with `line` inserted before its 1-based line `at`.
@@ -4211,30 +4185,12 @@ mod bullet_backlinks_scenario {
 
 #[cfg(test)]
 mod file_move_scenario {
-    use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::file_move::{dir_move, file_move};
-    use std::path::Path;
     use tempfile::TempDir;
 
-    fn copy_dir(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap().flatten() {
-            let target = to.join(entry.file_name());
-            match entry.path().is_dir() {
-                true => copy_dir(&entry.path(), &target),
-                false => {
-                    std::fs::copy(entry.path(), target).unwrap();
-                }
-            }
-        }
-    }
-
     fn copy() -> (TempDir, AgendaConfig) {
-        let dir = TempDir::new().unwrap();
-        copy_dir(&vault_path("file-move"), dir.path());
-        let config = AgendaConfig::new(dir.path().to_path_buf());
-        (dir, config)
+        crate::test_support::TempVault::from_whole_scenario("file-move").into_parts()
     }
 
     fn read(dir: &TempDir, path: &str) -> String {
@@ -4555,14 +4511,12 @@ mod overlay_scenario {
     /// The scenario copied somewhere a broken `--no-write` could only hurt a
     /// copy, with its bytes kept to compare against.
     fn copy() -> (tempfile::TempDir, BTreeMap<String, String>) {
-        let dir = tempfile::tempdir().unwrap();
-        let mut disk = BTreeMap::new();
-        for name in ["notes.md", "README.md"] {
-            let content = std::fs::read_to_string(vault_path("overlay").join(name)).unwrap();
-            std::fs::write(dir.path().join(name), &content).unwrap();
-            disk.insert(name.to_string(), content);
-        }
-        (dir, disk)
+        let vault = crate::test_support::TempVault::from_scenario("overlay", &["notes.md", "README.md"]);
+        let disk = ["notes.md", "README.md"]
+            .iter()
+            .map(|name| (name.to_string(), vault.read(name)))
+            .collect();
+        (vault.into_parts().0, disk)
     }
 
     fn run(dir: &tempfile::TempDir, args: &[&str]) -> serde_json::Value {
@@ -4927,20 +4881,12 @@ mod overlay_scenario {
 /// names.
 #[cfg(test)]
 mod change_tags_scenario {
-    use super::scenarios::*;
     use crate::cli::handle_change;
     use crate::config::AgendaConfig;
     use crate::task::TagChange;
 
     fn copy() -> (tempfile::TempDir, AgendaConfig) {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::copy(
-            vault_path("change-tags").join("tasks.md"),
-            dir.path().join("tasks.md"),
-        )
-        .unwrap();
-        let config = AgendaConfig::new(dir.path().to_path_buf());
-        (dir, config)
+        crate::test_support::TempVault::from_scenario("change-tags", &["tasks.md"]).into_parts()
     }
 
     fn change(
@@ -5052,18 +4998,13 @@ mod change_tags_scenario {
 /// removal that takes one space (R21).
 #[cfg(test)]
 mod change_tokens_scenario {
-    use super::scenarios::*;
     use crate::cli::{Args, CliOutput, output_for};
     use clap::Parser;
 
     fn copy(scenario: &str) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::copy(
-            vault_path(scenario).join("tasks.md"),
-            dir.path().join("tasks.md"),
-        )
-        .unwrap();
-        dir
+        crate::test_support::TempVault::from_scenario(scenario, &["tasks.md"])
+            .into_parts()
+            .0
     }
 
     fn run(dir: &tempfile::TempDir, args: &[&str]) -> serde_json::Value {
@@ -5274,18 +5215,13 @@ mod change_tokens_scenario {
 /// `change` and `add` measure and keep the whitespace they find.
 #[cfg(test)]
 mod tab_indent_scenario {
-    use super::scenarios::*;
     use crate::cli::{Args, CliOutput, output_for};
     use clap::Parser;
 
     fn copy() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::copy(
-            vault_path("tab-indent").join("tasks.md"),
-            dir.path().join("tasks.md"),
-        )
-        .unwrap();
-        dir
+        crate::test_support::TempVault::from_scenario("tab-indent", &["tasks.md"])
+            .into_parts()
+            .0
     }
 
     fn run(dir: &tempfile::TempDir, args: &[&str]) -> serde_json::Value {
@@ -5392,10 +5328,7 @@ mod one_outline_rule {
     }
 
     fn copy_of(file: &str) -> (tempfile::TempDir, AgendaConfig) {
-        let dir = tempfile::TempDir::new().unwrap();
-        std::fs::copy(vault_path(SCENARIO).join(file), dir.path().join(file)).unwrap();
-        let config = AgendaConfig::new(dir.path().to_path_buf());
-        (dir, config)
+        crate::test_support::TempVault::from_scenario(SCENARIO, &[file]).into_parts()
     }
 
     fn captured_under(file: &str, line: usize) -> String {

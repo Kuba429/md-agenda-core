@@ -23,6 +23,40 @@ impl TempVault {
         TempVault { dir, config }
     }
 
+    /// A tempdir holding `names` (paths relative to the scenario) copied from
+    /// `test-vault/<scenario>`.
+    pub fn from_scenario(scenario: &str, names: &[&str]) -> Self {
+        let root = std::path::Path::new("test-vault").join(scenario);
+        let files: Vec<(String, String)> = names
+            .iter()
+            .map(|name| {
+                (
+                    name.to_string(),
+                    std::fs::read_to_string(root.join(name)).unwrap(),
+                )
+            })
+            .collect();
+        let borrowed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(name, content)| (name.as_str(), content.as_str()))
+            .collect();
+        Self::new(&borrowed)
+    }
+
+    /// A tempdir holding the whole of `test-vault/<scenario>`.
+    pub fn from_whole_scenario(scenario: &str) -> Self {
+        let vault = Self::new(&[]);
+        copy_dir(
+            &std::path::Path::new("test-vault").join(scenario),
+            vault.dir.path(),
+        );
+        vault
+    }
+
+    pub fn into_parts(self) -> (TempDir, AgendaConfig) {
+        (self.dir, self.config)
+    }
+
     pub fn with_file(name: &str, content: &str) -> Self {
         Self::new(&[(name, content)])
     }
@@ -33,5 +67,18 @@ impl TempVault {
 
     pub fn read(&self, name: &str) -> String {
         std::fs::read_to_string(self.dir.path().join(name)).unwrap()
+    }
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        match entry.path().is_dir() {
+            true => copy_dir(&entry.path(), &target),
+            false => {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
     }
 }
