@@ -5,16 +5,12 @@
 
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
-use crate::files::resolve_vault_path;
-use crate::fs_utils::write_atomic;
 use crate::line;
 use crate::links::{Lookup, rewritten};
+use crate::source::inside_vault;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::Write;
 use std::ops::Range;
-use std::path::Path;
 
 /// One link rewritten: `file` is where the line is once the move is done, and
 /// `line` is 1-based. `from` and `to` are the whole link, as written before and
@@ -52,17 +48,18 @@ pub fn file_move(
     to: &str,
     dry_run: bool,
 ) -> Result<Vec<LinkEdit>, String> {
-    let from_full = resolve_vault_path(config, from)?;
-    let to_full = resolve_vault_path(config, to)?;
+    inside_vault(from)?;
+    inside_vault(to)?;
     let from = clean(from);
     let to = clean(to);
-    if from_full.is_dir() {
+    let source = &config.source;
+    if source.is_dir(&from) {
         return Err(format!("{from} is a folder; only a file can be moved"));
     }
-    if !from_full.is_file() {
+    if !source.contains(&from) {
         return Err(format!("No file at {from}"));
     }
-    if to.is_empty() || from == to || to_full.exists() {
+    if to.is_empty() || from == to || source.contains(&to) || source.is_dir(&to) {
         return Err(format!("{to} already exists"));
     }
 
@@ -76,21 +73,19 @@ pub fn file_move(
         return Ok(edits);
     }
 
-    let content = fs::read(&from_full).map_err(|e| format!("Cannot read {from}: {e}"))?;
+    let content = source.read_bytes(&from)?;
     let content = match planned.iter().find(|file| file.file == from) {
         Some(moved) => applied(&content, &moved.lines),
         None => content,
     };
-    write_new(&to_full, &content).map_err(|e| format!("Cannot write {to}: {e}"))?;
+    source.write_new(&to, &content)?;
 
     for file in planned.iter().filter(|file| file.file != from) {
-        let full = config.vault_dir.join(&file.file);
-        let content = fs::read(&full).map_err(|e| format!("Cannot read {}: {e}", file.file))?;
-        write_atomic(&full, &applied(&content, &file.lines))
-            .map_err(|e| format!("Cannot write {}: {e}", file.file))?;
+        let content = source.read_bytes(&file.file)?;
+        source.write_bytes(&file.file, &applied(&content, &file.lines))?;
     }
 
-    fs::remove_file(&from_full).map_err(|e| format!("Cannot remove {from}: {e}"))?;
+    source.remove(&from)?;
     Ok(edits)
 }
 
@@ -104,21 +99,23 @@ pub fn dir_move(
     to: &str,
     dry_run: bool,
 ) -> Result<Vec<LinkEdit>, String> {
-    let from_full = resolve_vault_path(config, from)?;
-    let to_full = resolve_vault_path(config, to)?;
+    inside_vault(from)?;
+    inside_vault(to)?;
     let from = clean(from);
     let to = clean(to);
-    if !from_full.is_dir() || from.is_empty() {
+    let source = &config.source;
+    if from.is_empty() || !source.is_dir(&from) {
         return Err(format!("No folder at {from}"));
     }
-    if to.is_empty() || from == to || to_full.exists() {
+    if to.is_empty() || from == to || source.contains(&to) || source.is_dir(&to) {
         return Err(format!("{to} already exists"));
     }
     if to.starts_with(&format!("{from}/")) {
         return Err(format!("{from} cannot move inside itself"));
     }
 
-    let moves: Vec<(String, String)> = files_under(&from_full, &from)
+    let moves: Vec<(String, String)> = source
+        .files_under(&from)
         .into_iter()
         .map(|file| {
             let moved = format!("{to}{}", &file[from.len()..]);
@@ -134,40 +131,14 @@ pub fn dir_move(
         return Ok(edits);
     }
 
-    if let Some(parent) = to_full.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Cannot make {to}: {e}"))?;
-    }
-    fs::rename(&from_full, &to_full).map_err(|e| format!("Cannot move {from}: {e}"))?;
+    source.rename(&from, &to)?;
 
     for file in &planned {
         let lives_at = where_it_lives(&file.file, &moves);
-        let full = config.vault_dir.join(lives_at);
-        let content = fs::read(&full).map_err(|e| format!("Cannot read {lives_at}: {e}"))?;
-        write_atomic(&full, &applied(&content, &file.lines))
-            .map_err(|e| format!("Cannot write {lives_at}: {e}"))?;
+        let content = source.read_bytes(lives_at)?;
+        source.write_bytes(lives_at, &applied(&content, &file.lines))?;
     }
     Ok(edits)
-}
-
-/// Every file under `dir`, as vault paths starting with `prefix`; links are
-/// not followed — a move takes what is in the folder, not what it points at.
-fn files_under(dir: &Path, prefix: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = format!("{prefix}/{}", entry.file_name().to_string_lossy());
-        if kind.is_dir() {
-            found.extend(files_under(&entry.path(), &path));
-        } else if kind.is_file() {
-            found.push(path);
-        }
-    }
-    found
 }
 
 fn plan(config: &AgendaConfig, moves: &[(String, String)]) -> Vec<FileEdits> {
@@ -275,17 +246,6 @@ fn applied(content: &[u8], edits: &BTreeMap<usize, Vec<Replacement>>) -> Vec<u8>
         out.extend_from_slice(ending.as_bytes());
     }
     out
-}
-
-fn write_new(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?
-        .write_all(content)
 }
 
 /// A vault-relative path as the vault lists it: no `./`, no doubled `/`.
