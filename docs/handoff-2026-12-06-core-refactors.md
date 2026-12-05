@@ -133,7 +133,22 @@ journal days) to a path given as argument — never inside the repo; default
 `search-bullets <word>`, `backlinks --path <f>`, `links`, `index` (on a copy). Commit both; run it,
 write the numbers under *Baseline*.
 
-Baseline: _(orchestrator fills in)_
+Baseline (2026-12-06, release, best of 5, `scripts/gen-bench-vault.py` → 3,000 files, 15,355 top-level tasks, 3,435 `@id`s; `scripts/bench.sh`):
+
+| Command | ms |
+|---|---|
+| `get` | 179 |
+| `get tag:x` | 53 |
+| `get parent:5` | 139 |
+| `get file:<f> --include-children` | 130 |
+| `search alpha` | 41 |
+| `search-bullets alpha` | 65 |
+| `backlinks --path <f>` | 346 |
+| `links` | 114 |
+| `index` (fresh copy each run) | 147 |
+
+The generated vault is lighter on wikilinks than the 2026-10-17 review's, so `links`/`backlinks` read
+far below its 8 s / 14 s: compare ratios against this table only.
 
 ## A1 Contract: writers pinned (contract-writer)
 
