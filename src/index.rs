@@ -48,14 +48,18 @@ fn read_last_id(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-fn write_last_id(path: &Path, last: u64) {
-    let _ = std::fs::write(path, last.to_string());
+fn write_last_id(config: &AgendaConfig, path: &Path, last: u64) {
+    if config.source.may_remember() {
+        let _ = std::fs::write(path, last.to_string());
+    }
 }
 
 /// An index pass rebuilds the numbering from the vault; a remembered mark would
 /// stop it filling gaps.
-fn forget_last_id(path: &Path) {
-    let _ = std::fs::remove_file(path);
+fn forget_last_id(config: &AgendaConfig, path: &Path) {
+    if config.source.may_remember() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// No zero: bijective numeration, so every number has exactly one spelling and
@@ -240,7 +244,7 @@ pub fn mint_id(config: &AgendaConfig) -> Option<String> {
     let cache = sequence_cache_path(&config.vault_dir);
     let mut sequence = IdSequence::resuming(taken, read_last_id(&cache));
     let fresh = sequence.allocate();
-    write_last_id(&cache, sequence.last());
+    write_last_id(config, &cache, sequence.last());
     Some(fresh)
 }
 
@@ -341,7 +345,7 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
         .source
         .write_file(&filename, &lines_content(&lines))?;
 
-    write_last_id(&cache, sequence.high_water());
+    write_last_id(config, &cache, sequence.high_water());
 
     Ok(TaskIndexReport {
         uid: fresh,
@@ -405,7 +409,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
     }
 
     let cache = sequence_cache_path(&config.vault_dir);
-    forget_last_id(&cache);
+    forget_last_id(config, &cache);
     let mut sequence = IdSequence::from_start(taken);
 
     let mut touched: HashSet<usize> = HashSet::new();
@@ -425,7 +429,7 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
         report.files += 1;
     }
 
-    write_last_id(&cache, sequence.high_water());
+    write_last_id(config, &cache, sequence.high_water());
 
     Ok(report)
 }

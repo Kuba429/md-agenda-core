@@ -5938,7 +5938,6 @@ mod file_effects_scenario {
     }
 
     #[test]
-    #[ignore = "C2: an overlay never touches the temp-dir id hint"]
     fn capture_into_an_overlay_leaves_the_id_hint_untouched() {
         let dir = copy();
         let hint = crate::index::sequence_cache_path(dir.path());
