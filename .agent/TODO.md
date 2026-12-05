@@ -23,6 +23,18 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ## Planned
 
+**Architecture review 2026-12-05** (`reports/architecture-review-2026-12-05.html`): four strong
+deepening candidates, each a self-contained plan in `core/docs/` (read it whole before starting;
+delete it when it ships). Order: 1 → 2 → 3 → 4 (each leans on the one before; 3 may go before 2).
+They subsume review items #19, #26 (plan 2), #21, #3, #18 (plan 3), #20, #11 (plan 4) below.
+
+- TODO VaultSource owns every file effect — `docs/plan-vault-source-owns-file-effects.md` @effort(medium) @priority(B)
+    - **In flight:** steps C1–C3 of `web/frontend/docs/handoff-2026-12-05-source-and-preview.md`.
+- TODO One outlined-file edit, `TaskFileRef` and `OutlinedFile` merged — `docs/plan-outlined-file-edit.md` @effort(high) @priority(B)
+    - Asks the user first: which indent a written body takes (`set --body` vs `bullet-set`).
+- TODO One vault scan, in process, no `rg` — `docs/plan-vault-scan.md` @effort(medium) @priority(B)
+- TODO The query module owns the whole read pipeline — `docs/plan-query-pipeline.md` @effort(medium) @priority(B)
+
 - TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
     - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
       `task_filename_get`/`task_line_get`. It is an *address*, not an identity: inserting a line
