@@ -22,7 +22,7 @@ Ticked by the orchestrator with the commit range.
 
 - [x] S0 Set-up, baseline, benchmark vault and baseline numbers (36c42d16..2c57bf2a)
 - [x] A1 Contract: every writer's exact output pinned; one shared tempdir helper (1b0d3f1e..f1a38375)
-- [ ] A2 `OutlinedFile` module; task.rs writers move onto it
+- [x] A2 `OutlinedFile` module; task.rs writers move onto it (22109a01..9fb5625d)
 - [ ] A3 bullet.rs and index.rs move onto it; the ~12 helpers become one; docs
 - [ ] **Checkpoint A** — review, fixes, full suites, merge into `vibe`, push
 - [ ] B1 Contract: new scenarios (`.txt`, gitignored folder, symlink) + benchmark before
@@ -86,7 +86,7 @@ subject), test counts, deviations and why, questions (also appended to *Question
   one test `… cargo test --lib <name> -- --test-threads=1`; `cargo clippy` (no new warnings on
   touched files). Long runs to a file (`… > out.txt 2>&1; echo EXIT $? >> out.txt`), never piped to
   `tail`. **Never `cargo install`** (checkpoints only). Format only the files you touch
-  (`rustfmt --edition 2021 <file>`).
+  (`rustfmt --edition 2024 <file>`).
 - Scenario TDD (`core/AGENTS.md`): one `test-vault/<case>/` per case with a `## Test Case` header,
   one function each in `src/integration_tests.rs`. New tempdir tests use the shared helper (A1
   makes it; until then, the one C1 of 2026-12-05 added in `file_effects_scenario`).
@@ -277,6 +277,7 @@ After Checkpoint C (already merged and pushed):
 
 - S0: core 580 passed, 1 ignored; clippy 5 warnings (baseline). Bench vault has fewer wikilinks than the 2026-10-17 review's — compare ratios against *Baseline* only. `parent:5` has no children there (times the query path).
 - A1: 45 byte-exact tests in `mod writers_contract`, inline tempdirs (accepted: whole-file expectations read better inline than `test-vault/` folders); helper `TempVault` in `core/src/test_support.rs` — every new tempdir test uses it. Core 625 passed. The childless-indent inconsistency (A1's question) is pinned as is and joins D1's question at Checkpoint A.
+- A2: core 633 passed. Accepted: the four task.rs writers moved in one commit (removing `TaskFileRef` makes them compile only together); free `child_indent` stays until bullet.rs moves (A3 removes it); `set_body_like_children`/`insert_child` land in A3. rustfmt edition is 2024 (fixed in *Rules*).
 
 ## Edge cases found
 
