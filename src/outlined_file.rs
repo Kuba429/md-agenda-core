@@ -50,11 +50,6 @@ impl OutlinedFile {
         &self.outline
     }
 
-    /// Where the subtree under `index` stops, exclusive.
-    pub(crate) fn subtree_end(&self, index: usize) -> usize {
-        self.outline.end(index)
-    }
-
     /// The indent of the first child; `parent indent + subtask_indent` when there is none.
     pub(crate) fn child_indent(&self, index: usize, subtask_indent: usize) -> usize {
         match self.outline.children(Some(index)).first() {
@@ -140,7 +135,7 @@ mod tests {
             lines_of(&f),
             ["* TODO a", "    new", "", "    more", "* TODO b"]
         );
-        assert_eq!(f.subtree_end(0), 4);
+        assert_eq!(f.outline().end(0), 4);
     }
 
     #[test]
@@ -168,8 +163,8 @@ mod tests {
     fn the_outline_is_valid_after_an_edit() {
         let mut f = file(&["* a", "* b"]);
         f.insert_after_subtree(0, "  * x".to_string());
-        assert_eq!(f.subtree_end(0), 2);
-        assert_eq!(f.subtree_end(2), 3);
+        assert_eq!(f.outline().end(0), 2);
+        assert_eq!(f.outline().end(2), 3);
     }
 
     #[test]
