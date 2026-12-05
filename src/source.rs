@@ -174,7 +174,7 @@ impl VaultSource {
     pub fn contains(&self, relative: &str) -> bool {
         match self {
             VaultSource::Dir(dir) => dir.join(relative).is_file(),
-            VaultSource::Memory(files) => files.contains_key(relative),
+            VaultSource::Memory(files) => files.contains_key(&overlay_key(relative)),
             VaultSource::Overlay(overlay) => {
                 overlay.held(relative).is_some() || overlay.dir.join(relative).is_file()
             }
@@ -813,6 +813,14 @@ mod tests {
         let (odir, over) = overlay(&[], &[]);
         assert_eq!(over.write_whole("a.md", "x").unwrap_err(), OVERLAY_REFUSES);
         assert!(!odir.path().join("a.md").exists());
+    }
+
+    #[test]
+    fn a_handed_in_file_is_found_by_a_dotted_path() {
+        let files = memory(&[("d/a.md", "x")]);
+        assert!(files.contains("d/a.md"));
+        assert!(files.contains("./d/a.md"));
+        assert!(files.is_dir("./d"));
     }
 
     #[test]
