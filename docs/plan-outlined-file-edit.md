@@ -5,7 +5,7 @@ Candidate #2 of the architecture review of 2026-12-05
 *One outline per file, built once* (walkthrough #19) and prepares *Split `task.rs`* (#26).
 **Delete this file when it ships.**
 
-**Do after** `plan-vault-source-owns-file-effects.md` (it makes `Overlay` a full test adapter for
+**Done before this:** VaultSource owns every file effect (2026-12-05) (it makes `Overlay` a full test adapter for
 writes, which this plan's tests lean on). Line numbers below are from 2026-12-05; re-locate by
 function name.
 
