@@ -67,6 +67,7 @@ impl OutlinedFile {
 
     pub(crate) fn replace_line(&mut self, index: usize, text: String) {
         self.lines[index] = text;
+        self.rebuild();
     }
 
     /// The lines under `index` become `body` (split on `\n`), every non-blank one at
@@ -196,6 +197,14 @@ mod tests {
 
     fn lines_of(file: &OutlinedFile) -> Vec<&str> {
         file.lines().iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn replace_line_with_a_fence_opener_keeps_the_outline_true() {
+        let mut f = file(&["- a", "- b", "- c"]);
+        f.replace_line(0, "- ```".to_string());
+        f.replace_line(2, "  ```".to_string());
+        assert_eq!(f.outline().end(0), 3);
     }
 
     #[test]
