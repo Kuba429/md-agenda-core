@@ -3,6 +3,13 @@ use crate::line;
 use crate::outline::Outline;
 use crate::source::VaultSource;
 
+/// Where among a bullet's children a new one goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ChildPosition {
+    First,
+    Last,
+}
+
 /// One file's lines with their outline, for the length of one command: read once, asked
 /// many times, edited by verbs that keep the outline valid, written once by `commit`.
 pub(crate) struct OutlinedFile {
@@ -82,6 +89,77 @@ impl OutlinedFile {
         let end = self.outline.end(index);
         self.lines.splice(index + 1..end, new_lines);
         self.rebuild();
+    }
+
+    /// Rewrites what hangs under `index`: the continuation lines (before the first child
+    /// bullet) and the body (from it on) each become the given lines, or stay when `None`.
+    /// New lines are written at the first child's indent, `parent indent + subtask_indent`
+    /// when there is none; a blank one stays blank, and a body keeps its own nesting.
+    pub(crate) fn set_body_like_children(
+        &mut self,
+        index: usize,
+        continuation: Option<&[&str]>,
+        body: Option<&str>,
+        subtask_indent: usize,
+    ) {
+        let base = " ".repeat(self.child_indent(index, subtask_indent));
+        let end = self.outline.end(index);
+        let first_child = self.outline.text_end(index);
+        let indented = |text: &str| {
+            if text.trim().is_empty() {
+                String::new()
+            } else {
+                format!("{}{}", base, text)
+            }
+        };
+        let new_body: Option<Vec<String>> = body.map(|body| {
+            if body.trim().is_empty() {
+                vec![]
+            } else {
+                body.split('\n').map(indented).collect()
+            }
+        });
+        if let Some(new_body) = new_body {
+            self.lines.splice(first_child..end, new_body);
+        }
+        if let Some(continuation) = continuation {
+            let new_continuation: Vec<String> = continuation.iter().map(|t| indented(t)).collect();
+            self.lines.splice(index + 1..first_child, new_continuation);
+        }
+        self.rebuild();
+    }
+
+    /// Puts a bullet line, with the parent's marker (`-` when it has none), under `index`
+    /// as its first or last child at the children's indent; returns its 0-based line.
+    pub(crate) fn insert_child(
+        &mut self,
+        index: usize,
+        position: ChildPosition,
+        text: &str,
+        subtask_indent: usize,
+    ) -> usize {
+        let base = " ".repeat(self.child_indent(index, subtask_indent));
+        let marker = line::bullet_marker(&self.lines[index]).unwrap_or("-");
+        let new_line = format!("{}{} {}", base, marker, text);
+        let at = match position {
+            ChildPosition::Last => self.outline.end(index),
+            ChildPosition::First => self.outline.text_end(index),
+        };
+        self.lines.insert(at, new_line);
+        self.rebuild();
+        at
+    }
+
+    /// A top-level `- text` bullet right after the last non-blank line; returns its line.
+    pub(crate) fn append_bullet_after_content(&mut self, text: &str) -> usize {
+        let at = self
+            .lines
+            .iter()
+            .rposition(|line| !line.trim().is_empty())
+            .map_or(0, |last| last + 1);
+        self.lines.insert(at, format!("- {}", text));
+        self.rebuild();
+        at
     }
 
     /// Inserts right after the last line of the subtree at `index`; returns its 0-based line.
@@ -172,6 +250,57 @@ mod tests {
         let f = file(&["* a", "    * b", "* c"]);
         assert_eq!(f.child_indent(0, 2), 4);
         assert_eq!(f.child_indent(2, 2), 2);
+    }
+
+    #[test]
+    fn body_like_children_copies_the_child_indent_and_keeps_nesting() {
+        let mut f = file(&["- a", "    - old", "- b"]);
+        f.set_body_like_children(0, None, Some("x\n  y\n\nz"), 2);
+        assert_eq!(
+            lines_of(&f),
+            ["- a", "    x", "      y", "", "    z", "- b"]
+        );
+    }
+
+    #[test]
+    fn body_like_children_falls_back_and_keeps_what_is_not_given() {
+        let mut f = file(&["- a", "  note", "  - kid", "- b"]);
+        f.set_body_like_children(0, Some(&["one", "two"]), None, 2);
+        assert_eq!(lines_of(&f), ["- a", "  one", "  two", "  - kid", "- b"]);
+        f.set_body_like_children(0, None, Some(" "), 2);
+        assert_eq!(lines_of(&f), ["- a", "  one", "  two", "- b"]);
+    }
+
+    #[test]
+    fn insert_child_first_and_last_with_the_parent_marker() {
+        let mut f = file(&["* a", "  * k1", "    note", "  * k2", "* b"]);
+        assert_eq!(f.insert_child(0, ChildPosition::First, "n", 2), 1);
+        assert_eq!(f.insert_child(0, ChildPosition::Last, "z", 2), 5);
+        assert_eq!(
+            lines_of(&f),
+            [
+                "* a", "  * n", "  * k1", "    note", "  * k2", "  * z", "* b"
+            ]
+        );
+    }
+
+    #[test]
+    fn append_bullet_goes_after_the_last_non_blank_line() {
+        let mut f = file(&["- a", "", ""]);
+        assert_eq!(f.append_bullet_after_content("b"), 1);
+        assert_eq!(lines_of(&f), ["- a", "- b", "", ""]);
+    }
+
+    #[test]
+    fn child_indent_ignores_prose_siblings_grandchildren_and_code() {
+        let f = file(&["* TODO p", "    prose", "* TODO s"]);
+        assert_eq!(f.child_indent(0, 2), 2);
+        let f = file(&["  * p", "    * c", "      * g"]);
+        assert_eq!(f.child_indent(0, 2), 4);
+        let f = file(&["- p", "    ```", "        - fake", "    ```", "    - real"]);
+        assert_eq!(f.child_indent(0, 2), 4);
+        let f = file(&["* TODO parent", "   * TODO existing"]);
+        assert_eq!(f.child_indent(0, 2), 3);
     }
 
     #[test]

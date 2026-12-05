@@ -16,11 +16,12 @@ use serde::Serialize;
 
 use crate::config::AgendaConfig;
 use crate::files::resolve_vault_path;
-use crate::fs_utils::lines_content;
 use crate::index::bullet_wearing;
 use crate::line;
 use crate::outline::Outline;
-use crate::task::{Task, child_indent, dedent_lines, has_state, task_get_by_id};
+pub use crate::outlined_file::ChildPosition;
+use crate::outlined_file::OutlinedFile;
+use crate::task::{Task, dedent_lines, has_state, task_get_by_id};
 
 /// One bullet, resolved: where it is, what it says, and what hangs under it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -100,39 +101,37 @@ pub fn bullet_by_address(config: &AgendaConfig, address: &str) -> Result<BulletR
     let line_number: usize = line
         .parse()
         .map_err(|_| format!("{} is not a bullet address", address))?;
-    let Some(lines) = config.source.read_lines(filename) else {
+    let Some(file) = OutlinedFile::read(&config.source, filename) else {
         return Err(format!("No such file: {}", filename));
     };
     let index = line_number
         .checked_sub(1)
-        .filter(|&i| i < lines.len())
+        .filter(|&i| i < file.lines().len())
         .ok_or_else(|| format!("No bullet at {}", address))?;
-    let outline = Outline::of(&lines);
-    if !outline.is_bullet(index) {
+    if !file.outline().is_bullet(index) {
         return Err(format!("No bullet at {}", address));
     }
-    Ok(resolve(config, filename, &lines, &outline, index))
+    Ok(resolve(
+        config,
+        filename,
+        file.lines(),
+        file.outline(),
+        index,
+    ))
 }
 
 /// The bullet wearing `uid`, wherever it has moved to — or `None`. A source
 /// that no longer exists is an *answer*: a portal draws it as removed.
 pub fn bullet_by_uid(config: &AgendaConfig, uid: &str) -> Option<BulletRef> {
     let (filename, index) = bullet_wearing(config, uid)?;
-    let lines = config.source.read_lines(&filename)?;
+    let file = OutlinedFile::read(&config.source, &filename)?;
     Some(resolve(
         config,
         &filename,
-        &lines,
-        &Outline::of(&lines),
+        file.lines(),
+        file.outline(),
         index,
     ))
-}
-
-/// Follows `path` (child indexes) from `start` — a line index, or `None` for the
-/// file's top level — and answers the line reached, or `None` when a step does
-/// not exist.
-pub fn walk_path(lines: &[String], start: Option<usize>, path: &[usize]) -> Option<usize> {
-    Outline::of(lines).walk(start, path)
 }
 
 /// `"3.1"` → `[3, 1]`; an empty string is the empty path.
@@ -166,64 +165,32 @@ pub fn bullet_set(
 ) -> Result<BulletRef, String> {
     let (filename, index) =
         bullet_wearing(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
-    let Some(mut lines) = config.source.read_lines(&filename) else {
+    let Some(mut file) = OutlinedFile::read(&config.source, &filename) else {
         return Err(format!("No such file: {}", filename));
     };
 
-    let line = lines[index].clone();
-    let indent = line::indent(&line);
-    let indent_text = line::split_indent(&line).0.to_string();
-    let marker = line::bullet_marker(&line).unwrap_or("-");
-    // Read before the subtree is drained — it is the subtree that says how deep
-    // a child sits in this file.
-    let base = " ".repeat(child_indent(&lines, index, indent, config));
-
-    let outline = Outline::of(&lines);
-    let end = outline.end(index);
-    let first_child = outline.text_end(index);
-    let kept_continuation: Vec<String> = lines[index + 1..first_child].to_vec();
-    let kept_body: Vec<String> = lines[first_child..end].to_vec();
-    lines.drain(index + 1..end);
-
-    let mut inserted: Vec<String> = Vec::new();
-    match text {
+    let continuation: Option<Vec<&str>> = match text {
         Some(text) => {
             let mut parts = text.split('\n');
             let first = parts.next().unwrap_or("").trim();
-            let own = format!("{}{} {}", indent_text, marker, first);
-            lines[index] = line::with_uid(&own, uid);
-            for continuation in parts {
-                inserted.push(indent_child_line(&base, continuation));
-            }
+            let line = file.line(index);
+            let marker = line::bullet_marker(line).unwrap_or("-");
+            let own = format!("{}{} {}", line::split_indent(line).0, marker, first);
+            let rewritten = line::with_uid(&own, uid);
+            file.replace_line(index, rewritten);
+            Some(parts.collect())
         }
-        None => inserted.extend(kept_continuation),
-    }
-    match body {
-        Some(body) => {
-            if !body.trim().is_empty() {
-                for body_line in body.split('\n') {
-                    inserted.push(indent_child_line(&base, body_line));
-                }
-            }
-        }
-        None => inserted.extend(kept_body),
-    }
-    for (offset, inserted_line) in inserted.into_iter().enumerate() {
-        lines.insert(index + 1 + offset, inserted_line);
-    }
-
-    config
-        .source
-        .write_file(&filename, &lines_content(&lines))?;
+        None => None,
+    };
+    file.set_body_like_children(
+        index,
+        continuation.as_deref(),
+        body,
+        config.subtask_indent as usize,
+    );
+    file.commit(&config.source)?;
 
     bullet_by_address(config, &format!("{}:{}", filename, index + 1))
-}
-
-/// Where among a bullet's children a new one goes.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ChildPosition {
-    First,
-    Last,
 }
 
 /// Puts one bullet line under the bullet wearing `uid`, first or last among its
@@ -239,26 +206,11 @@ pub fn bullet_add(
     let text = addable_text(text)?;
     let (filename, index) =
         bullet_wearing(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
-    let Some(lines) = config.source.read_lines(&filename) else {
+    let Some(mut file) = OutlinedFile::read(&config.source, &filename) else {
         return Err(format!("No such file: {}", filename));
     };
-
-    let line = &lines[index];
-    let indent = line::indent(line);
-    let base = " ".repeat(child_indent(&lines, index, indent, config));
-    let new_line = format!(
-        "{}{} {}",
-        base,
-        line::bullet_marker(line).unwrap_or("-"),
-        text
-    );
-
-    let outline = Outline::of(&lines);
-    let at = match position {
-        ChildPosition::Last => outline.end(index),
-        ChildPosition::First => outline.text_end(index),
-    };
-    insert_and_answer(config, &filename, lines, at, new_line)
+    let at = file.insert_child(index, position, text, config.subtask_indent as usize);
+    answer_added(config, file, at)
 }
 
 /// Puts one top-level bullet line at the end of `file` — after its last line
@@ -271,14 +223,11 @@ pub fn bullet_append_to_file(
 ) -> Result<BulletRef, String> {
     let text = addable_text(text)?;
     resolve_vault_path(config, file)?;
-    let Some(lines) = config.source.read_lines(file) else {
+    let Some(mut outlined) = OutlinedFile::read(&config.source, file) else {
         return Err(format!("No such file: {}", file));
     };
-    let at = lines
-        .iter()
-        .rposition(|line| !line.trim().is_empty())
-        .map_or(0, |last| last + 1);
-    insert_and_answer(config, file, lines, at, format!("- {}", text))
+    let at = outlined.append_bullet_after_content(text);
+    answer_added(config, outlined, at)
 }
 
 /// The text a new bullet line may carry — one line, not empty.
@@ -293,35 +242,18 @@ fn addable_text(text: &str) -> Result<&str, String> {
     Ok(text)
 }
 
-fn insert_and_answer(
-    config: &AgendaConfig,
-    filename: &str,
-    mut lines: Vec<String>,
-    at: usize,
-    new_line: String,
-) -> Result<BulletRef, String> {
-    lines.insert(at, new_line);
-
-    config.source.write_file(filename, &lines_content(&lines))?;
-
-    bullet_by_address(config, &format!("{}:{}", filename, at + 1))
-}
-
-/// A line of a subtree, indented under its bullet. Blank lines stay blank.
-fn indent_child_line(base: &str, line: &str) -> String {
-    if line.trim().is_empty() {
-        String::new()
-    } else {
-        format!("{}{}", base, line)
-    }
+fn answer_added(config: &AgendaConfig, file: OutlinedFile, at: usize) -> Result<BulletRef, String> {
+    let address = format!("{}:{}", file.filename(), at + 1);
+    file.commit(&config.source)?;
+    bullet_by_address(config, &address)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn lines(text: &str) -> Vec<String> {
-        text.lines().map(String::from).collect()
+    fn outlined(text: &str) -> OutlinedFile {
+        OutlinedFile::from_lines("f.md", text.lines().map(String::from).collect())
     }
 
     /// Two-space and four-space nesting in one file, a continuation line, a
@@ -344,12 +276,13 @@ mod tests {
 
     #[test]
     fn top_level_children_are_the_roots() {
-        assert_eq!(Outline::of(&lines(FILE)).children(None), vec![1, 11, 12]);
+        assert_eq!(outlined(FILE).outline().children(None), vec![1, 11, 12]);
     }
 
     #[test]
     fn children_skip_continuation_blank_and_code_lines() {
-        let outline = Outline::of(&lines(FILE));
+        let file = outlined(FILE);
+        let outline = file.outline();
         assert_eq!(outline.children(Some(1)), vec![2, 10]);
         assert_eq!(outline.children(Some(2)), vec![4, 6]);
         assert_eq!(outline.children(Some(4)), Vec::<usize>::new());
@@ -357,14 +290,14 @@ mod tests {
 
     #[test]
     fn a_path_walks_down_and_reads_back_up() {
-        let file = lines(FILE);
-        assert_eq!(walk_path(&file, None, &[0, 0, 1]), Some(6));
-        assert_eq!(walk_path(&file, Some(1), &[1]), Some(10));
-        assert_eq!(walk_path(&file, None, &[]), None);
-        assert_eq!(walk_path(&file, Some(1), &[]), Some(1));
-        assert_eq!(walk_path(&file, None, &[0, 5]), None);
+        let file = outlined(FILE);
+        let outline = file.outline();
+        assert_eq!(outline.walk(None, &[0, 0, 1]), Some(6));
+        assert_eq!(outline.walk(Some(1), &[1]), Some(10));
+        assert_eq!(outline.walk(None, &[]), None);
+        assert_eq!(outline.walk(Some(1), &[]), Some(1));
+        assert_eq!(outline.walk(None, &[0, 5]), None);
 
-        let outline = Outline::of(&file);
         assert_eq!(outline.path(6), "0.0.1");
         assert_eq!(outline.path(10), "0.1");
         assert_eq!(outline.path(12), "2");

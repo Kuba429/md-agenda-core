@@ -485,20 +485,6 @@ fn child_task_lines(
         .collect()
 }
 
-/// Copies an existing child's indent; `config.subtask_indent` only when there
-/// is none.
-pub(crate) fn child_indent(
-    lines: &[String],
-    parent_idx: usize,
-    parent_indent: usize,
-    config: &AgendaConfig,
-) -> usize {
-    match Outline::of(lines).children(Some(parent_idx)).first() {
-        Some(&child) => line::indent(&lines[child]),
-        None => parent_indent + config.subtask_indent as usize,
-    }
-}
-
 pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, Vec<&str>> {
     let mut acc: IndexMap<String, Vec<&str>> = IndexMap::new();
 
@@ -963,47 +949,6 @@ mod tests {
             .collect();
         let code = vec![false; raw.len()];
         assert_eq!(dedent_lines(&raw, &code), "a\n\tb\nc");
-    }
-
-    #[test]
-    fn test_child_indent_matches_existing_child() {
-        let config = AgendaConfig::new(PathBuf::from("."));
-        // Parent already indents its child by 3; a new subtask copies that,
-        // not the 2-space config fallback.
-        let lines = vec![
-            "* TODO parent".to_string(),
-            "   * TODO existing child".to_string(),
-        ];
-        assert_eq!(child_indent(&lines, 0, 0, &config), 3);
-    }
-
-    #[test]
-    fn test_child_indent_falls_back_to_config() {
-        let config = AgendaConfig::new(PathBuf::from("."));
-        // No child bullet to copy — a body line and a sibling are ignored — so
-        // the fallback subtask_indent (2) applies.
-        let lines = vec![
-            "* TODO parent".to_string(),
-            "    body prose, not a bullet".to_string(),
-            "* TODO sibling".to_string(),
-        ];
-        assert_eq!(
-            child_indent(&lines, 0, 0, &config),
-            config.subtask_indent as usize
-        );
-    }
-
-    #[test]
-    fn test_child_indent_skips_deeper_grandchild() {
-        let config = AgendaConfig::new(PathBuf::from("."));
-        // The first bullet deeper than the parent is the direct child at 2; a
-        // deeper grandchild does not override it.
-        let lines = vec![
-            "  * TODO parent".to_string(),
-            "    * TODO child".to_string(),
-            "      * TODO grandchild".to_string(),
-        ];
-        assert_eq!(child_indent(&lines, 0, 2, &config), 4);
     }
 
     #[test]
@@ -1519,15 +1464,6 @@ mod tests {
             parse_task_body("f.md:1", &lines),
             "```\nflush left\n  deeper\n```\n- TODO child"
         );
-    }
-
-    #[test]
-    fn test_child_indent_skips_bullets_inside_code() {
-        let config = test_config();
-        let lines = lines_of(
-            "- TODO parent\n    ```\n        - fake bullet\n    ```\n    - TODO real child",
-        );
-        assert_eq!(child_indent(&lines, 0, 0, &config), 4);
     }
 
     #[test]
