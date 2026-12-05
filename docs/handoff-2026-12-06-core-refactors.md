@@ -1,0 +1,265 @@
+# Handoff 2026-12-06 — core refactors: one outlined-file edit · one vault scan · the query owns the read pipeline
+
+The user (2026-12-06): "plan a batch of work for next refactors from the plan — plan work in a way
+that has clear checkpoints in which app is fully usable and the progress can be continued later."
+The refactors are the three remaining strong candidates of the architecture review of 2026-12-05
+(`core/.agent/reports/architecture-review-2026-12-05.html`), each a plan in `core/docs/`:
+
+- **A** `core/docs/plan-outlined-file-edit.md` — one `OutlinedFile` owns a file's lines and outline
+  for one command; every mutation is load → verbs → commit.
+- **B** `core/docs/plan-vault-scan.md` — one in-process scan, no `rg`.
+- **C** `core/docs/plan-query-pipeline.md` — `Query::prepare(...).tasks(...)` owns `get`'s pipeline.
+
+Order A → B → C (B hands out A's outlined files; C asks B's scan). **Each plan ends in a
+checkpoint**: merged into `vibe`, core installed, full core suite and full web e2e green, pushed —
+the app is fully usable there and the next plan can start in a later session from this file.
+Core only: no client code changes (web, nvim, desktop call the CLI; answers must not change except
+B's intended file-set change). **Self-deleting: the last step deletes this file.**
+
+## Progress
+
+Ticked by the orchestrator with the commit range.
+
+- [ ] S0 Set-up, baseline, benchmark vault and baseline numbers
+- [ ] A1 Contract: every writer's exact output pinned; one shared tempdir helper
+- [ ] A2 `OutlinedFile` module; task.rs writers move onto it
+- [ ] A3 bullet.rs and index.rs move onto it; the ~12 helpers become one; docs
+- [ ] **Checkpoint A** — review, fixes, full suites, merge into `vibe`, push
+- [ ] B1 Contract: new scenarios (`.txt`, gitignored folder, symlink) + benchmark before
+- [ ] B2 `scan.rs`; `grep.rs` and `bullet_search.rs` read through it; `rg` gone
+- [ ] B3 `search.rs`, `index.rs`, `links.rs` read through it; benchmark after; docs
+- [ ] **Checkpoint B** — review, fixes, full suites, merge into `vibe`, push
+- [ ] C1 Contract: the `get` cases the plan lists
+- [ ] C2 `Query::prepare` / `tasks`; strategy pattern and line check as one type; the cycle broken
+- [ ] C3 cli and the 17 test sites call `Query`; `Files` strategy; sort after filter; benchmark; docs
+- [ ] **Checkpoint C** — review, fixes, full suites, merge into `vibe`, push
+- [ ] Landing
+
+## Branch and worktree
+
+- Work branch `vibe`. Batch branch `core-refactors-2026-12-06` from it.
+- Worktree `../agenda-monorepo-wt-core-1206`
+  (`git worktree add -b core-refactors-2026-12-06 ../agenda-monorepo-wt-core-1206 vibe`).
+- Install: `cd web/frontend && yarn install --frozen-lockfile --ignore-engines`; `cd ../backend &&
+  bun install`; core builds in the worktree (`cd core && cargo build`).
+- The web e2e suite runs the **installed** `agenda-core`. `cargo install --path core` happens
+  **only at a checkpoint**, with nothing else running (memory: never rebuild core mid-run).
+- Each checkpoint first `git merge vibe` (never rebase), then lands as a merge into `vibe` from the
+  main tree: `git merge --no-ff core-refactors-2026-12-06 -m "AI: changed: todo - merge core
+  refactors checkpoint <A|B|C>"`, then `./push-upstream.sh` and `git push origin vibe`,
+  `git push cloud vibe`. The batch branch carries on from there.
+- **Resuming in a later session:** the first unticked box; recreate the worktree from the batch
+  branch if it is gone (`git worktree add ../agenda-monorepo-wt-core-1206 core-refactors-2026-12-06`).
+
+## Agents
+
+Roster `wiki/agents.md`. One run per step; the orchestrator does checkpoints' merges itself.
+
+| Step | Agent (model) | Brief |
+|---|---|---|
+| S0 | `suite-runner` (haiku) + `builder` (sonnet) for the generator | full / pointer |
+| A1, B1, C1 | `contract-writer` (sonnet) | pointer: *Rules*, the step, its plan |
+| A2, A3, B2, B3, C2, C3 | `implementer` (opus; **sonnet override while the account's opus limit holds** — it reset 2026-12-06 22:00) | pointer: *Rules*, *Decisions*, the step, its plan whole |
+| Checkpoint review | `diff-reviewer` (sonnet) | `core <range> core/docs/plan-<x>.md` |
+| Checkpoint fixes | orchestrator inline if ≤5 small, else `fixer` (sonnet) | full: the findings |
+| Checkpoint suites | `suite-runner` (haiku) | full: the commands in *Checkpoint* |
+| Landing 1–2 | `scribe` (haiku) | full: the edits |
+
+All sequential: every step edits core and runs the core suite. Nothing else runs on the machine
+while a checkpoint's web e2e runs.
+
+## Brief contract
+
+"Read `core/docs/handoff-2026-12-06-core-refactors.md`, sections *Rules for every agent*,
+*Decisions*, *Orchestrator's notes* and *<step>*; and `core/docs/plan-<x>.md` whole. Work in
+`/home/kuba/projects/agenda-monorepo-wt-core-1206`; do <step>." Reports ≤200 words: commits (hash +
+subject), test counts, deviations and why, questions (also appended to *Questions found*).
+
+## Rules for every agent
+
+- Work only in the worktree. **Never read, write or clean the user's real vault**; only
+  `core/test-vault` and `web/test-vault` (disposable: `git checkout -- <vault>`, `git clean -fdq
+  <vault>`; never commit what suites leave there).
+- Read first: `core/AGENTS.md`, `core/.agent/GLOSSARY.md`, the plan file; `core/.agent/LOG.md`
+  where the plan says.
+- Tests: from `core/`: `AGENDA_VAULT_DIR=test-vault cargo test --lib -- --test-threads=1` (full);
+  one test `… cargo test --lib <name> -- --test-threads=1`; `cargo clippy` (no new warnings on
+  touched files). Long runs to a file (`… > out.txt 2>&1; echo EXIT $? >> out.txt`), never piped to
+  `tail`. **Never `cargo install`** (checkpoints only). Format only the files you touch
+  (`rustfmt --edition 2021 <file>`).
+- Scenario TDD (`core/AGENTS.md`): one `test-vault/<case>/` per case with a `## Test Case` header,
+  one function each in `src/integration_tests.rs`. New tempdir tests use the shared helper (A1
+  makes it; until then, the one C1 of 2026-12-05 added in `file_effects_scenario`).
+- **Tests first. Never lose user text**: a writer's output is pinned byte-exact before it moves.
+- A failing test that means nothing is deleted, not forced. Run only your step's gate.
+- **No CLI answer changes** except where the plan says (B's file set). A JSON answer that would
+  change: stop, write it under *Questions found*, report.
+- Commits: one change, one commit, one line, no body, no trailers, `git add <paths>` only (never
+  `-A`), never amend/rebase/reset. Format `verb: namespace - description` (core), this file and
+  TODOs `AI: changed: todo - …`. Comments are a last resort.
+- Benchmarks: release build (`cargo build --release`), the generated vault from S0, nothing else
+  running; best of 5; trust ratios.
+
+## Decisions (planner, settled — do not reopen)
+
+- **D1 (A) — Body indent stays two verbs.** The plan's question (written body: children's indent vs
+  `tabWidth`) is a visible change and maybe a spec rule — not decided here. Keep
+  `set_body_at_tab_width` and `set_body_like_children`; the question goes under *Waiting on you*
+  in `web/frontend/.agent/TODO.md` at Checkpoint A (recommendation: children's indent, falling back
+  to `tabWidth` — the user's "indent follows the file").
+- **D2 (A) — `body` in JSON unchanged**; internally `subtree` vs `body`.
+- **D3 (B) — The file set change ships.** `.txt` tasks no longer listed; gitignored folders listed;
+  a symlinked folder walked once. B1 greps `web/frontend/src`, `web/backend`, `nvim/lua`,
+  `desktop/src` for reliance on the old set; none expected — if one is found, stop and ask.
+- **D4 (B) — The speed bar.** Scan > 1.5× `rg` on the 3,000-file vault: stop before deleting `rg`,
+  report, the orchestrator asks the user.
+- **D5 (C) — Parser error positions (walkthrough #12) are out of scope**: the parser is moved, not
+  changed; error answers byte-identical.
+- **D6 (C) — `parent:` through the CLI is the correct answer**; tests that disagree move to it.
+
+## S0 Set-up (orchestrator: suite-runner, then builder)
+
+suite-runner, verbatim, from `/home/kuba/projects/agenda-monorepo`:
+
+1. `git worktree add -b core-refactors-2026-12-06 ../agenda-monorepo-wt-core-1206 vibe && mkdir -p ../agenda-monorepo-wt-core-1206/.baseline`
+2. `cd ../agenda-monorepo-wt-core-1206/web/frontend && yarn install --frozen-lockfile --ignore-engines`; `cd ../backend && bun install`
+3. `cd ../../core && AGENDA_VAULT_DIR=test-vault cargo test --lib -- --test-threads=1 > ../.baseline/core.txt 2>&1; echo EXIT $? >> ../.baseline/core.txt`; `cargo clippy > ../.baseline/clippy.txt 2>&1`
+
+builder: a generator `core/scripts/gen-bench-vault.py` (if none exists) writing a deterministic
+3,000-file / ~23k-task vault (nested folders, tags, properties, dates, `@id`s, links, code fences,
+journal days) to a path given as argument — never inside the repo; default
+`/tmp/claude-1000/agenda-bench-vault`. And `core/scripts/bench.sh <vault>` timing (release, best of
+5): `get`, `get 'tag:x'`, `get 'parent:…'`, `get 'file:…' --include-children`, `search <word>`,
+`search-bullets <word>`, `backlinks --path <f>`, `links`, `index` (on a copy). Commit both; run it,
+write the numbers under *Baseline*.
+
+Baseline: _(orchestrator fills in)_
+
+## A1 Contract: writers pinned (contract-writer)
+
+**Goal:** the plan's *Contract* list is a passing scenario test each, on today's code.
+**Read:** plan A *Contract*, *Why*; `src/integration_tests.rs` (find which writer each existing
+test covers).
+1. A table in your report: writer case → existing test or new one.
+2. Add the missing ones (set each field, `--body` with/without children, tab-indented files, code
+   fence (1ff5e879), lone marker (e5fae655), `change` token edits, `capture` into file / under
+   task / under uid, `bullet-set` text / body / both, `bullet-add` positions, `index` single
+   targets).
+3. One shared tempdir helper module; new tests use it (old ones move in A3).
+**Gate:** full core suite green.
+
+## A2 `OutlinedFile` (implementer)
+
+**Goal:** `src/outlined_file.rs` with load / reads / edit verbs / `commit`, pure unit tests from
+`from_lines`; `task.rs`'s writers (`set`, `change`, `capture`, subtask insert) go through it;
+`TaskFileRef` is gone.
+**Read:** plan A whole; D1, D2.
+1. Unit tests per verb first (red), then the module.
+2. Move task.rs writers one per commit, A1's tests green after each.
+**Gate:** full core suite; clippy.
+
+## A3 bullet.rs and index.rs; helpers; docs (implementer)
+
+**Goal:** plan A's *Done when*, all of it.
+1. `bullet.rs`, then `index.rs` writers through `OutlinedFile`, one commit each.
+2. The ~12 copy helpers → the shared one (mechanical; one commit).
+3. GLOSSARY (new entry, *TaskFileRef* replaced), LOG rule.
+4. Report the *Done when* greps.
+**Gate:** full core suite; clippy; the greps.
+
+## Checkpoint (A, B, C — orchestrator)
+
+1. `diff-reviewer` on the plan's range against `core/AGENTS.md` and the plan's *Done when*.
+2. Fixes (inline ≤5 small, else `fixer`); full core suite after.
+3. Orchestrator: `git merge vibe` in the worktree if it moved.
+4. suite-runner, verbatim, in the worktree, nothing else running:
+   `cargo install --path core`; core full suite → `.baseline/cp<X>-core.txt`; `cd web/frontend &&
+   DISPLAY=:0 yarn test > ../../.baseline/cp<X>-web-unit.txt 2>&1`; `cd web && DISPLAY=:0
+   ./test-e2e --bail > ../.baseline/cp<X>-e2e.txt 2>&1` (each with `; echo EXIT $? >> <file>`);
+   then restore both test vaults.
+5. Green → merge into `vibe` (see *Branch*), push, tick; the plan file is deleted in the same
+   checkpoint (`git rm core/docs/plan-<x>.md`, its `core/.agent/TODO.md` line removed, references
+   to it fixed). Red → fixed before anything else; a web failure caused by an answer change is a
+   *Questions found* item and a stop.
+6. Checkpoint A also: D1's question into *Waiting on you* (`web/frontend/.agent/TODO.md`), with
+   the scenario, options and recommendation.
+
+## B1 Contract: scan (contract-writer)
+
+**Goal:** the plan B *Contract*'s new cases as scenarios — `.txt` not listed, gitignored folder
+listed, symlinked folder walked once — written as `#[ignore]` tests named `b2_…` (red today), plus
+the client grep of D3 in the report. Also pins: `search-bullets` ranking order on a case where
+ties matter; `Memory` lists non-`.md` it was handed.
+**Gate:** full core suite green (ignored skipped).
+
+## B2 `scan.rs`; grep and bullet_search (implementer)
+
+**Goal:** `src/scan.rs` (`scan(source, prefilter)`, parallel for `Dir`/`Overlay`, each file read
+once); `grep.rs` and `bullet_search.rs` read through it; `rg` spawns deleted; B1's ignored tests
+pass.
+**Read:** plan B whole; D3, D4; S0's *Baseline* numbers.
+1. Unit tests for the scan per source adapter (`Dir`, `Overlay`, `Memory`) first.
+2. Benchmark the scan path against `rg` **before** deleting `rg` (D4).
+3. `Cargo.toml`: `rayon` in, the unused `grep` crate out.
+**Gate:** full core suite; clippy; benchmark.
+
+## B3 search, index, links; docs (implementer)
+
+**Goal:** plan B's *Done when*, all of it, including the benchmark after in `.agent/LOG.md`, the LOG
+rule about shelling out deleted, GLOSSARY *Vault scan*, README/install mention of `rg`.
+**Gate:** full core suite; clippy; greps; benchmark.
+
+## C1 Contract: query (contract-writer)
+
+**Goal:** plan C's *Contract* cases as passing scenarios on today's CLI: `parent:` through the CLI
+(and through the test helper — pin the CLI's answer, D6, note the difference in the report),
+`file:` with `Not`, a `Union` strategy, a date property against a datetime, include-children /
+include-ancestors order (59df8077), a bad query's error answer byte-exact.
+**Gate:** full core suite.
+
+## C2 `Query` (implementer)
+
+**Goal:** `Query::prepare(&config, text)?` and `query.tasks(Include{…})?`; strategy = prefilter +
+line check + file set, made together; one "date matches datetime"; `grep.rs`/`scan.rs` do not
+import `query`.
+**Read:** plan C whole; D5, D6.
+**Gate:** full core suite; clippy.
+
+## C3 Callers; speed; docs (implementer)
+
+**Goal:** plan C's *Done when*: `cli.rs` `get` / `children` / `filter_by_query` and the 17 test
+sites call `Query`; `GrepStrategy::Files` for `file:`/`parent:` (never under-returning on `Not`);
+sort after filter, `sortable_value` once per task; benchmark in LOG; GLOSSARY *Grep strategy*.
+**Gate:** full core suite; clippy; benchmark.
+
+## Landing (orchestrator; scribe for the edits)
+
+After Checkpoint C (already merged and pushed):
+1. `core/.agent/TODO.md`: the *Architecture review 2026-12-05* paragraph says all four candidates
+   shipped (2026-12-06); review items #19, #26, #21, #3, #18, #20, #11 removed where still listed.
+2. Delete this file and the `#NEXT` line pointing at it; merge into `vibe`, push.
+3. Report to the user; ask before deleting branch and worktree.
+
+## Test schedule
+
+| When | Core | Web | Benchmark |
+|---|---|---|---|
+| S0 | full | — (green at 2026-12-05 Gate 1: e2e 406) | before |
+| each step | full | — | B2, B3, C3 |
+| Checkpoint | full | unit + full e2e `--bail`, installed core | — |
+
+## If something goes wrong
+
+- A contract case cannot be kept, or a JSON answer would change → stop, *Questions found*, ask.
+- D4's speed bar fails → stop before deleting `rg`, ask.
+- A regression at a checkpoint → fixed before the next plan starts; the previous checkpoint on
+  `vibe` is the usable app meanwhile.
+- An agent finds the plan wrong → the plan file (or this one) is updated first, then the code.
+- An agent stops half-way → it writes a *State* paragraph under its step; a fresh agent of the same
+  kind continues from it.
+
+## Orchestrator's notes
+
+## Edge cases found
+
+## Questions found
