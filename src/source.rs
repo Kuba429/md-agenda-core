@@ -235,6 +235,14 @@ impl VaultSource {
         write_bytes_to_disk(&path, relative, bytes)
     }
 
+    /// A write of text that is not a line edit — a whole-file replace, a
+    /// vault-wide index — so nothing an overlay's answer could show. A
+    /// directory takes it; an overlay refuses, as it does every whole-file effect.
+    pub fn write_whole(&self, relative: &str, content: &str) -> Result<(), String> {
+        let path = self.disk_path(relative)?;
+        write_to_disk(&path, relative, content)
+    }
+
     /// Writes a file that must not exist yet, creating its folder when missing.
     pub fn write_new(&self, relative: &str, bytes: &[u8]) -> Result<(), String> {
         let path = self.disk_path(relative)?;
@@ -784,6 +792,20 @@ mod tests {
         );
         let (odir, over) = overlay(&[], &[]);
         assert_eq!(over.write_bytes("a.md", b"x").unwrap_err(), OVERLAY_REFUSES);
+        assert!(!odir.path().join("a.md").exists());
+    }
+
+    #[test]
+    fn a_whole_write_lands_on_a_directory_and_nowhere_else() {
+        let (dir, disk) = on_disk(&[]);
+        disk.write_whole("d/a.md", "- x\n").unwrap();
+        assert_eq!(std::fs::read(dir.path().join("d/a.md")).unwrap(), b"- x\n");
+        assert_eq!(
+            memory(&[]).write_whole("a.md", "x").unwrap_err(),
+            MEMORY_REFUSES
+        );
+        let (odir, over) = overlay(&[], &[]);
+        assert_eq!(over.write_whole("a.md", "x").unwrap_err(), OVERLAY_REFUSES);
         assert!(!odir.path().join("a.md").exists());
     }
 
