@@ -13,6 +13,7 @@ pub mod integration_tests;
 pub mod line;
 pub mod links;
 pub(crate) mod outline;
+pub(crate) mod outlined_file;
 pub mod query;
 pub mod repository;
 pub mod search;
