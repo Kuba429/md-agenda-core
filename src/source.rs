@@ -324,6 +324,12 @@ impl VaultSource {
         matches!(self, VaultSource::Dir(_))
     }
 
+    /// Whether a whole-file effect at this path would be taken — asked by a
+    /// caller that must do work (read stdin) before it can make the effect.
+    pub fn accepts_whole_file(&self, relative: &str) -> Result<(), String> {
+        self.disk_path(relative).map(|_| ())
+    }
+
     /// Where a whole-file effect lands on disk: only a directory takes one.
     fn disk_path(&self, relative: &str) -> Result<PathBuf, String> {
         let path = inside_vault(relative)?;
@@ -807,6 +813,19 @@ mod tests {
         let (odir, over) = overlay(&[], &[]);
         assert_eq!(over.write_whole("a.md", "x").unwrap_err(), OVERLAY_REFUSES);
         assert!(!odir.path().join("a.md").exists());
+    }
+
+    #[test]
+    fn a_whole_file_is_accepted_by_a_directory_only() {
+        assert!(on_disk(&[]).1.accepts_whole_file("a.md").is_ok());
+        assert_eq!(
+            memory(&[]).accepts_whole_file("a.md").unwrap_err(),
+            MEMORY_REFUSES
+        );
+        assert_eq!(
+            overlay(&[], &[]).1.accepts_whole_file("a.md").unwrap_err(),
+            OVERLAY_REFUSES
+        );
     }
 
     #[test]

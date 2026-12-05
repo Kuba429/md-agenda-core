@@ -39,7 +39,7 @@ pub fn file_content_ensure(config: &AgendaConfig, path: &str) -> Result<String, 
             .read_bytes(path)
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     }
-    config.source.write_file(path, "")?;
+    config.source.write_whole(path, "")?;
     Ok(String::new())
 }
 
@@ -121,7 +121,9 @@ pub fn file_content_create(
 /// Replaces the file's content wholesale, creating the file (and parent
 /// directories) when missing.
 pub fn file_content_set(config: &AgendaConfig, path: &str, content: &str) -> Result<(), String> {
-    config.source.write_file(path, &content_as_written(content))
+    config
+        .source
+        .write_whole(path, &content_as_written(content))
 }
 
 /// What `file_content_set` puts on disk for this content: a trailing newline

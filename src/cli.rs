@@ -354,6 +354,9 @@ pub enum Commands {
     },
 }
 
+/// The commands that write. The source refuses what it cannot take; this only
+/// decides the flag combination `--overlay` needs (`--no-write`) and which
+/// answers carry `files`.
 fn command_writes(command: &Commands) -> bool {
     matches!(
         command,
@@ -372,23 +375,6 @@ fn command_writes(command: &Commands) -> bool {
     )
 }
 
-/// The writes that can run into an overlay: those editing lines of files that
-/// exist or are created by the edit. Moving, deleting and whole-file writes are
-/// the client's own business, and a whole-vault index is not an edit to show.
-fn command_writes_lines(command: &Commands) -> bool {
-    match command {
-        Commands::Set { .. }
-        | Commands::Change { .. }
-        | Commands::Capture { .. }
-        | Commands::BulletSet { .. }
-        | Commands::BulletAdd { .. } => true,
-        Commands::Index {
-            task_id, uid, file, ..
-        } => task_id.is_some() || uid.is_some() || file.is_some(),
-        _ => false,
-    }
-}
-
 fn build_config(args: &Args) -> Result<AgendaConfig, String> {
     if args.overlay.is_some() {
         return build_overlay_config(args);
@@ -403,10 +389,6 @@ fn build_config(args: &Args) -> Result<AgendaConfig, String> {
     if args.vault_dir.is_some() {
         return Err("--input and --vault-dir name two different vaults".to_string());
     }
-    if command_writes(&args.command) {
-        return Err("--input is read-only".to_string());
-    }
-
     let files: BTreeMap<String, String> = serde_json::from_str(input)
         .map_err(|e| format!("--input must be a JSON object of path to content: {}", e))?;
 
@@ -418,15 +400,10 @@ fn build_overlay_config(args: &Args) -> Result<AgendaConfig, String> {
     if args.input.is_some() {
         return Err("--input and --overlay name two different vaults".to_string());
     }
-    if command_writes(&args.command) {
-        if !command_writes_lines(&args.command) {
-            return Err("this command cannot run into an overlay; nothing was written".to_string());
-        }
-        // Without it the write would land the overlay's unwritten content on
-        // disk, unchecked against what the disk holds now.
-        if !args.no_write {
-            return Err("a write command given --overlay needs --no-write".to_string());
-        }
+    // Without it the write would land the overlay's unwritten content on
+    // disk, unchecked against what the disk holds now.
+    if command_writes(&args.command) && !args.no_write {
+        return Err("a write command given --overlay needs --no-write".to_string());
     }
 
     let files: BTreeMap<String, String> = serde_json::from_str(overlay)
@@ -974,6 +951,9 @@ fn handle_file_delete(config: &AgendaConfig, path: &str) -> Value {
 
 fn handle_file_put(config: &AgendaConfig, path: &str) -> CliOutput {
     use std::io::Read;
+    if let Err(e) = config.source.accepts_whole_file(path) {
+        return CliOutput::Json(json!({"code": 400, "error": e}));
+    }
     let mut bytes = Vec::new();
     if let Err(e) = std::io::stdin().read_to_end(&mut bytes) {
         return CliOutput::Json(json!({"code": 400, "error": format!("Cannot read stdin: {}", e)}));
