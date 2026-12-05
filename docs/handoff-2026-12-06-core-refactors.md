@@ -23,7 +23,7 @@ Ticked by the orchestrator with the commit range.
 - [x] S0 Set-up, baseline, benchmark vault and baseline numbers (36c42d16..2c57bf2a)
 - [x] A1 Contract: every writer's exact output pinned; one shared tempdir helper (1b0d3f1e..f1a38375)
 - [x] A2 `OutlinedFile` module; task.rs writers move onto it (22109a01..9fb5625d)
-- [ ] A3 bullet.rs and index.rs move onto it; the ~12 helpers become one; docs
+- [x] A3 bullet.rs and index.rs move onto it; the ~12 helpers become one; docs (ef4ca235..fd399071)
 - [ ] **Checkpoint A** — review, fixes, full suites, merge into `vibe`, push
 - [ ] B1 Contract: new scenarios (`.txt`, gitignored folder, symlink) + benchmark before
 - [ ] B2 `scan.rs`; `grep.rs` and `bullet_search.rs` read through it; `rg` gone
@@ -278,6 +278,7 @@ After Checkpoint C (already merged and pushed):
 - S0: core 580 passed, 1 ignored; clippy 5 warnings (baseline). Bench vault has fewer wikilinks than the 2026-10-17 review's — compare ratios against *Baseline* only. `parent:5` has no children there (times the query path).
 - A1: 45 byte-exact tests in `mod writers_contract`, inline tempdirs (accepted: whole-file expectations read better inline than `test-vault/` folders); helper `TempVault` in `core/src/test_support.rs` — every new tempdir test uses it. Core 625 passed. The childless-indent inconsistency (A1's question) is pinned as is and joins D1's question at Checkpoint A.
 - A2: core 633 passed. Accepted: the four task.rs writers moved in one commit (removing `TaskFileRef` makes them compile only together); free `child_indent` stays until bullet.rs moves (A3 removes it); `set_body_like_children`/`insert_child` land in A3. rustfmt edition is 2024 (fixed in *Rules*).
+- A3: core 634 passed; *Done when* greps clean. Accepted: the 12 helpers stay as one-line wrappers over `TempVault` (hundreds of call sites use their return type); `write_whole` stays a separate path (whole-file writes, files.rs); `bullet::walk_path` deleted (test-only).
 
 ## Edge cases found
 
