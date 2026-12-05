@@ -32,7 +32,7 @@ impl IndexReport {
 
 /// A hint, never the truth: every id in the vault is read before one is handed
 /// out. Kept in the temp directory so no user ever has to back it up.
-fn sequence_cache_path(vault_dir: &Path) -> PathBuf {
+pub(crate) fn sequence_cache_path(vault_dir: &Path) -> PathBuf {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 

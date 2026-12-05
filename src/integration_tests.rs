@@ -5618,3 +5618,342 @@ mod bullet_lines {
         assert_eq!(bullet.body, "");
     }
 }
+
+/// Every file effect, pinned through the CLI before the effects move behind
+/// `VaultSource`: what each source refuses, answers and leaves on disk.
+#[cfg(test)]
+mod file_effects_scenario {
+    use super::scenarios::*;
+    use crate::cli::{Args, CliOutput, output_for};
+    use crate::config::AgendaConfig;
+    use crate::files::file_content_put_bytes;
+    use clap::Parser;
+    use std::collections::BTreeMap;
+    use tempfile::TempDir;
+
+    const NOTES: &str = "- TODO a task @id(n1)\n- TODO another\n";
+
+    fn copy() -> TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        copy_into(&vault_path("file-effects"), dir.path());
+        dir
+    }
+
+    fn copy_into(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            match entry.path().is_dir() {
+                true => copy_into(&entry.path(), &target),
+                false => {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+    }
+
+    fn bytes_on_disk(dir: &TempDir) -> BTreeMap<String, Vec<u8>> {
+        fn walk(root: &std::path::Path, at: &std::path::Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for entry in std::fs::read_dir(at).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let name = path
+                        .strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .to_string();
+                    out.insert(name, std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(dir.path(), dir.path(), &mut out);
+        out
+    }
+
+    fn output(dir: &TempDir, flags: &[&str], args: &[&str]) -> CliOutput {
+        let vault = dir.path().to_string_lossy().to_string();
+        let mut argv = vec!["agenda-core"];
+        if !flags.contains(&"--input") {
+            argv.extend(["--vault-dir", vault.as_str()]);
+        }
+        argv.extend_from_slice(flags);
+        argv.extend_from_slice(args);
+        output_for(&Args::parse_from(argv))
+    }
+
+    fn run(dir: &TempDir, flags: &[&str], args: &[&str]) -> serde_json::Value {
+        match output(dir, flags, args) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        }
+    }
+
+    const WRITERS: &[&[&str]] = &[
+        &["set", "--id", "notes.md:1", "--state", "DONE"],
+        &["change", "--task-id", "notes.md:1", "--property", "k", "v"],
+        &["capture", "--title", "new", "--target", "notes.md:1"],
+        &["file-ensure", "--path", "new.md"],
+        &["file-put", "--path", "new.md"],
+        &["file-set", "--path", "new.md", "--content", "- x"],
+        &["file-delete", "--path", "notes.md"],
+        &["file-move", "--from", "notes.md", "--to", "moved.md"],
+        &["dir-move", "--from", "sub", "--to", "moved"],
+        &["index"],
+        &["index", "--task-id", "notes.md:2"],
+        &["bullet-set", "--uid", "n1", "--text", "- changed"],
+        &["bullet-add", "--uid", "n1", "--text", "- child"],
+    ];
+
+    #[test]
+    fn input_refuses_every_writing_command_and_writes_nothing() {
+        let dir = copy();
+        let before = bytes_on_disk(&dir);
+        let input = r#"{"notes.md":"- TODO a task @id(n1)\n- TODO another\n"}"#;
+
+        for args in WRITERS {
+            let answer = run(&dir, &["--input", input], args);
+            assert_eq!(answer["code"], 400, "{:?}: {}", args, answer);
+        }
+        assert_eq!(bytes_on_disk(&dir), before);
+    }
+
+    #[test]
+    fn overlay_without_no_write_refuses_every_writing_command_and_writes_nothing() {
+        let dir = copy();
+        let before = bytes_on_disk(&dir);
+
+        for args in WRITERS {
+            let answer = run(&dir, &["--overlay", "{}"], args);
+            assert_eq!(answer["code"], 400, "{:?}: {}", args, answer);
+        }
+        assert_eq!(bytes_on_disk(&dir), before);
+    }
+
+    #[test]
+    fn under_no_write_moves_deletes_whole_file_writes_and_a_full_index_refuse() {
+        let dir = copy();
+        let before = bytes_on_disk(&dir);
+        let refused: Vec<&[&str]> = WRITERS
+            .iter()
+            .copied()
+            .filter(|args| {
+                matches!(
+                    args[0],
+                    "file-ensure"
+                        | "file-put"
+                        | "file-set"
+                        | "file-delete"
+                        | "file-move"
+                        | "dir-move"
+                ) || args == &["index"]
+            })
+            .collect();
+        assert_eq!(refused.len(), 7);
+
+        for args in refused {
+            let answer = run(&dir, &["--overlay", "{}", "--no-write"], args);
+            assert_eq!(answer["code"], 400, "{:?}: {}", args, answer);
+            assert!(answer.get("files").is_none(), "{:?}", args);
+        }
+        assert_eq!(bytes_on_disk(&dir), before);
+    }
+
+    #[test]
+    fn under_no_write_every_line_edit_answers_its_file_before_and_after() {
+        let dir = copy();
+        let before = bytes_on_disk(&dir);
+        let cases: &[(&[&str], &str)] = &[
+            (
+                &["set", "--id", "notes.md:1", "--state", "DONE"],
+                "notes.md",
+            ),
+            (
+                &["change", "--task-id", "notes.md:1", "--property", "k", "v"],
+                "notes.md",
+            ),
+            (
+                &["capture", "--title", "new", "--target", "notes.md:1"],
+                "notes.md",
+            ),
+            (
+                &["bullet-set", "--uid", "n1", "--text", "- changed @id(n1)"],
+                "notes.md",
+            ),
+            (
+                &["bullet-add", "--uid", "n1", "--text", "- child"],
+                "notes.md",
+            ),
+            (
+                &["bullet-add", "--file", "notes.md", "--text", "- last"],
+                "notes.md",
+            ),
+            (&["index", "--task-id", "notes.md:2"], "notes.md"),
+            (&["index", "--file", "notes.md", "--path", "1"], "notes.md"),
+        ];
+
+        for (args, file) in cases {
+            let answer = run(&dir, &["--overlay", "{}", "--no-write"], args);
+            assert_eq!(answer["code"], 200, "{:?}: {}", args, answer);
+            let changed = &answer["files"][file];
+            assert_eq!(changed["before"], NOTES, "{:?}: {}", args, answer);
+            assert_ne!(changed["after"], NOTES, "{:?}: {}", args, answer);
+        }
+        assert_eq!(bytes_on_disk(&dir), before);
+    }
+
+    #[test]
+    fn file_ensure_on_an_existing_file_leaves_its_bytes_alone() {
+        let dir = copy();
+        let before = bytes_on_disk(&dir);
+
+        let answer = run(&dir, &[], &["file-ensure", "--path", "bare.md"]);
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(bytes_on_disk(&dir), before);
+        assert!(!before["bare.md"].ends_with(b"\n"));
+    }
+
+    #[test]
+    fn file_ensure_creates_a_missing_file_empty() {
+        let dir = copy();
+
+        let answer = run(&dir, &[], &["file-ensure", "--path", "made/new.md"]);
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(std::fs::read(dir.path().join("made/new.md")).unwrap(), b"");
+    }
+
+    #[test]
+    fn file_put_writes_the_bytes_it_is_given() {
+        let dir = copy();
+        let config = AgendaConfig::new(dir.path().to_path_buf());
+        let binary: &[u8] = &[0x89, b'P', b'N', b'G', 0, 0xff, 0xfe, b'\r', b'\n'];
+
+        file_content_put_bytes(&config, "img/a.bin", binary).unwrap();
+        file_content_put_bytes(&config, "no-newline.md", b"- TODO x").unwrap();
+
+        assert_eq!(std::fs::read(dir.path().join("img/a.bin")).unwrap(), binary);
+        assert_eq!(
+            std::fs::read(dir.path().join("no-newline.md")).unwrap(),
+            b"- TODO x"
+        );
+        assert!(file_content_put_bytes(&config, "../out.md", b"x").is_err());
+    }
+
+    #[test]
+    fn file_bytes_answers_the_file_on_disk() {
+        let dir = copy();
+
+        match output(&dir, &[], &["file-bytes", "--path", "bare.md"]) {
+            CliOutput::Bytes(bytes) => assert_eq!(bytes, b"- TODO bare, no newline at the end"),
+            _ => panic!("expected bytes"),
+        }
+        assert!(matches!(
+            output(&dir, &[], &["file-bytes", "--path", "missing.md"]),
+            CliOutput::Error(_)
+        ));
+    }
+
+    #[test]
+    fn file_delete_refuses_a_folder_and_a_missing_file_and_removes_a_file() {
+        let dir = copy();
+
+        assert_eq!(
+            run(&dir, &[], &["file-delete", "--path", "sub"])["code"],
+            400
+        );
+        assert_eq!(
+            run(&dir, &[], &["file-delete", "--path", "gone.md"])["code"],
+            400
+        );
+        assert!(dir.path().join("sub/inner.md").exists());
+
+        let answer = run(&dir, &[], &["file-delete", "--path", "bare.md"]);
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert!(!dir.path().join("bare.md").exists());
+    }
+
+    #[test]
+    fn file_move_rewrites_only_the_link_bytes_and_keeps_the_rest() {
+        let dir = copy();
+
+        let answer = run(
+            &dir,
+            &[],
+            &["file-move", "--from", "notes.md", "--to", "renamed.md"],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert_eq!(
+            std::fs::read(dir.path().join("renamed.md")).unwrap(),
+            NOTES.as_bytes()
+        );
+        assert!(!dir.path().join("notes.md").exists());
+        assert_eq!(
+            std::fs::read(dir.path().join("sub/inner.md")).unwrap(),
+            b"- TODO inner\n- see [[renamed]]\n"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("bare.md")).unwrap(),
+            b"- TODO bare, no newline at the end"
+        );
+    }
+
+    #[test]
+    fn dir_move_moves_the_folder_and_rewrites_links_into_it() {
+        let dir = copy();
+        std::fs::write(dir.path().join("linker.md"), "- see [[sub/inner]]\n").unwrap();
+
+        let answer = run(
+            &dir,
+            &[],
+            &["dir-move", "--from", "sub", "--to", "deep/other"],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        assert!(!dir.path().join("sub").exists());
+        assert!(dir.path().join("deep/other/inner.md").exists());
+        assert_eq!(
+            std::fs::read(dir.path().join("linker.md")).unwrap(),
+            b"- see [[inner]]\n"
+        );
+    }
+
+    #[test]
+    #[ignore = "C2: file-bytes reads the handed-in content under --input"]
+    fn file_bytes_under_input_answers_the_handed_in_content() {
+        let dir = copy();
+
+        match output(
+            &dir,
+            &["--input", r#"{"a.md":"- handed in\n"}"#],
+            &["file-bytes", "--path", "a.md"],
+        ) {
+            CliOutput::Bytes(bytes) => assert_eq!(bytes, b"- handed in\n"),
+            _ => panic!("expected bytes"),
+        }
+    }
+
+    #[test]
+    #[ignore = "C2: an overlay never touches the temp-dir id hint"]
+    fn capture_into_an_overlay_leaves_the_id_hint_untouched() {
+        let dir = copy();
+        let hint = crate::index::sequence_cache_path(dir.path());
+        let _ = std::fs::remove_file(&hint);
+
+        let answer = run(
+            &dir,
+            &["--overlay", "{}", "--no-write"],
+            &["capture", "--title", "new", "--target", "notes.md:1"],
+        );
+
+        assert_eq!(answer["code"], 200, "{}", answer);
+        let touched = hint.exists();
+        let _ = std::fs::remove_file(&hint);
+        assert!(!touched, "the hint file was written");
+    }
+}
