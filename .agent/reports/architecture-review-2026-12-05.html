@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Architecture review — md-agenda-core</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+</script>
+<style>
+  .seam { border-style: dashed; }
+  .deep { background: linear-gradient(135deg, #0f172a, #1e293b); color: #f8fafc; }
+  .mod { border: 1px solid #94a3b8; border-radius: 6px; padding: 4px 8px; background: #fff; font-family: ui-monospace, monospace; font-size: 12px; }
+  .leak { border-color: #dc2626 !important; color: #b91c1c; }
+  .ghost { opacity: .45; }
+</style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+<main class="max-w-6xl mx-auto px-6 py-12 space-y-12">
+
+<header class="space-y-3">
+  <h1 class="text-3xl font-bold">md-agenda-core — deepening opportunities</h1>
+  <p class="text-sm text-slate-500">core/src · 2026-12-05 · builds on the 2026-10-17 review (core/.agent/TODO.md) and the 2026-11-29 walkthrough; item numbers (#) are the walkthrough's</p>
+  <div class="flex flex-wrap gap-4 text-xs text-slate-600">
+    <span><span class="mod">module</span> module</span>
+    <span><span class="mod seam" style="border-width:2px">seam</span> dashed = seam</span>
+    <span><span class="mod leak">leak</span> red = leakage</span>
+    <span><span class="mod deep">deep</span> dark = deep module</span>
+  </div>
+</header>
+
+<section id="candidates" class="space-y-10">
+
+<!-- 1 -->
+<article class="rounded-xl bg-white shadow-sm border border-slate-200 p-6 space-y-4">
+  <div class="flex items-center gap-3 flex-wrap">
+    <h2 class="text-xl font-semibold">1 · VaultSource owns every file effect, not just text writes</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-emerald-100 text-emerald-800">Strong</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100">local-substitutable</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600">source.rs · files.rs:36-76 · file_move.rs:80-150 · index.rs:35-59 · cli.rs:357-390 · bullet.rs:167,290 · index.rs:231,283,366</div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-3"><div class="text-xs font-semibold text-slate-500 mb-2">BEFORE</div>
+      <pre class="mermaid">
+flowchart TB
+  CLI[cli: command_writes + command_writes_lines] --> VS[VaultSource.write_file]
+  CLI --> F[files.rs]
+  CLI --> M[file_move.rs]
+  F -- fs::read / write_atomic / remove_file --> DISK[(disk)]
+  M -- fs::rename / write_new --> DISK
+  IDX[index.rs cache] -- temp dir --> DISK
+  B[bullet.rs / index.rs] -. is_writable x5 .-> VS
+  VS --> DISK
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#b91c1c;
+  class F,M,IDX leak
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-3"><div class="text-xs font-semibold text-slate-500 mb-2">AFTER</div>
+      <pre class="mermaid">
+flowchart TB
+  CLI[cli] --> F[files.rs] & M[file_move.rs] & T[task / bullet / index]
+  F & M & T ==> VS[[VaultSource: read · read_bytes · write · write_bytes · rename · remove]]
+  VS --> Dir[Dir] & Mem[Memory] & Ov[Overlay]
+  classDef deep fill:#0f172a,color:#f8fafc,stroke:#0f172a;
+  class VS deep
+      </pre>
+    </div>
+  </div>
+  <p><b>Problem:</b> GLOSSARY calls <code>write_file</code> the one door, but byte writes, moves, deletes and <code>file-ensure</code>'s read go straight to <code>fs</code>; <code>file-bytes</code> under <code>--input</code> reads the cwd. CLI compensates with two hand-kept allowlists and five domain-side <code>is_writable</code> checks.</p>
+  <p><b>Solution:</b> every byte in or out crosses <code>VaultSource</code>; read-only and <code>--no-write</code> become properties of the adapter, not lists in cli.rs.</p>
+  <ul class="list-disc pl-6 text-sm"><li>Leak fixed by construction</li><li>Delete both allowlists</li><li>Memory adapter tests file commands</li><li>Overlay sees moves and deletes</li></ul>
+</article>
+
+<!-- 2 -->
+<article class="rounded-xl bg-white shadow-sm border border-slate-200 p-6 space-y-4">
+  <div class="flex items-center gap-3 flex-wrap">
+    <h2 class="text-xl font-semibold">2 · One outlined-file edit: merge TaskFileRef and OutlinedFile</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-emerald-100 text-emerald-800">Strong</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100">in-process</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600">task.rs:428-472 (TaskFileRef) · task.rs:157 (OutlinedFile) · task.rs:634-935 · bullet.rs:161-315 · index.rs:282-432 · walkthrough #19, #26</div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-4"><div class="text-xs font-semibold text-slate-500 mb-3">BEFORE — each mutation repeats the dance</div>
+      <div class="space-y-2 text-xs font-mono">
+        <div class="flex gap-1 flex-wrap"><span class="mod">task set</span>→<span class="mod">read</span>→<span class="mod">Outline::of</span>→<span class="mod">splice Vec</span>→<span class="mod">write_file</span></div>
+        <div class="flex gap-1 flex-wrap"><span class="mod">task change</span>→<span class="mod">read</span>→<span class="mod">Outline::of</span>→<span class="mod">splice Vec</span>→<span class="mod">write_file</span></div>
+        <div class="flex gap-1 flex-wrap"><span class="mod">capture</span>→<span class="mod">read</span>→<span class="mod">Outline::of ×2</span>→<span class="mod">splice Vec</span>→<span class="mod">write_file</span></div>
+        <div class="flex gap-1 flex-wrap"><span class="mod leak">bullet_set</span>→<span class="mod">read</span>→<span class="mod">Outline::of ×2</span>→<span class="mod leak">own body rule</span>→<span class="mod">write_file</span></div>
+        <div class="flex gap-1 flex-wrap"><span class="mod">index_task</span>→<span class="mod">read</span>→<span class="mod">Outline::of</span>→<span class="mod">splice Vec</span>→<span class="mod">write_file</span></div>
+        <div class="text-red-700 mt-2">Task.body ≠ BulletRef.body · indent by config.tab_width vs child_indent · two line writers</div>
+      </div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4"><div class="text-xs font-semibold text-slate-500 mb-3">AFTER</div>
+      <div class="flex gap-2 flex-wrap text-xs font-mono mb-3"><span class="mod">task set/change</span><span class="mod">capture</span><span class="mod">bullet_set/add</span><span class="mod">index_task</span></div>
+      <div class="text-center text-slate-400">↓ ↓ ↓ ↓</div>
+      <div class="deep rounded-lg p-4 text-sm">
+        <div class="font-semibold">OutlinedFile (lines + outline built once)</div>
+        <div class="font-mono text-xs mt-2 opacity-80">load(source, file) · replace_line · replace_subtree · insert_child(pos) · set_body · commit()</div>
+        <div class="text-xs mt-2 opacity-60">one body rule · one indent rule · outline rebuilt after each splice</div>
+      </div>
+    </div>
+  </div>
+  <p><b>Problem:</b> read → outline → splice → write is hand-rolled ~10 times across three modules; body means two things and indents two ways; writers are only testable via tempdir copies (12 near-identical <code>copy()</code> helpers in integration_tests.rs).</p>
+  <p><b>Solution:</b> one module holds a file's lines and its outline and offers edit verbs; <code>commit()</code> goes through <code>VaultSource</code>. Mutations become lines-in, lines-out.</p>
+  <ul class="list-disc pl-6 text-sm"><li>One body and indent rule</li><li>Outline built once per file</li><li>Edits unit-testable without disk</li><li>Unblocks the task.rs split (#26)</li></ul>
+  <div class="rounded bg-amber-50 border border-amber-200 text-amber-900 text-sm p-2">Unifying the body rule changes what <code>--body</code> or <code>bullet-set</code> writes in one of them — spec-or-client question first (wiki/spec).</div>
+</article>
+
+<!-- 3 -->
+<article class="rounded-xl bg-white shadow-sm border border-slate-200 p-6 space-y-4">
+  <div class="flex items-center gap-3 flex-wrap">
+    <h2 class="text-xl font-semibold">3 · One vault scan, in process</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-emerald-100 text-emerald-800">Strong</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100">true external (rg) → in-process</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600">grep.rs:185-267 · bullet_search.rs:152-191 · search.rs:121-179 · index.rs:155-226 · links.rs:203-236 · repository.rs:58 · walkthrough #21, #3, #18</div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-3"><div class="text-xs font-semibold text-slate-500 mb-2">BEFORE — five walkers, two file sets</div>
+      <pre class="mermaid">
+flowchart LR
+  G[grep.rs] -- spawn rg, no *.md, honours .gitignore --> RG((rg))
+  BS[bullet_search.rs] -- spawn rg --> RG
+  G -. Memory / Overlay fallback .-> S[source]
+  BS -. own fallback .-> S
+  SE[search.rs ×2 loops] --> S
+  I[index.rs scan] --> S
+  L[links.rs] --> S
+  G -- re-read hit files ×2 --> S
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#b91c1c;
+  class G,BS,RG leak
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-3"><div class="text-xs font-semibold text-slate-500 mb-2">AFTER</div>
+      <pre class="mermaid">
+flowchart LR
+  G[get] & BS[search-bullets] & SE[search] & I[index] & L[links] ==> VS[[VaultScan: files matching · each read once · lines + outline + code mask]]
+  VS --> S[source.list_files]
+  classDef deep fill:#0f172a,color:#f8fafc,stroke:#0f172a;
+  class VS deep
+      </pre>
+    </div>
+  </div>
+  <p><b>Problem:</b> <code>rg</code> and <code>list_files</code> disagree on which files count (a <code>- TODO</code> in a .txt shows in <code>get</code>, never in search); every source variant needs its own fallback; hit files read up to three times.</p>
+  <p><b>Solution:</b> one scan over <code>list_files()</code> that yields each matching file once, already outlined; callers state the pattern, not the mechanism.</p>
+  <ul class="list-disc pl-6 text-sm"><li>One definition of "vault file"</li><li>No rg on PATH</li><li>Overlay special case retired</li><li>Scan testable on Memory</li></ul>
+  <div class="rounded bg-amber-50 border border-amber-200 text-amber-900 text-sm p-2">Retires LOG's rule "anything that shells out must handle the overlay" — intended. Measure on 2,000+ files first (walkthrough #21).</div>
+</article>
+
+<!-- 4 -->
+<article class="rounded-xl bg-white shadow-sm border border-slate-200 p-6 space-y-4">
+  <div class="flex items-center gap-3 flex-wrap">
+    <h2 class="text-xl font-semibold">4 · Query owns the whole read pipeline, strategy included</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-emerald-100 text-emerald-800">Strong</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100">in-process</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600">cli.rs:497, 656-697 · query.rs:427-447, 464-473, 507, 642 · grep.rs:12, 87-97, 117 · integration_tests.rs (17 call sites) · walkthrough #20, #11</div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-3"><div class="text-xs font-semibold text-slate-500 mb-2">BEFORE — wired by hand, cycle between query and grep</div>
+      <pre class="mermaid">
+flowchart TB
+  CLI[cli get handler] --> P[parse_query] --> A[analyze_query → GrepStrategy]
+  A --> SR[query.strategy_regex] --> GP[grep.pattern_get_*]
+  CLI --> LC[grep.line_check_for]
+  CLI --> CTX[QueryContext::collect — vault IO]
+  CLI --> SORT[sort superset] --> F[filter] --> TREE[trees / ancestors]
+  GP -. imports back .-> A
+  T[tests ×17] -. own wiring, some skip ctx .-> P
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#b91c1c;
+  class GP,LC,T leak
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-3"><div class="text-xs font-semibold text-slate-500 mb-2">AFTER</div>
+      <pre class="mermaid">
+flowchart TB
+  CLI[cli get / children] & T[tests] ==> Q[[Query: prepare text → tasks]]
+  Q --> VS[VaultScan]
+  classDef deep fill:#0f172a,color:#f8fafc,stroke:#0f172a;
+  class Q deep
+      </pre>
+      <div class="text-xs text-slate-500 mt-2">Inside, private: parse · strategy (pattern + line check together) · context · filter · sort · trees</div>
+    </div>
+  </div>
+  <p><b>Problem:</b> the two-phase design GLOSSARY warns about is spread over cli.rs, query.rs and grep.rs; pattern and line check change in step from two modules; "date matches datetime" written twice; tests rewire the pipeline and drift.</p>
+  <p><b>Solution:</b> one query module takes query text and answers tasks; the grep strategy becomes its internal seam.</p>
+  <ul class="list-disc pl-6 text-sm"><li>Tests hit one interface</li><li>query ↔ grep cycle gone</li><li>Strategy bugs found end to end</li><li>file:/parent: narrow loads</li></ul>
+</article>
+
+<!-- 5 -->
+<article class="rounded-xl bg-white shadow-sm border border-slate-200 p-6 space-y-4">
+  <div class="flex items-center gap-3 flex-wrap">
+    <h2 class="text-xl font-semibold">5 · Address as a type, parsed once at the CLI edge</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800">Worth exploring</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100">in-process</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600">grep.rs:33 TaskAddress · task.rs:416-426 · bullet.rs:97 · index.rs:354 · ~20 format!("{}:{}") sites · cli.rs:599,699,799,827 · walkthrough #22</div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-4"><div class="text-xs font-semibold text-slate-500 mb-3">BEFORE — "a.md:12" is a String everywhere</div>
+      <div class="grid grid-cols-3 gap-2 text-xs font-mono">
+        <span class="mod leak">split(':').next()</span><span class="mod">rsplit_once</span><span class="mod">rsplit_once</span>
+        <span class="mod">format! ×20</span><span class="mod">line==0 guard ×4</span><span class="mod">uid-or-address ×4</span>
+      </div>
+      <div class="text-xs text-red-700 mt-3">"2026-10-17 10:00.md:3" — bullet commands work, task commands answer []</div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4"><div class="text-xs font-semibold text-slate-500 mb-3">AFTER</div>
+      <div class="deep rounded-lg p-3 text-sm font-mono">Address { file, line } · parse · Display · index()<br/><span class="opacity-70">Target = Address | Uid → resolve(source)</span></div>
+      <div class="text-xs text-slate-500 mt-2">Internals take &amp;Address; Task.id formatted on output only.</div>
+    </div>
+  </div>
+  <p><b>Problem:</b> address parsing is written several ways that disagree; uid-or-address resolution copied four times in cli.rs.</p>
+  <p><b>Solution:</b> one small type with one parser and one resolver; strings exist only at the JSON edge.</p>
+  <ul class="list-disc pl-6 text-sm"><li>Colon-in-filename bug gone</li><li>One resolve for uid or address</li><li>Cheap: ~40 lines</li></ul>
+  <p class="text-xs text-slate-500">Small module, not deep by itself — earns its place by locality. Pairs with a <code>VaultPath</code> (five path cleaners).</p>
+</article>
+
+<!-- 6 -->
+<article class="rounded-xl bg-white shadow-sm border border-slate-200 p-6 space-y-4">
+  <div class="flex items-center gap-3 flex-wrap">
+    <h2 class="text-xl font-semibold">6 · "Is this a task?" and "what is a bullet's text?" answered by the Outline</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800">Worth exploring</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100">in-process</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600">task.rs:18,109,117-125,452 · grep.rs:137 · index.rs:247 · bullet.rs:49 · bullet_search.rs:217,290,303 · links.rs:11</div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-4"><div class="text-xs font-semibold text-slate-500 mb-3">BEFORE — to understand one bullet, read 7 files</div>
+      <div class="flex flex-wrap gap-2 text-xs font-mono">
+        <span class="mod">line</span><span class="mod">outline</span><span class="mod">code_block</span><span class="mod">bullet</span><span class="mod leak">bullet_search (trail_of, without_id)</span><span class="mod">task (dedent, child_indent)</span><span class="mod">index (bullet_wearing)</span>
+      </div>
+      <div class="text-xs text-red-700 mt-3">has_state ignores fences → load_task accepts a "- TODO" inside ``` · bullet_unit vs split_text_and_body: two text rules</div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4"><div class="text-xs font-semibold text-slate-500 mb-3">AFTER</div>
+      <div class="deep rounded-lg p-3 text-sm">Outline<div class="font-mono text-xs opacity-80 mt-1">is_task(i) · own_text(i) · body(i) · trail(i) · + existing end / children / path / walk</div></div>
+      <div class="flex gap-2 mt-3 text-xs font-mono ghost"><span class="mod">bullet</span><span class="mod">bullet_search</span><span class="mod">task</span><span class="mod">index</span><span class="mod">links</span></div>
+      <div class="text-xs text-slate-500 mt-1">callers ask; none re-derive</div>
+    </div>
+  </div>
+  <p><b>Problem:</b> four task-line predicates and two bullet-text rules; the one accurate answer (outline bullet + state, outside code) lives nowhere.</p>
+  <p><b>Solution:</b> the Outline, already the C10 rule's home, answers these questions too.</p>
+  <ul class="list-disc pl-6 text-sm"><li>Fenced-task bug fixed</li><li>Bullet concept in one place</li><li>Pure tests on strings</li></ul>
+  <p class="text-xs text-slate-500">Naturally falls out of #2 if done first.</p>
+</article>
+
+<!-- 7 -->
+<article class="rounded-xl bg-white shadow-sm border border-slate-200 p-6 space-y-4">
+  <div class="flex items-center gap-3 flex-wrap">
+    <h2 class="text-xl font-semibold">7 · A command is one thing: args, run, writes, refusal</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-200 text-slate-700">Speculative</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100">in-process</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600">cli.rs:357-390, 477-495, 551-1273, output_for · walkthrough #23, #24, #13</div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-4"><div class="text-xs font-semibold text-slate-500 mb-3">BEFORE — one command, four places</div>
+      <div class="space-y-1 text-xs font-mono"><div class="mod">enum Commands { Set { … } }</div><div class="mod">output_for destructuring (~190 lines)</div><div class="mod">command_writes / command_writes_lines</div><div class="mod leak">~50 json!({"code":…}) by hand · PROP_ARG_RE second grammar</div></div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4"><div class="text-xs font-semibold text-slate-500 mb-3">AFTER</div>
+      <div class="deep rounded-lg p-3 text-sm font-mono">handler: Args → Result&lt;impl Serialize, Refusal&gt;<div class="opacity-70 text-xs mt-1">one envelope adapter · writes() answered by source (#1)</div></div>
+    </div>
+  </div>
+  <p><b>Problem:</b> cli.rs carries domain wiring and a JSON envelope per handler; adding a command touches four spots.</p>
+  <p><b>Solution:</b> handlers return domain results; one adapter builds the envelope.</p>
+  <ul class="list-disc pl-6 text-sm"><li>cli.rs roughly a third smaller</li><li>Domain tested, not JSON shape</li></ul>
+  <p class="text-xs text-slate-500">Speculative because most of its depth arrives for free once #1 and #4 land; what remains is mechanical.</p>
+</article>
+
+</section>
+
+<section id="not-listed" class="text-sm text-slate-600">
+  <h3 class="font-semibold">Left out on purpose</h3>
+  <p><code>TaskRepository</code> fails the deletion test (one dead caller), but LOG (Deep modules) keeps it as the non-file backend's seam — not re-litigated.</p>
+</section>
+
+<section id="top-recommendation" class="rounded-xl deep p-8 space-y-3">
+  <h2 class="text-2xl font-bold">Top recommendation: #1, then #2</h2>
+  <p class="opacity-90">#1 is the cheapest real deepening: a module that already exists and already claims to be the one door simply becomes it. It fixes a live leak (<code>file-bytes</code> under <code>--input</code>), deletes two allowlists, and — most important — makes Memory/Overlay a usable test adapter for every writer. That is what #2 needs: once the outlined-file edit commits through a complete <code>VaultSource</code>, every mutation in task.rs, bullet.rs and index.rs is testable lines-in, lines-out, and the task.rs split (#26) follows the seams it draws. #3 and #4 are bigger wins for speed and correctness of reads, and stay in the walkthrough's order (scan before query).</p>
+</section>
+
+</main>
+</body>
+</html>
