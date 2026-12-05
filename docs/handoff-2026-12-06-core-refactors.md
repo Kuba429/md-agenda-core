@@ -21,7 +21,7 @@ B's intended file-set change). **Self-deleting: the last step deletes this file.
 Ticked by the orchestrator with the commit range.
 
 - [x] S0 Set-up, baseline, benchmark vault and baseline numbers (36c42d16..2c57bf2a)
-- [ ] A1 Contract: every writer's exact output pinned; one shared tempdir helper
+- [x] A1 Contract: every writer's exact output pinned; one shared tempdir helper (1b0d3f1e..f1a38375)
 - [ ] A2 `OutlinedFile` module; task.rs writers move onto it
 - [ ] A3 bullet.rs and index.rs move onto it; the ~12 helpers become one; docs
 - [ ] **Checkpoint A** — review, fixes, full suites, merge into `vibe`, push
@@ -276,6 +276,7 @@ After Checkpoint C (already merged and pushed):
 ## Orchestrator's notes
 
 - S0: core 580 passed, 1 ignored; clippy 5 warnings (baseline). Bench vault has fewer wikilinks than the 2026-10-17 review's — compare ratios against *Baseline* only. `parent:5` has no children there (times the query path).
+- A1: 45 byte-exact tests in `mod writers_contract`, inline tempdirs (accepted: whole-file expectations read better inline than `test-vault/` folders); helper `TempVault` in `core/src/test_support.rs` — every new tempdir test uses it. Core 625 passed. The childless-indent inconsistency (A1's question) is pinned as is and joins D1's question at Checkpoint A.
 
 ## Edge cases found
 
