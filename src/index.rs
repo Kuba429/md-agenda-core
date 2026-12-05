@@ -359,10 +359,6 @@ fn split_address(address: &str) -> Result<(String, usize), String> {
 
 /// Of two bullets sharing an id, the first in sorted file order keeps it.
 pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
-    if !config.source.is_writable() {
-        return Err("the vault cannot be written to".to_string());
-    }
-
     let mut files: Vec<(String, Vec<String>)> = Vec::new();
     for filename in config.source.list_files() {
         if let Some(lines) = config.source.read_lines(&filename) {
