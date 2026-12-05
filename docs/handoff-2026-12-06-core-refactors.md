@@ -283,3 +283,4 @@ After Checkpoint C (already merged and pushed):
 ## Questions found
 
 - A1: three indent rules, pinned as they are (`writers_contract`). `set --body` writes at task indent + `tabWidth` (4); `capture` under a childless bullet, `bullet-add` and `bullet-set` body/continuation fall back to 2 spaces, not `tabWidth`, and with tab-indented children write 2 spaces, not a tab; `set --body` counts a tab as 2 columns. Feeds D1 (the user's "indent follows the file"): should the childless fallback be `tabWidth` everywhere, 2 everywhere, or the file's own?
+- A2: the four writers moved in one commit, not one each (`TaskFileRef` removal means all four must compile together). `rustfmt --edition 2024` is needed (let chains), not 2021. `child_indent` free function stays for bullet.rs (A3 moves it); `OutlinedFile::child_indent` is the method. `set_body_like_children` and `insert_child` are A3's verbs.
