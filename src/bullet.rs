@@ -164,9 +164,6 @@ pub fn bullet_set(
     text: Option<&str>,
     body: Option<&str>,
 ) -> Result<BulletRef, String> {
-    if !config.source.is_writable() {
-        return Err("the vault cannot be written to".to_string());
-    }
     let (filename, index) =
         bullet_wearing(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
     let Some(mut lines) = config.source.read_lines(&filename) else {
