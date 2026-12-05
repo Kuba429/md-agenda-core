@@ -5970,3 +5970,561 @@ mod file_effects_scenario {
         assert!(!touched, "the hint file was written");
     }
 }
+
+/// Every writer's exact bytes, whole file in and whole file out, so the move onto
+/// one outlined-file edit cannot change a character of what is written.
+#[cfg(test)]
+mod writers_contract {
+    use crate::bullet::{bullet_add, bullet_append_to_file, bullet_set, ChildPosition};
+    use crate::index::{index_task, IndexRoot, IndexTarget};
+    use crate::task::{
+        task_capture, task_change, task_line_set, task_set_fields, LineChange, TagChange,
+        TaskFields,
+    };
+    use crate::test_support::TempVault;
+    use std::collections::HashMap;
+
+    fn set(vault: &TempVault, id: &str, fields: &TaskFields) {
+        task_set_fields(&vault.config, id, fields).unwrap();
+    }
+
+    fn capture(vault: &TempVault, title: &str, target: &str) -> String {
+        task_capture(&vault.config, title, target, None, &HashMap::new(), &[]).unwrap()
+    }
+
+    #[test]
+    fn set_title_keeps_indent_marker_and_everything_below() {
+        let v = TempVault::with_file(
+            "a.md",
+            "- top\n  - TODO old @priority(1) #t\n    note\n- next\n",
+        );
+        set(
+            &v,
+            "a.md:2",
+            &TaskFields {
+                title: Some("new"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            v.read("a.md"),
+            "- top\n  - TODO new @priority(1) #t\n    note\n- next\n"
+        );
+    }
+
+    #[test]
+    fn set_state_rerenders_the_line() {
+        let v = TempVault::with_file("a.md", "+ TODO old @b(2) @a(1) #t\n");
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                state: Some("DONE"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "+ DONE old @a(1) @b(2) #t\n");
+    }
+
+    #[test]
+    fn set_properties_merge_and_sort_and_clear_empties() {
+        let v = TempVault::with_file("a.md", "* TODO t @b(2) @a(1)\n");
+        let props = HashMap::from([
+            ("a".to_string(), "9".to_string()),
+            ("c".to_string(), "3".to_string()),
+        ]);
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                properties: Some(&props),
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "* TODO t @a(9) @b(2) @c(3)\n");
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                clear_properties: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "* TODO t\n");
+    }
+
+    #[test]
+    fn set_tags_replace_and_clear_empties() {
+        let v = TempVault::with_file("a.md", "* TODO t @p(1) #x #y\n");
+        let tags = vec!["z".to_string()];
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                tags: Some(&tags),
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "* TODO t @p(1) #z\n");
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                clear_tags: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "* TODO t @p(1)\n");
+    }
+
+    #[test]
+    fn set_keeps_the_uid() {
+        let v = TempVault::with_file("a.md", "* TODO t @id(7) @p(1)\n");
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                title: Some("u"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "* TODO u @id(7) @p(1)\n");
+    }
+
+    #[test]
+    fn set_body_on_a_task_without_children_writes_at_tab_width() {
+        let v = TempVault::with_file("a.md", "- TODO a\n- TODO b\n");
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                body: Some("one\n\ntwo"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "- TODO a\n    one\n\n    two\n- TODO b\n");
+    }
+
+    #[test]
+    fn set_body_replaces_the_children_with_it() {
+        let v = TempVault::with_file(
+            "a.md",
+            "- TODO a\n  note\n  - TODO child\n    - grand\n- TODO b\n",
+        );
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                body: Some("fresh"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "- TODO a\n    fresh\n- TODO b\n");
+    }
+
+    #[test]
+    fn set_an_empty_body_removes_the_subtree() {
+        let v = TempVault::with_file("a.md", "- TODO a\n  note\n  - TODO child\n- TODO b\n");
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                body: Some(""),
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "- TODO a\n- TODO b\n");
+    }
+
+    #[test]
+    fn set_body_on_a_nested_task_indents_from_the_task() {
+        let v = TempVault::with_file("a.md", "- top\n  - TODO a\n    old\n  - TODO b\n");
+        set(
+            &v,
+            "a.md:2",
+            &TaskFields {
+                body: Some("x\ny"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            v.read("a.md"),
+            "- top\n  - TODO a\n      x\n      y\n  - TODO b\n"
+        );
+    }
+
+    #[test]
+    fn set_body_in_a_tab_indented_file_counts_a_tab_as_two_columns() {
+        let v = TempVault::with_file("a.md", "- top\n\t- TODO a\n\t\told\n\t- TODO b\n");
+        set(
+            &v,
+            "a.md:2",
+            &TaskFields {
+                body: Some("x"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "- top\n\t- TODO a\n      x\n\t- TODO b\n");
+    }
+
+    #[test]
+    fn set_body_on_a_task_opening_a_code_fence_replaces_the_fence_too() {
+        let v = TempVault::with_file(
+            "a.md",
+            "- TODO ```js\n    let x = 1;\n    ```\n- TODO next\n",
+        );
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                body: Some("plain"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(v.read("a.md"), "- TODO ```js\n    plain\n- TODO next\n");
+    }
+
+    #[test]
+    fn set_title_on_a_task_whose_children_hold_a_code_fence_leaves_them() {
+        let v = TempVault::with_file("a.md", "- TODO a\n  ```\n  - TODO fake\n  ```\n- TODO b\n");
+        set(
+            &v,
+            "a.md:1",
+            &TaskFields {
+                title: Some("c"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            v.read("a.md"),
+            "- TODO c\n  ```\n  - TODO fake\n  ```\n- TODO b\n"
+        );
+    }
+
+    #[test]
+    fn a_raw_line_write_replaces_exactly_that_line() {
+        let v = TempVault::with_file("a.md", "- TODO a\n  - TODO b\n- TODO c");
+        task_line_set(&v.config, "a.md:2", "  - DONE   odd   spacing").unwrap();
+        assert_eq!(
+            v.read("a.md"),
+            "- TODO a\n  - DONE   odd   spacing\n- TODO c\n"
+        );
+    }
+
+    #[test]
+    fn change_state_property_and_tags_are_token_edits_in_one_write() {
+        let v = TempVault::with_file("a.md", "  - TODO  keep   spacing @p(1) #x #y\n  note\n");
+        task_change(
+            &v.config,
+            "a.md:1",
+            &LineChange {
+                state: Some("DONE"),
+                property: Some(("p", Some("2"))),
+                tags: TagChange {
+                    add: &["z".to_string()],
+                    remove: &["x".to_string()],
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            v.read("a.md"),
+            "  - DONE  keep   spacing @p(2) #y #z\n  note\n"
+        );
+    }
+
+    #[test]
+    fn change_removes_a_property_and_adds_one() {
+        let v = TempVault::with_file("a.md", "- TODO a @p(1)\n");
+        task_change(
+            &v.config,
+            "a.md:1",
+            &LineChange {
+                property: Some(("p", None)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(v.read("a.md"), "- TODO a\n");
+        task_change(
+            &v.config,
+            "a.md:1",
+            &LineChange {
+                property: Some(("q", Some("5"))),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(v.read("a.md"), "- TODO a @q(5)\n");
+    }
+
+    #[test]
+    fn change_on_a_task_opening_a_fence_edits_only_its_line() {
+        let v = TempVault::with_file("a.md", "- TODO ```js\n  let x;\n  ```\n");
+        task_change(
+            &v.config,
+            "a.md:1",
+            &LineChange {
+                state: Some("DONE"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(v.read("a.md"), "- DONE ```js\n  let x;\n  ```\n");
+    }
+
+    #[test]
+    fn a_refused_change_leaves_the_file_as_it_was() {
+        let v = TempVault::with_file("a.md", "- TODO a\n");
+        let both = vec!["t".to_string()];
+        let change = LineChange {
+            state: Some("DONE"),
+            tags: TagChange {
+                add: &both,
+                remove: &both,
+            },
+            ..Default::default()
+        };
+        assert!(task_change(&v.config, "a.md:1", &change).is_err());
+        assert_eq!(v.read("a.md"), "- TODO a\n");
+    }
+
+    #[test]
+    fn capture_into_a_file_appends_a_top_level_line() {
+        let v = TempVault::with_file("a.md", "- TODO a\n");
+        assert_eq!(capture(&v, "new", "a.md"), "a.md:2");
+        assert_eq!(v.read("a.md"), "- TODO a\n* TODO new\n");
+    }
+
+    #[test]
+    fn capture_into_a_file_without_a_final_newline_gains_one() {
+        let v = TempVault::with_file("a.md", "- TODO a");
+        capture(&v, "new", "a.md");
+        assert_eq!(v.read("a.md"), "- TODO a\n* TODO new\n");
+    }
+
+    #[test]
+    fn capture_into_a_missing_file_creates_it() {
+        let v = TempVault::new(&[]);
+        assert_eq!(capture(&v, "new", "made/n.md"), "made/n.md:1");
+        assert_eq!(v.read("made/n.md"), "* TODO new\n");
+    }
+
+    #[test]
+    fn capture_with_state_properties_and_tags_renders_them() {
+        let v = TempVault::with_file("a.md", "");
+        let props = HashMap::from([
+            ("b".to_string(), "2".to_string()),
+            ("a".to_string(), "1".to_string()),
+        ]);
+        task_capture(
+            &v.config,
+            "t",
+            "a.md",
+            Some("DONE"),
+            &props,
+            &["x".to_string(), "y".to_string()],
+        )
+        .unwrap();
+        assert_eq!(v.read("a.md"), "* DONE t @a(1) @b(2) #x #y\n");
+    }
+
+    #[test]
+    fn capture_under_a_childless_task_indents_by_two() {
+        let v = TempVault::with_file("a.md", "- TODO a\n- TODO b\n");
+        assert_eq!(capture(&v, "new", "a.md:1"), "a.md:2");
+        assert_eq!(v.read("a.md"), "- TODO a\n  * TODO new\n- TODO b\n");
+    }
+
+    #[test]
+    fn capture_under_a_task_with_children_takes_their_indent_and_lands_last() {
+        let v = TempVault::with_file(
+            "a.md",
+            "- TODO a\n  note\n  - TODO c\n    - deep\n- TODO b\n",
+        );
+        assert_eq!(capture(&v, "new", "a.md:1"), "a.md:5");
+        assert_eq!(
+            v.read("a.md"),
+            "- TODO a\n  note\n  - TODO c\n    - deep\n  * TODO new\n- TODO b\n"
+        );
+    }
+
+    #[test]
+    fn capture_under_a_task_in_a_file_without_a_final_newline() {
+        let v = TempVault::with_file("a.md", "- TODO a\n  - TODO c");
+        capture(&v, "new", "a.md:1");
+        assert_eq!(v.read("a.md"), "- TODO a\n  - TODO c\n  * TODO new\n");
+    }
+
+    #[test]
+    fn capture_under_a_uid_is_the_same_write_as_under_its_address() {
+        let v = TempVault::with_file("a.md", "- x\n- TODO a @id(u1)\n  - TODO c\n");
+        let (file, index) = crate::index::bullet_wearing(&v.config, "u1").unwrap();
+        capture(&v, "new", &format!("{}:{}", file, index + 1));
+        assert!(v
+            .read("a.md")
+            .starts_with("- x\n- TODO a @id(u1)\n  - TODO c\n  * TODO new @id("));
+    }
+
+    #[test]
+    fn capture_under_a_lone_marker_bullet_indents_by_two() {
+        let v = TempVault::with_file("a.md", "-\n- TODO b\n");
+        capture(&v, "new", "a.md:1");
+        assert_eq!(v.read("a.md"), "-\n  * TODO new\n- TODO b\n");
+    }
+
+    #[test]
+    fn bullet_set_text_only_keeps_the_subtree_and_the_id() {
+        let v = TempVault::with_file("a.md", "  * old @id(b1)\n    more\n    - kid\n- next\n");
+        bullet_set(&v.config, "b1", Some("new"), None).unwrap();
+        assert_eq!(v.read("a.md"), "  * new @id(b1)\n    - kid\n- next\n");
+    }
+
+    #[test]
+    fn bullet_set_text_lines_become_continuation_at_the_child_indent() {
+        let v = TempVault::with_file("a.md", "- old @id(b1)\n  - kid\n- next\n");
+        bullet_set(&v.config, "b1", Some("new\nsecond\n\nthird"), None).unwrap();
+        assert_eq!(
+            v.read("a.md"),
+            "- new @id(b1)\n  second\n\n  third\n  - kid\n- next\n"
+        );
+    }
+
+    #[test]
+    fn bullet_set_body_only_keeps_the_text_and_continuation() {
+        let v = TempVault::with_file("a.md", "- text @id(b1)\n  cont\n  - old kid\n- next\n");
+        bullet_set(&v.config, "b1", None, Some("- a\n  - b\n\n- c")).unwrap();
+        assert_eq!(
+            v.read("a.md"),
+            "- text @id(b1)\n  cont\n  - a\n    - b\n\n  - c\n- next\n"
+        );
+    }
+
+    #[test]
+    fn bullet_set_empty_body_removes_the_children() {
+        let v = TempVault::with_file("a.md", "- text @id(b1)\n  - kid\n- next\n");
+        bullet_set(&v.config, "b1", None, Some("")).unwrap();
+        assert_eq!(v.read("a.md"), "- text @id(b1)\n- next\n");
+    }
+
+    #[test]
+    fn bullet_set_both_writes_text_then_body() {
+        let v = TempVault::with_file("a.md", "- text @id(b1)\n  - old\n- next\n");
+        bullet_set(&v.config, "b1", Some("new\nmore"), Some("- kid")).unwrap();
+        assert_eq!(v.read("a.md"), "- new @id(b1)\n  more\n  - kid\n- next\n");
+    }
+
+    #[test]
+    fn bullet_set_without_children_writes_the_body_at_two() {
+        let v = TempVault::with_file("a.md", "- text @id(b1)\n- next\n");
+        bullet_set(&v.config, "b1", None, Some("- kid")).unwrap();
+        assert_eq!(v.read("a.md"), "- text @id(b1)\n  - kid\n- next\n");
+    }
+
+    #[test]
+    fn bullet_set_under_a_tab_indented_child_writes_two_spaces() {
+        let v = TempVault::with_file("a.md", "- text @id(b1)\n\t- old\n- next\n");
+        bullet_set(&v.config, "b1", None, Some("- kid")).unwrap();
+        assert_eq!(v.read("a.md"), "- text @id(b1)\n  - kid\n- next\n");
+    }
+
+    #[test]
+    fn bullet_set_on_a_bullet_opening_a_fence() {
+        let v = TempVault::with_file("a.md", "- ```js @id(b1)\n  let x;\n  ```\n- next\n");
+        bullet_set(&v.config, "b1", None, Some("")).unwrap();
+        assert_eq!(v.read("a.md"), "- ```js @id(b1)\n  let x;\n  ```\n- next\n");
+    }
+
+    #[test]
+    fn bullet_set_text_on_a_lone_marker_with_an_id() {
+        let v = TempVault::with_file("a.md", "- @id(b1)\n- next\n");
+        bullet_set(&v.config, "b1", Some("filled"), None).unwrap();
+        assert_eq!(v.read("a.md"), "- filled @id(b1)\n- next\n");
+    }
+
+    #[test]
+    fn bullet_set_drops_a_text_id_it_must_put_back() {
+        let v = TempVault::with_file("a.md", "- old @id(b1) @p(1)\n");
+        bullet_set(&v.config, "b1", Some("new @id(zz)"), None).unwrap();
+        assert_eq!(v.read("a.md"), "- new @id(b1)\n");
+    }
+
+    #[test]
+    fn bullet_add_first_lands_before_the_first_child_after_continuation() {
+        let v = TempVault::with_file(
+            "a.md",
+            "* p @id(p1)\n  cont\n  - k1\n    - deep\n  - k2\n- next\n",
+        );
+        bullet_add(&v.config, "p1", "new", ChildPosition::First).unwrap();
+        assert_eq!(
+            v.read("a.md"),
+            "* p @id(p1)\n  cont\n  * new\n  - k1\n    - deep\n  - k2\n- next\n"
+        );
+    }
+
+    #[test]
+    fn bullet_add_last_lands_after_the_whole_subtree() {
+        let v = TempVault::with_file("a.md", "* p @id(p1)\n  - k1\n    - deep\n\n- next\n");
+        bullet_add(&v.config, "p1", "new", ChildPosition::Last).unwrap();
+        assert_eq!(
+            v.read("a.md"),
+            "* p @id(p1)\n  - k1\n    - deep\n  * new\n\n- next\n"
+        );
+    }
+
+    #[test]
+    fn bullet_add_under_a_childless_bullet_without_a_final_newline_indents_by_two() {
+        let v = TempVault::with_file("a.md", "- p @id(p1)");
+        bullet_add(&v.config, "p1", "new", ChildPosition::Last).unwrap();
+        assert_eq!(v.read("a.md"), "- p @id(p1)\n  - new\n");
+    }
+
+    #[test]
+    fn bullet_add_under_a_lone_marker_takes_its_marker_and_indents_by_two() {
+        let v = TempVault::with_file("a.md", "+ @id(p1)\n");
+        bullet_add(&v.config, "p1", "new", ChildPosition::First).unwrap();
+        assert_eq!(v.read("a.md"), "+ @id(p1)\n  + new\n");
+    }
+
+    #[test]
+    fn bullet_add_last_skips_a_fence_in_the_subtree() {
+        let v = TempVault::with_file("a.md", "- p @id(p1)\n  ```\n  - fake\n  ```\n- next\n");
+        bullet_add(&v.config, "p1", "new", ChildPosition::Last).unwrap();
+        assert_eq!(
+            v.read("a.md"),
+            "- p @id(p1)\n  ```\n  - fake\n  ```\n  - new\n- next\n"
+        );
+    }
+
+    #[test]
+    fn bullet_append_to_a_file_goes_after_its_last_written_line() {
+        let v = TempVault::with_file("a.md", "- a\n  - b\n\n\n");
+        bullet_append_to_file(&v.config, "a.md", "new").unwrap();
+        assert_eq!(v.read("a.md"), "- a\n  - b\n- new\n\n\n");
+    }
+
+    #[test]
+    fn index_a_task_by_address_writes_only_its_line() {
+        let v = TempVault::with_file("a.md", "- x\n\t- TODO a #t\n\t\tbody\n");
+        index_task(&v.config, &IndexTarget::address("a.md:2")).unwrap();
+        assert_eq!(v.read("a.md"), "- x\n\t- TODO a #t @id(1)\n\t\tbody\n");
+    }
+
+    #[test]
+    fn index_a_bullet_by_file_and_path_and_a_lone_marker() {
+        let v = TempVault::with_file("a.md", "- a\n-\n  - c\n");
+        let second = IndexTarget {
+            root: IndexRoot::File("a.md".to_string()),
+            path: vec![1],
+        };
+        index_task(&v.config, &second).unwrap();
+        assert_eq!(v.read("a.md"), "- a\n- @id(1)\n  - c\n");
+    }
+
+    #[test]
+    fn index_a_bullet_opening_a_fence_writes_the_id_on_its_line() {
+        let v = TempVault::with_file("a.md", "- ```js\n  let x;\n  ```\n");
+        index_task(&v.config, &IndexTarget::address("a.md:1")).unwrap();
+        assert_eq!(v.read("a.md"), "- ```js @id(1)\n  let x;\n  ```\n");
+    }
+}

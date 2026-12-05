@@ -18,3 +18,5 @@ pub mod repository;
 pub mod search;
 pub mod source;
 pub mod task;
+#[cfg(test)]
+pub(crate) mod test_support;
