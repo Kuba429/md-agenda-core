@@ -40,11 +40,14 @@ holds the mechanical workflow and outranks this file for that.
 ## Parsing and files
 
 - **`filter_map(Result::ok)` over file lines deletes the user's data.** A dropped non-UTF-8 line
-  vanished from the file the next time a task in it changed state, because `TaskFileRef` writes
+  vanished from the file the next time a task in it changed state, because `OutlinedFile` writes
   every line back. Lines decode lossily: U+FFFD is visible and recoverable, a missing line is not.
-- **All task file access goes through `TaskFileRef::load`/`::write`.** The "split id, join vault
-  dir, read lines, bounds-check" dance was in 8 places with drift; one copy resolved relative to
-  cwd and was silently broken.
+- **Every mutation is load, verbs, commit on `OutlinedFile`** (`outlined_file.rs`; 2026-12). The
+  "split id, join vault dir, read lines, bounds-check" dance was in 8 places with drift, and
+  bullet.rs and index.rs rebuilt the outline by hand. The one `commit` is the only caller of
+  `write_file`; a new writer is a new verb with a pure test on `from_lines`, not a splice in
+  its own function. Body indent stays two verbs (`set_body_at_tab_width`,
+  `set_body_like_children`) until the indent question is answered.
 - **`Outline::end` is the single definition of where a body stops**, shared by reader and writer.
   When only the reader knew about interior blank lines, a `--body` write drained the wrong range
   and orphaned lines. A blank line inside a body is content; a blank ends a body only if no
@@ -92,7 +95,7 @@ holds the mechanical workflow and outranks this file for that.
   `grep::TASK_STATES` survives only as `new()`'s seed. Never read the state list out of a README —
   read the config, or ask `agenda-core states`.
 - **One door for writes, as for reads** (`VaultSource::write_file`). Every write of a file's
-  text — `TaskFileRef`, capture, add, bullet-set/-add, index, file-set — goes through it, and it
+  text — `OutlinedFile::commit`, capture, add, bullet-set/-add, index, file-set — goes through it, and it
   is where containment is checked: `capture --target ../x.md` used to be joined to the vault
   unchecked. `file-move`, `file-delete` and `file-put` still write directly; all three are
   refused under `--no-write`.

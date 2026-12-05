@@ -2,7 +2,7 @@
 //!
 //! # What a write guarantees
 //!
-//! A file is read into `Vec<String>` and written back whole (`TaskFileRef` holds
+//! A file is read into `Vec<String>` and written back whole (`OutlinedFile` holds
 //! every line and rewrites all of them when any task in the file changes), so the
 //! representation *is* the format. Anything a `Vec<String>` cannot carry is
 //! normalised on the next write, and this is deliberate — the alternative is
@@ -38,7 +38,7 @@ pub fn file_lines_get_result(filename: &str) -> Result<Vec<String>> {
 ///
 /// Deliberately *not* `BufRead::lines()`. That yields an `Err` for a line which
 /// is not valid UTF-8, and the `filter_map(Result::ok)` this used to end in
-/// silently **dropped** such a line. Since `TaskFileRef` holds every line of a
+/// silently **dropped** such a line. Since `OutlinedFile` holds every line of a
 /// file and writes all of them back on any mutation, a line dropped at read time
 /// is a line deleted from the user's vault the next time any task in that file
 /// changes — and nothing else holds a copy of it.
@@ -161,7 +161,7 @@ mod tests {
 
     /// A line the reader cannot decode must not vanish.
     ///
-    /// `file_lines_get_result` feeds `TaskFileRef`, which holds the whole file in
+    /// `file_lines_get_result` feeds `OutlinedFile`, which holds the whole file in
     /// `lines` and writes all of it back on any mutation. So a line silently
     /// dropped at read time is a line **deleted from the user's vault** the next
     /// time any task in that file changes state — the file is the source of

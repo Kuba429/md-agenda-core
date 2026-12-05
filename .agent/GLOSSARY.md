@@ -90,10 +90,14 @@ directory with some files' content handed in over it; a line write lands in the 
 remembers each file's content before the first write so `--no-write` can answer `files`; a
 whole-file effect (put, set, ensure, delete, move, a vault-wide index) is refused there.
 
-## TaskFileRef
+## OutlinedFile
 
-`task.rs` — a task id resolved to its file: filename, validated 1-based line number, the
-file's lines, and a `write()` back through the source. The single seam for touching a task's file.
+`outlined_file.rs` — one file's lines with their `Outline`, for the length of one command: read
+once, asked many times (`line`, `outline`, `child_indent`), edited by verbs that keep the outline
+valid (`replace_line`, `set_body_at_tab_width`, `set_body_like_children`, `insert_child`,
+`insert_after_subtree`, `append_line`) and written once by `commit`. Every mutation in task.rs,
+bullet.rs and index.rs is load, verbs, commit; tests build one with `from_lines`. Replaced
+`TaskFileRef`.
 
 ## TaskFields
 

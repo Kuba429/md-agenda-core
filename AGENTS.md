@@ -6,7 +6,7 @@ Decisions, lessons and current work live in the `.agent/` vault (markdown, human
 it before meaningful work; this file is the mechanical workflow, the vault is *why*.
 
 - `.agent/GLOSSARY.md` — the Rust implementation's own vocabulary (grep strategy, `FilterExpr`,
-  `TaskFileRef`, `LineCheck`, …)
+  `OutlinedFile`, `LineCheck`, …)
 - `.agent/LOG.md` — durable memory: the code principles, and the traps that cost something to
   rediscover (`const Lazy` recompiles, clap's `allow_hyphen_values`, the two-phase query design)
 - `.agent/TODO.md` — live work, with `@effort` / `@priority` on every item
