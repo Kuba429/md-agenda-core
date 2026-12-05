@@ -359,6 +359,6 @@ mod tests {
         let config = AgendaConfig::from_content(BTreeMap::new());
 
         assert_eq!(config.default_state, "TODO");
-        assert!(!config.source.is_writable());
+        assert!(config.source.write_file("a.md", "x").is_err());
     }
 }

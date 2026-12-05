@@ -137,11 +137,6 @@ impl Overlay {
 }
 
 impl VaultSource {
-    /// Whether this source can be written to. `Memory` never can.
-    pub fn is_writable(&self) -> bool {
-        !matches!(self, VaultSource::Memory(_))
-    }
-
     /// A file's lines, or `None` when it is not in the source.
     ///
     /// Line splitting goes through the same `split_lines_lossy` the filesystem
@@ -488,12 +483,6 @@ mod tests {
                 .map(|(p, c)| (p.to_string(), c.to_string()))
                 .collect(),
         )
-    }
-
-    #[test]
-    fn memory_is_never_writable() {
-        assert!(!memory(&[]).is_writable());
-        assert!(VaultSource::Dir(PathBuf::from(".")).is_writable());
     }
 
     #[test]
