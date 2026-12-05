@@ -11,7 +11,7 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::line;
-use crate::outline::Outline;
+use crate::outlined_file::OutlinedFile;
 use crate::task::has_state;
 
 #[derive(Debug, Default, PartialEq)]
@@ -166,14 +166,15 @@ fn wearers_in(config: &AgendaConfig, file: &str, spelled: &str) -> Vec<Wearer> {
     if candidates.is_empty() {
         return Vec::new();
     }
-    let outline = Outline::of(&lines);
+    let file = OutlinedFile::from_lines(file, lines);
     candidates
         .into_iter()
-        .filter(|&i| outline.is_bullet(i))
+        .filter(|&i| file.outline().is_bullet(i))
         .filter_map(|i| {
+            let lines = file.lines();
             let uid = line::uid(&lines[i])?.to_string();
             Some(Wearer {
-                file: file.to_string(),
+                file: file.filename().to_string(),
                 index: i,
                 uid,
                 task: has_state(config, &lines[i]),
@@ -299,22 +300,21 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
         }
     };
 
-    let Some(mut lines) = config.source.read_lines(&filename) else {
+    let Some(mut file) = OutlinedFile::read(&config.source, &filename) else {
         return Err(format!("No such file: {}", filename));
     };
     if let Some(index) = start
-        && index >= lines.len()
+        && index >= file.lines().len()
     {
         return Err(format!("No bullet at {}:{}", filename, index + 1));
     }
 
-    let outline = Outline::of(&lines);
-    let Some(index) = outline.walk(start, &target.path) else {
+    let Some(index) = file.outline().walk(start, &target.path) else {
         return Err(format!("No bullet at that path in {}", filename));
     };
     let address = format!("{}:{}", filename, index + 1);
-    let line = &lines[index];
-    if !outline.is_bullet(index) {
+    let line = file.line(index);
+    if !file.outline().is_bullet(index) {
         return Err(format!("No bullet at {}", address));
     }
 
@@ -331,11 +331,10 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
     let mut sequence = IdSequence::from_start(taken_ids(config));
     let fresh = sequence.allocate();
 
-    lines[index] = line::with_uid(&lines[index], &fresh);
-    let text = line::bullet_text(&lines[index]);
-    config
-        .source
-        .write_file(&filename, &lines_content(&lines))?;
+    let tagged = line::with_uid(file.line(index), &fresh);
+    let text = line::bullet_text(&tagged);
+    file.replace_line(index, tagged);
+    file.commit(&config.source)?;
 
     write_last_id(config, &cache, sequence.high_water());
 
