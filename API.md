@@ -712,7 +712,7 @@ agenda-core file-move --from a.md --to b.md           # renames it and rewrites 
 Two more are **binary-safe**, for content that cannot travel as an argument:
 `file-put --path <p>` writes the raw bytes on stdin, and `file-bytes --path <p>`
 writes a file's raw bytes to stdout. Both are how an image reaches and leaves a
-vault; every other command answers JSON.
+vault; every other command answers JSON. Under `--input`, `file-bytes` answers the handed-in content's bytes.
 
 **Nothing under a dot-directory is content.** Every read of the vault — `get`,
 `search`, `files`, `bullet --uid`, `index` — walks past `.agenda`, `.git` and any
