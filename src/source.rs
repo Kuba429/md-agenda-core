@@ -33,6 +33,9 @@ use serde::Serialize;
 
 use crate::fs_utils::{file_lines_get_result, split_lines_lossy, write_atomic};
 
+const MEMORY_REFUSES: &str = "the vault cannot be written to";
+const OVERLAY_REFUSES: &str = "this command cannot run into an overlay; nothing was written";
+
 #[derive(Debug, Clone)]
 pub enum VaultSource {
     /// A directory on disk.
@@ -207,8 +210,124 @@ impl VaultSource {
         let path = inside_vault(relative)?;
         match self {
             VaultSource::Dir(dir) => write_to_disk(&dir.join(path), relative, content),
-            VaultSource::Memory(_) => Err("the vault cannot be written to".to_string()),
+            VaultSource::Memory(_) => Err(MEMORY_REFUSES.to_string()),
             VaultSource::Overlay(overlay) => overlay.write(relative, content),
+        }
+    }
+
+    /// A file's bytes, verbatim. `Memory` answers the handed-in content's bytes,
+    /// `Overlay` the held content, else the disk's.
+    pub fn read_bytes(&self, relative: &str) -> Result<Vec<u8>, String> {
+        inside_vault(relative)?;
+        let missing = || format!("Cannot read {}", relative);
+        match self {
+            VaultSource::Dir(dir) => read_disk_bytes(&dir.join(relative), relative),
+            VaultSource::Memory(files) => files
+                .get(relative)
+                .map(|content| content.as_bytes().to_vec())
+                .ok_or_else(missing),
+            VaultSource::Overlay(overlay) => match overlay.held(relative) {
+                Some(content) => Ok(content.into_bytes()),
+                None => read_disk_bytes(&overlay.dir.join(relative), relative),
+            },
+        }
+    }
+
+    /// Replaces a file's bytes verbatim — no newline munging — creating its
+    /// folder when missing. Only a directory takes it.
+    pub fn write_bytes(&self, relative: &str, bytes: &[u8]) -> Result<(), String> {
+        let path = self.disk_path(relative)?;
+        write_bytes_to_disk(&path, relative, bytes)
+    }
+
+    /// Writes a file that must not exist yet, creating its folder when missing.
+    pub fn write_new(&self, relative: &str, bytes: &[u8]) -> Result<(), String> {
+        let path = self.disk_path(relative)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Cannot create {}: {}", relative, e))?;
+        }
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, bytes))
+            .map_err(|e| format!("Cannot write {}: {}", relative, e))
+    }
+
+    /// Removes one file. A folder is refused rather than emptied, and a missing
+    /// file is an error, so a delete that did nothing says so.
+    pub fn remove(&self, relative: &str) -> Result<(), String> {
+        let path = self.disk_path(relative)?;
+        if path.is_dir() {
+            return Err(format!("{} is a directory, not a file", relative));
+        }
+        std::fs::remove_file(&path).map_err(|e| format!("Cannot delete {}: {}", relative, e))
+    }
+
+    /// Moves a file or a folder in one step, creating the target's folder when
+    /// missing.
+    pub fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        let from_path = self.disk_path(from)?;
+        let to_path = self.disk_path(to)?;
+        if let Some(parent) = to_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("Cannot make {}: {}", to, e))?;
+        }
+        std::fs::rename(&from_path, &to_path).map_err(|e| format!("Cannot move {}: {}", from, e))
+    }
+
+    /// Whether a folder is there.
+    pub fn is_dir(&self, relative: &str) -> bool {
+        let under = format!("{}/", overlay_key(relative));
+        let held = |files: &BTreeMap<String, String>| files.keys().any(|k| k.starts_with(&under));
+        match self {
+            VaultSource::Dir(dir) => dir.join(relative).is_dir(),
+            VaultSource::Memory(files) => held(files),
+            VaultSource::Overlay(overlay) => {
+                overlay.dir.join(relative).is_dir() || held(&read_lock(&overlay.files))
+            }
+        }
+    }
+
+    /// Every file under a folder, of every kind, as vault paths starting with
+    /// `folder`, sorted. Links are not followed.
+    pub fn files_under(&self, folder: &str) -> Vec<String> {
+        let folder = overlay_key(folder);
+        let under = format!("{folder}/");
+        let held = |files: &BTreeMap<String, String>| -> Vec<String> {
+            files
+                .keys()
+                .filter(|k| k.starts_with(&under))
+                .cloned()
+                .collect()
+        };
+        let mut found = match self {
+            VaultSource::Dir(dir) => disk_files_under(&dir.join(&folder), &folder),
+            VaultSource::Memory(files) => held(files),
+            VaultSource::Overlay(overlay) => {
+                let mut found = disk_files_under(&overlay.dir.join(&folder), &folder);
+                found.extend(held(&read_lock(&overlay.files)));
+                found
+            }
+        };
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    /// Whether a scratch note about this vault (the id-sequence hint) may be
+    /// kept outside it. Only a directory is a vault that outlives the command.
+    pub fn may_remember(&self) -> bool {
+        matches!(self, VaultSource::Dir(_))
+    }
+
+    /// Where a whole-file effect lands on disk: only a directory takes one.
+    fn disk_path(&self, relative: &str) -> Result<PathBuf, String> {
+        let path = inside_vault(relative)?;
+        match self {
+            VaultSource::Dir(dir) => Ok(dir.join(path)),
+            VaultSource::Memory(_) => Err(MEMORY_REFUSES.to_string()),
+            VaultSource::Overlay(_) => Err(OVERLAY_REFUSES.to_string()),
         }
     }
 
@@ -278,11 +397,38 @@ fn read_lines_from_disk(dir: &Path, relative: &str) -> Option<Vec<String>> {
 }
 
 fn write_to_disk(full: &Path, relative: &str, content: &str) -> Result<(), String> {
+    write_bytes_to_disk(full, relative, content.as_bytes())
+}
+
+fn read_disk_bytes(full: &Path, relative: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(full).map_err(|e| format!("Cannot read {}: {}", relative, e))
+}
+
+fn disk_files_under(dir: &Path, prefix: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = format!("{prefix}/{}", entry.file_name().to_string_lossy());
+        if kind.is_dir() {
+            found.extend(disk_files_under(&entry.path(), &path));
+        } else if kind.is_file() {
+            found.push(path);
+        }
+    }
+    found
+}
+
+fn write_bytes_to_disk(full: &Path, relative: &str, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = full.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Cannot create {}: {}", relative, e))?;
     }
-    write_atomic(full, content.as_bytes()).map_err(|e| format!("Cannot write {}: {}", relative, e))
+    write_atomic(full, bytes).map_err(|e| format!("Cannot write {}: {}", relative, e))
 }
 
 fn read_lossy(path: &Path) -> Option<String> {
@@ -601,5 +747,121 @@ mod tests {
         let source = memory(&[("b.md", ""), ("a.md", ""), ("notes/c.md", "")]);
 
         assert_eq!(source.list_files(), vec!["a.md", "b.md", "notes/c.md"]);
+    }
+
+    fn on_disk(files: &[(&str, &str)]) -> (tempfile::TempDir, VaultSource) {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, content) in files {
+            let full = dir.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, content).unwrap();
+        }
+        let source = VaultSource::Dir(dir.path().to_path_buf());
+        (dir, source)
+    }
+
+    #[test]
+    fn read_bytes_answers_each_sources_own_content() {
+        let (_dir, disk) = on_disk(&[("a.md", "- disk\n")]);
+        assert_eq!(disk.read_bytes("a.md").unwrap(), b"- disk\n");
+        assert!(disk.read_bytes("gone.md").is_err());
+
+        let handed = memory(&[("a.md", "- handed\n")]);
+        assert_eq!(handed.read_bytes("a.md").unwrap(), b"- handed\n");
+        assert!(handed.read_bytes("gone.md").is_err());
+
+        let (_dir, over) = overlay(
+            &[("a.md", "- disk\n"), ("b.md", "- b\n")],
+            &[("a.md", "- held\n")],
+        );
+        assert_eq!(over.read_bytes("a.md").unwrap(), b"- held\n");
+        assert_eq!(over.read_bytes("b.md").unwrap(), b"- b\n");
+    }
+
+    #[test]
+    fn write_bytes_is_verbatim_and_only_a_directory_takes_it() {
+        let (dir, disk) = on_disk(&[]);
+        disk.write_bytes("sub/x.bin", b"\x00\xff no newline")
+            .unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("sub/x.bin")).unwrap(),
+            b"\x00\xff no newline"
+        );
+        assert!(disk.write_bytes("../escape", b"x").is_err());
+
+        assert_eq!(
+            memory(&[]).write_bytes("a.md", b"x").unwrap_err(),
+            MEMORY_REFUSES
+        );
+        let (odir, over) = overlay(&[], &[]);
+        assert_eq!(over.write_bytes("a.md", b"x").unwrap_err(), OVERLAY_REFUSES);
+        assert!(!odir.path().join("a.md").exists());
+    }
+
+    #[test]
+    fn write_new_refuses_an_existing_file() {
+        let (dir, disk) = on_disk(&[("a.md", "- one\n")]);
+        assert!(disk.write_new("a.md", b"x").is_err());
+        disk.write_new("deep/b.md", b"y").unwrap();
+        assert_eq!(std::fs::read(dir.path().join("deep/b.md")).unwrap(), b"y");
+        assert!(memory(&[]).write_new("a.md", b"x").is_err());
+        assert!(overlay(&[], &[]).1.write_new("a.md", b"x").is_err());
+    }
+
+    #[test]
+    fn remove_refuses_a_folder_and_a_missing_file() {
+        let (dir, disk) = on_disk(&[("a.md", ""), ("d/b.md", "")]);
+        assert!(disk.remove("d").unwrap_err().contains("is a directory"));
+        assert!(disk.remove("gone.md").is_err());
+        disk.remove("a.md").unwrap();
+        assert!(!dir.path().join("a.md").exists());
+        assert_eq!(
+            memory(&[("a.md", "")]).remove("a.md").unwrap_err(),
+            MEMORY_REFUSES
+        );
+        let (odir, over) = overlay(&[("a.md", "")], &[]);
+        assert_eq!(over.remove("a.md").unwrap_err(), OVERLAY_REFUSES);
+        assert!(odir.path().join("a.md").exists());
+    }
+
+    #[test]
+    fn rename_moves_a_file_or_a_folder_and_only_on_a_directory() {
+        let (dir, disk) = on_disk(&[("a.md", "- a\n"), ("d/b.md", "- b\n")]);
+        disk.rename("a.md", "x/a.md").unwrap();
+        disk.rename("d", "e/f").unwrap();
+        assert!(dir.path().join("x/a.md").exists());
+        assert!(dir.path().join("e/f/b.md").exists());
+        assert!(!dir.path().join("d").exists());
+        assert!(memory(&[("a.md", "")]).rename("a.md", "b.md").is_err());
+        assert!(
+            overlay(&[("a.md", "")], &[])
+                .1
+                .rename("a.md", "b.md")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn folders_and_what_is_under_them() {
+        let (_dir, disk) = on_disk(&[("d/a.md", ""), ("d/s/i.png", ""), ("o.md", "")]);
+        assert!(disk.is_dir("d"));
+        assert!(!disk.is_dir("o.md"));
+        assert_eq!(disk.files_under("d"), vec!["d/a.md", "d/s/i.png"]);
+
+        let handed = memory(&[("d/a.md", ""), ("o.md", "")]);
+        assert!(handed.is_dir("d"));
+        assert!(!handed.is_dir("o.md"));
+        assert_eq!(handed.files_under("d"), vec!["d/a.md"]);
+
+        let (_dir, over) = overlay(&[("d/a.md", "")], &[("d/new.md", "")]);
+        assert!(over.is_dir("d"));
+        assert_eq!(over.files_under("d"), vec!["d/a.md", "d/new.md"]);
+    }
+
+    #[test]
+    fn only_a_directory_remembers() {
+        assert!(on_disk(&[]).1.may_remember());
+        assert!(!memory(&[]).may_remember());
+        assert!(!overlay(&[], &[]).1.may_remember());
     }
 }
