@@ -33,6 +33,7 @@ pub fn file_content_get(config: &AgendaConfig, path: &str) -> Result<String, Str
 /// exist to type into (a daily note) without a missing-file error first.
 pub fn file_content_ensure(config: &AgendaConfig, path: &str) -> Result<String, String> {
     inside_vault(path)?;
+    config.source.accepts_whole_file(path)?;
     if config.source.contains(path) {
         return config
             .source

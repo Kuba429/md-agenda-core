@@ -5817,6 +5817,21 @@ mod file_effects_scenario {
     }
 
     #[test]
+    fn file_ensure_on_an_existing_file_is_refused_under_input_and_overlay() {
+        let dir = copy();
+        let args = ["file-ensure", "--path", "notes.md"];
+        let input = r#"{"notes.md":"- TODO a task\n"}"#;
+
+        let handed = run(&dir, &["--input", input], &args);
+        let overlaid = run(&dir, &["--overlay", "{}", "--no-write"], &args);
+
+        for answer in [handed, overlaid] {
+            assert_eq!(answer["code"], 400, "{}", answer);
+            assert!(answer.get("content").is_none(), "{}", answer);
+        }
+    }
+
+    #[test]
     fn file_ensure_creates_a_missing_file_empty() {
         let dir = copy();
 
