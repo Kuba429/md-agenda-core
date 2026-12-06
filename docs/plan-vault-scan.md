@@ -6,8 +6,7 @@ in-process instead of spawning `rg`; read each file once* (walkthrough #21) and 
 (`rg` honours `.gitignore`, reads non-`.md`) and #18 (`search.rs`'s two scan loops) for good.
 **Delete this file when it ships.**
 
-Best after `plan-outlined-file-edit.md` (the scan hands out outlined files), but it can go first:
-then it hands out lines and the outline is built by the caller as today. Line numbers from
+`OutlinedFile` (`src/outlined_file.rs`) shipped 2026-12-06: the scan hands out outlined files. Line numbers from
 2026-12-05; re-locate by name.
 
 ## Why
@@ -39,7 +38,7 @@ One module (suggested `src/scan.rs`, GLOSSARY name *Vault scan*):
   `source.list_files()`, in parallel (rayon) for `Dir`/`Overlay`, each file read **once**
   (`read_lines`), skipped with one whole-content `is_match` before line work;
 - `ScannedFile { file, lines, code mask, matching line indices }` — and the outline, built lazily,
-  if `plan-outlined-file-edit.md` landed (`OutlinedFile`).
+  (`OutlinedFile`).
 - `grep.rs` keeps the *line check* (`LineCheck`, `line_check_for`) and becomes a filter over the
   scan's matching lines; the `rg` spawn and the three source paths are deleted.
 - `bullet_search`, `search.rs` (both loops), `index.rs`'s scan and `links.rs` read through it.

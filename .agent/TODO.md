@@ -29,8 +29,6 @@ delete it when it ships). Order: 1 → 2 → 3 → 4 (each leans on the one befo
 They subsume review items #19, #26 (plan 2), #21, #3, #18 (plan 3), #20, #11 (plan 4) below.
 
 - **Core refactors 2026-12-06** (plans A outlined-file edit → B vault scan → C query pipeline, a checkpoint with a usable app after each): `docs/handoff-2026-12-06-core-refactors.md` — run with `/handoff run`. #NEXT
-- TODO One outlined-file edit, `TaskFileRef` and `OutlinedFile` merged — `docs/plan-outlined-file-edit.md` @effort(high) @priority(B)
-    - Asks the user first: which indent a written body takes (`set --body` vs `bullet-set`).
 - TODO One vault scan, in process, no `rg` — `docs/plan-vault-scan.md` @effort(medium) @priority(B)
 - TODO The query module owns the whole read pipeline — `docs/plan-query-pipeline.md` @effort(medium) @priority(B)
 

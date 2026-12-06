@@ -24,7 +24,7 @@ Ticked by the orchestrator with the commit range.
 - [x] A1 Contract: every writer's exact output pinned; one shared tempdir helper (1b0d3f1e..f1a38375)
 - [x] A2 `OutlinedFile` module; task.rs writers move onto it (22109a01..9fb5625d)
 - [x] A3 bullet.rs and index.rs move onto it; the ~12 helpers become one; docs (ef4ca235..fd399071)
-- [ ] **Checkpoint A** — review, fixes, full suites, merge into `vibe`, push
+- [x] **Checkpoint A** — review, fixes, full suites, merge into `vibe`, push (a1e8f8c7 fix; core 635, web unit 1137, e2e 406)
 - [ ] B1 Contract: new scenarios (`.txt`, gitignored folder, symlink) + benchmark before
 - [ ] B2 `scan.rs`; `grep.rs` and `bullet_search.rs` read through it; `rg` gone
 - [ ] B3 `search.rs`, `index.rs`, `links.rs` read through it; benchmark after; docs
@@ -279,6 +279,7 @@ After Checkpoint C (already merged and pushed):
 - A1: 45 byte-exact tests in `mod writers_contract`, inline tempdirs (accepted: whole-file expectations read better inline than `test-vault/` folders); helper `TempVault` in `core/src/test_support.rs` — every new tempdir test uses it. Core 625 passed. The childless-indent inconsistency (A1's question) is pinned as is and joins D1's question at Checkpoint A.
 - A2: core 633 passed. Accepted: the four task.rs writers moved in one commit (removing `TaskFileRef` makes them compile only together); free `child_indent` stays until bullet.rs moves (A3 removes it); `set_body_like_children`/`insert_child` land in A3. rustfmt edition is 2024 (fixed in *Rules*).
 - A3: core 634 passed; *Done when* greps clean. Accepted: the 12 helpers stay as one-line wrappers over `TempVault` (hundreds of call sites use their return type); `write_whole` stays a separate path (whole-file writes, files.rs); `bullet::walk_path` deleted (test-only).
+- Checkpoint A: one review nit fixed inline (`replace_line` rebuilds the outline, a1e8f8c7). Plan A deleted; D1 plus A1's childless-indent finding are under *Waiting on you* (web TODO). The user (2026-12-06): push all remotes at each checkpoint and at the end.
 
 ## Edge cases found
 
