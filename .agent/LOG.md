@@ -358,3 +358,15 @@ tests broke.
   in `cli.rs` stays for one reason: `--overlay` needs `--no-write` for a write, and only writing
   commands answer `files`. A function that must do work before its first write (reading stdin in
   `file-put`, a vault-wide `index`) asks `accepts_whole_file` first.
+
+## The query owns the read pipeline (2026-12-06)
+
+- `Query::prepare(config, text)?.tasks(&Include{..})` is the one path for `get`, `children` filters
+  and the tests; no caller wires strategy, read, context, filter, sort and trees by hand, so
+  `parent:` is the same everywhere. Sort runs after the filter. `GrepStrategy::Files` makes `file:`
+  and `parent:` read only their files (the file names are intersected with `list_files`, so a
+  `.txt` or ignored file still answers nothing). `query-debug`'s `strategy` shows `Files` for
+  `file:` terms (clients read only `ast`).
+- Benchmark (3,000-file vault, release, best of 5, ms; before = S0 baseline): get 179 -> 145,
+  get tag:x 53 -> 40, get parent:5 139 -> 25, get file: --include-children 130 -> 14, search 41 ->
+  34, search-bullets 65 -> 40, backlinks 346 -> 346, links 114 -> 104, index 147 -> 137.

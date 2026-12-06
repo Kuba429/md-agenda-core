@@ -62,9 +62,13 @@ The language `parse_query` accepts — `tag:`, `property:key[=value]`, `state:`,
 
 ## Grep strategy
 
-The plan `analyze_query` derives from a `FilterExpr` to decide *how* to search before any
-in-memory filtering: `All`, `Tag`, `MultiTag`, `IncludeState`, `ExcludeState`, `Property`, or
-`Union` (alternatives OR'd, for a query no single regex pattern expresses). Two phases — cheap
+Lives in `query.rs`, behind `Query` (`prepare` then `tasks`, which owns `get`'s whole pipeline;
+`grep.rs` and `scan.rs` import nothing of queries). The plan `analyze_query` derives from a
+`FilterExpr` to decide *how* to search before any in-memory filtering: `All`, `Tag`, `MultiTag`,
+`IncludeState`, `ExcludeState`, `Property`, `Union` (alternatives OR'd, for a query no single regex
+pattern expresses) or `Files` (`file:` and, once `QueryContext` has resolved it, `parent:` — only
+those files are read; beside any other alternative, and under `Not`, it is `All`, so it never
+under-returns). `GrepStrategy::lines` makes the pattern and its line check together. Two phases — cheap
 prefilter, then precise `evaluate()` — which is why a query bug hides in the *strategy* layer
 while parsing and filtering each look right. Test end to end.
 
