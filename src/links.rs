@@ -9,11 +9,11 @@
 
 use crate::bullet::{BulletRef, resolve as bullet_at};
 use crate::bullet_search::{TrailStep, trail_of, without_id};
-use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::index::bullet_wearing;
 use crate::line::{self, Target, WrittenLink, prose};
 use crate::outline::Outline;
+use crate::scan::scan_every;
 use crate::search::{TextMatch, search_bullet_links};
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -115,9 +115,10 @@ pub fn vault_links(config: &AgendaConfig) -> VaultLinks {
     let mut notes = Vec::new();
     let mut links = BTreeSet::new();
 
-    for path in lookup.files() {
-        let lines = config.source.read_lines(path).unwrap_or_default();
-        let in_code = code_lines(&lines);
+    for scanned in scan_every(&config.source) {
+        let path = &scanned.file;
+        let in_code = scanned.code_mask();
+        let lines = scanned.lines;
         let mut tags = BTreeSet::new();
 
         for (line, is_code) in lines.iter().zip(in_code) {
@@ -158,17 +159,16 @@ pub fn resolve_link(config: &AgendaConfig, from: &str, written: &str) -> Option<
 /// Every bullet outside `target` that links to it.
 pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
     let lookup = Lookup::of(config);
-    let files: Vec<&String> = lookup
-        .files()
-        .iter()
-        .filter(|file| *file != target)
-        .collect();
-    referring_bullets(config, &files, |file, _, prose| {
-        line::targets(prose)
-            .into_iter()
-            .filter_map(|each| resolve(&lookup, file, each))
-            .any(|link| link.to == target)
-    })
+    referring_bullets(
+        config,
+        |file| file != target,
+        |file, _, prose| {
+            line::targets(prose)
+                .into_iter()
+                .filter_map(|each| resolve(&lookup, file, each))
+                .any(|link| link.to == target)
+        },
+    )
 }
 
 /// Every bullet outside bullet `uid`'s own subtree whose text holds
@@ -180,15 +180,16 @@ pub fn bullet_backlinks(config: &AgendaConfig, uid: &str) -> Vec<Backlink> {
         let lines = config.source.read_lines(&file)?;
         Some((file, index..Outline::of(&lines).end(index)))
     });
-    let files = config.source.list_files();
-    let files: Vec<&String> = files.iter().collect();
-
-    let mut found = referring_bullets(config, &files, |file, index, prose| {
-        let inside_source = source
-            .as_ref()
-            .is_some_and(|(at, lines)| at == file && lines.contains(&index));
-        !inside_source && prose.contains(&needle)
-    });
+    let mut found = referring_bullets(
+        config,
+        |_| true,
+        |file, index, prose| {
+            let inside_source = source
+                .as_ref()
+                .is_some_and(|(at, lines)| at == file && lines.contains(&index));
+            !inside_source && prose.contains(&needle)
+        },
+    );
     for each in &mut found {
         each.portal = each.bullet.text.trim() == portal;
     }
@@ -202,12 +203,16 @@ pub fn bullet_backlinks(config: &AgendaConfig, uid: &str) -> Vec<Backlink> {
 /// bullet's body, and drawing it twice would show one line as two references.
 fn referring_bullets(
     config: &AgendaConfig,
-    files: &[&String],
+    wanted: impl Fn(&str) -> bool,
     refers: impl Fn(&str, usize, &str) -> bool,
 ) -> Vec<Backlink> {
     let mut found = Vec::new();
-    for file in files {
-        let lines = config.source.read_lines(file).unwrap_or_default();
+    for scanned in scan_every(&config.source) {
+        let file = &scanned.file;
+        if !wanted(file) {
+            continue;
+        }
+        let lines = scanned.lines;
         let outline = Outline::of(&lines);
         let mut index = 0;
         while index < lines.len() {
