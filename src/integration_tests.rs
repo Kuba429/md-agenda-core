@@ -6544,3 +6544,183 @@ mod scan_contract {
         );
     }
 }
+
+/// What `get` answers for a query, pinned before the query module owns the read pipeline
+/// (plan-query-pipeline, C1).
+#[cfg(test)]
+mod query_contract {
+    use crate::cli::handle_get_filtered_tasks;
+    use crate::query::{GrepStrategy, analyze_query, parse_and_filter, parse_query};
+    use crate::repository::MarkdownTaskRepository;
+    use crate::test_support::TempVault;
+    use serde_json::Value;
+
+    fn get(vault: &TempVault, query: &str, children: bool, ancestors: bool) -> Value {
+        handle_get_filtered_tasks(
+            &vault.config,
+            &Some(query.to_string()),
+            &None,
+            children,
+            ancestors,
+            false,
+        )
+    }
+
+    fn titles(answer: &Value) -> Vec<String> {
+        answer
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["title"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn garden() -> TempVault {
+        TempVault::new(&[(
+            "tasks.md",
+            "* TODO garden @id(1)\n  * TODO weed\n  * DONE plant\n* TODO house @id(2)\n  * TODO paint\n",
+        )])
+    }
+
+    #[test]
+    fn c1_parent_through_the_cli_resolves_the_id() {
+        let v = garden();
+        assert_eq!(
+            titles(&get(&v, "parent:1", false, false)),
+            vec!["weed", "plant"]
+        );
+        assert_eq!(
+            titles(&get(&v, "-parent:1 AND state:DONE", false, false)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            titles(&get(&v, "-parent:1 AND -state:DONE", false, false)),
+            vec!["garden", "house", "paint"]
+        );
+    }
+
+    #[test]
+    fn c1_parent_through_the_test_helper_matches_nothing() {
+        let v = garden();
+        let tasks = MarkdownTaskRepository::new(v.config.clone())
+            .load_all_tasks(false)
+            .unwrap();
+        assert!(parse_and_filter("parent:1", &tasks).unwrap().is_empty());
+        assert_eq!(
+            parse_and_filter("-parent:1", &tasks).unwrap().len(),
+            tasks.len()
+        );
+    }
+
+    fn two_files() -> TempVault {
+        TempVault::new(&[
+            ("a.md", "* TODO in a\n* DONE done in a\n"),
+            ("sub/b.md", "* TODO in b\n"),
+            ("c.md", "* TODO in c #x\n"),
+        ])
+    }
+
+    #[test]
+    fn c1_file_names_one_file() {
+        let v = two_files();
+        assert_eq!(
+            titles(&get(&v, "file:sub/b.md", false, false)),
+            vec!["in b"]
+        );
+        assert_eq!(
+            titles(&get(&v, "file:a.md OR file:c.md", false, false)),
+            vec!["in a", "done in a", "in c"]
+        );
+    }
+
+    #[test]
+    fn c1_a_negated_file_answers_every_other_file() {
+        let v = two_files();
+        assert_eq!(
+            analyze_query(&parse_query("-file:a.md").unwrap()),
+            GrepStrategy::All
+        );
+        assert_eq!(
+            titles(&get(&v, "-file:a.md", false, false)),
+            vec!["in c", "in b"]
+        );
+        assert_eq!(
+            titles(&get(&v, "-file:a.md AND state:TODO", false, false)),
+            vec!["in c", "in b"]
+        );
+        assert_eq!(
+            titles(&get(&v, "file:a.md AND -file:a.md", false, false)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn c1_a_union_of_unlike_terms_reads_both_sides() {
+        let v = TempVault::new(&[
+            ("a.md", "* TODO tagged #x\n* TODO other\n"),
+            ("b.md", "* TODO dated @due(2026-07-06)\n* TODO plain\n"),
+        ]);
+        let expr = parse_query("tag:x OR property:due").unwrap();
+        assert!(matches!(analyze_query(&expr), GrepStrategy::Union { .. }));
+        assert_eq!(
+            titles(&get(&v, "tag:x OR property:due", false, false)),
+            vec!["tagged", "dated"]
+        );
+    }
+
+    #[test]
+    fn c1_a_date_matches_a_datetime_but_a_datetime_matches_only_itself() {
+        let v = TempVault::new(&[(
+            "a.md",
+            "* TODO plain @scheduled(2026-07-06)\n* TODO timed @scheduled(2026-07-06T10:00)\n* TODO later @scheduled(2026-07-06T11:00)\n* TODO other day @scheduled(2026-07-07T10:00)\n",
+        )]);
+        assert_eq!(
+            titles(&get(&v, "property:scheduled=2026-07-06", false, false)),
+            vec!["timed", "later", "plain"]
+        );
+        assert_eq!(
+            titles(&get(
+                &v,
+                "property:scheduled=2026-07-06T10:00",
+                false,
+                false
+            )),
+            vec!["timed"]
+        );
+    }
+
+    #[test]
+    fn c1_include_children_and_ancestors_keep_the_sorted_order_together() {
+        let v = TempVault::new(&[(
+            "a.md",
+            "* TODO root a\n  * NEXT mid a\n    * TODO leaf a\n* TODO root b\n  * NEXT mid b\n",
+        )]);
+        let answer = get(&v, "state:NEXT", true, true);
+        let roots = titles(&answer);
+        assert_eq!(roots, vec!["root a", "root b"]);
+        assert_eq!(titles(&answer[0]["children"]), vec!["mid a"],);
+        assert_eq!(
+            titles(&answer[0]["children"][0]["children"]),
+            vec!["leaf a"]
+        );
+    }
+
+    #[test]
+    fn c1_a_bad_query_answers_a_400_with_the_position() {
+        let v = garden();
+        let answers: Vec<String> = ["tag:", "(tag:a", "tag:a AND", "foo:bar", ""]
+            .iter()
+            .map(|q| get(&v, q, false, false).to_string())
+            .collect();
+        assert_eq!(
+            answers,
+            vec![
+                r#"{"code":400,"error":"query error at position 1: expected value for tag but reached end of input"}"#,
+                r#"{"code":400,"error":"query error at position 3: expected ')' but reached end of input"}"#,
+                r#"{"code":400,"error":"query error at position 3: unexpected end of input"}"#,
+                r#"{"code":400,"error":"query error at position 0: unexpected token \"ident\""}"#,
+                r#"{"code":400,"error":"query error at position 0: empty query"}"#,
+            ]
+        );
+    }
+}
