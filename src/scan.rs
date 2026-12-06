@@ -42,12 +42,21 @@ impl ScannedFile {
 
 /// The files of `source` whose content `prefilter` matches, in `list_files` order.
 pub fn scan(source: &VaultSource, prefilter: &Regex) -> Vec<ScannedFile> {
+    scan_where(source, |content| prefilter.is_match(content))
+}
+
+/// Every file of `source`, in `list_files` order: for a caller that wants each one.
+pub fn scan_every(source: &VaultSource) -> Vec<ScannedFile> {
+    scan_where(source, |_| true)
+}
+
+fn scan_where(source: &VaultSource, keep: impl Fn(&str) -> bool + Sync) -> Vec<ScannedFile> {
     source
         .list_files()
         .into_par_iter()
         .filter_map(|file| {
             let content = source.read_string(&file)?;
-            if !prefilter.is_match(&content) {
+            if !keep(&content) {
                 return None;
             }
             let lines = split_lines_lossy(content.as_bytes());
@@ -93,6 +102,12 @@ mod tests {
         ));
         assert_eq!(files(&scan(&source, &word("old"))), vec!["b.md"]);
         assert_eq!(files(&scan(&source, &word("new"))), vec!["a.md"]);
+    }
+
+    #[test]
+    fn scanning_every_file_keeps_those_with_no_match_too() {
+        let v = TempVault::new(&[("b.md", "x\n"), ("a.md", "y\n")]);
+        assert_eq!(files(&scan_every(&v.config.source)), vec!["a.md", "b.md"]);
     }
 
     #[test]

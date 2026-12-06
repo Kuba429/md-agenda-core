@@ -11,8 +11,8 @@ use regex::Regex;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
+use crate::scan::scan;
 
 static BULLET_LINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\[\[id:([^\]]+)\]\]").unwrap());
 
@@ -31,19 +31,17 @@ pub fn search_text(config: &AgendaConfig, needle: &str) -> Vec<TextMatch> {
         return Vec::new();
     }
 
+    let needle_re = Regex::new(&regex::escape(needle)).unwrap();
     let mut matches = Vec::new();
-    for filename in config.source.list_files() {
-        let Some(lines) = config.source.read_lines(&filename) else {
-            continue;
-        };
-        let code = code_lines(&lines);
-        for (i, line) in lines.iter().enumerate() {
-            if code[i] || !line.contains(needle) {
+    for scanned in scan(&config.source, &needle_re) {
+        let code = scanned.code_mask();
+        for i in scanned.matching_lines(&needle_re) {
+            if code[i] {
                 continue;
             }
             matches.push(TextMatch {
-                address: format!("{}:{}", filename, i + 1),
-                text: line.clone(),
+                address: format!("{}:{}", scanned.file, i + 1),
+                text: scanned.lines[i].clone(),
             });
         }
     }
@@ -61,15 +59,13 @@ pub fn search_bullet_links(
     if uids.is_empty() {
         return found;
     }
-    for filename in config.source.list_files() {
-        let Some(lines) = config.source.read_lines(&filename) else {
-            continue;
-        };
-        let code = code_lines(&lines);
-        for (i, line) in lines.iter().enumerate() {
+    for scanned in scan(&config.source, &BULLET_LINK_RE) {
+        let code = scanned.code_mask();
+        for i in scanned.matching_lines(&BULLET_LINK_RE) {
             if code[i] {
                 continue;
             }
+            let line = &scanned.lines[i];
             let mut seen = HashSet::new();
             for captures in BULLET_LINK_RE.captures_iter(line) {
                 let uid = &captures[1];
@@ -77,7 +73,7 @@ pub fn search_bullet_links(
                     continue;
                 }
                 found.entry(uid.to_string()).or_default().push(TextMatch {
-                    address: format!("{}:{}", filename, i + 1),
+                    address: format!("{}:{}", scanned.file, i + 1),
                     text: line.clone(),
                 });
             }
