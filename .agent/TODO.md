@@ -23,13 +23,11 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 ## Planned
 
-**Architecture review 2026-12-05** (`reports/architecture-review-2026-12-05.html`): four strong
-deepening candidates, each a self-contained plan in `core/docs/` (read it whole before starting;
-delete it when it ships). Order: 1 → 2 → 3 → 4 (each leans on the one before; 3 may go before 2).
-They subsume review items #19, #26 (plan 2), #21, #3, #18 (plan 3), #20, #11 (plan 4) below.
+**Architecture review 2026-12-05** (`reports/architecture-review-2026-12-05.html`): all four strong
+deepening candidates shipped (2026-12-05 `VaultSource` effects; 2026-12-06 `OutlinedFile`, vault
+scan, `Query`) — LOG has the rules and the benchmarks. Left from what they touched: *Split
+`task.rs`* (#26) below, which `OutlinedFile` prepares.
 
-- **Core refactors 2026-12-06** (plans A outlined-file edit → B vault scan → C query pipeline, a checkpoint with a usable app after each): `docs/handoff-2026-12-06-core-refactors.md` — run with `/handoff run`. #NEXT
-- TODO The query module owns the whole read pipeline — `docs/plan-query-pipeline.md` @effort(medium) @priority(B)
 
 - TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
     - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
@@ -141,13 +139,6 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       `grep = "0.3.2"` crate.
     - **Keep `TaskRepository`** — LOG (Deep modules) keeps it for a non-Markdown backend; mark it
       `#[allow(dead_code)]` with a pointer to that line.
-- TODO The grep pattern and its line check are chosen in two modules; patterns are unescaped @effort(low) @priority(C)
-    - `query.rs:641` `strategy_regex` vs `grep.rs:117` `line_check_for` — grep.rs's own comment
-      calls them "two halves of one answer". (Escaping and the tag pattern were fixed by the
-      state-keyword ship, 9c5d469d.) 89abb78 had to change the `rg` pattern and `line::lead_word`
-      in step: a reader that forgets one half lists different tasks on disk and in an overlay.
-    - `grep::grep_pattern(strategy, states)` beside the line check. Also breaks the `query` ↔
-      `repository` import cycle with *one `Query` type* (B).
 - TODO Query error positions are token indices, not characters @effort(low) @priority(C)
     - `query.rs:251…370`: `state:TODO OR` says "position 3". Tokens carry their char start; fold
       `is_known_prefix`/`prefix_token` and the duplicated `-prefix:` branches.
@@ -175,32 +166,6 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
 
 #### B · medium effort and up
 
-- TODO One outline per file, built once — the task tree and the bullet tree @effort(high) @priority(B)
-    - Every task re-scans its file: `compute_parent` walks back with `code_lines(whole file)`,
-      bodies scan fences twice more, `resolve_task_tree` re-reads the file **from disk per node**,
-      `tasks_resolve_trees` builds a tree for every match then drops the non-roots. One file:
-      500 tasks 64 ms → 4,000 tasks 874 ms (`--include-body` 3.2 s); `--include-children` 718 ms vs
-      `get` 167 ms (ten default web views send it). The bullet side scans fences 8× per resolve
-      (`bullet.rs`), `bullet_search.rs` has its own stack walk, `trail_of` is O(depth²·n).
-    - `outline.rs`: one forward pass with an ancestor stack → fence mask, indent, parent, siblings,
-      subtree end, own text, body, uid; `nodes/children/parent/path/walk/trail/own_text/body`.
-      Tasks and bullets read it; a per-call `HashMap<file, Outline>`; `TaskFileRef` becomes the
-      write wrapper; `TrailStep`/`without_id` move in.
-    - Done in batch A (2026-10-30): the rules (C9, `outline.rs`), the quick win (matches under a
-      match skipped; `OutlinedFile`/`OutlinedFiles` read each file once per answer; the listing
-      builds one outline per file) — numbers in LOG. Left: single questions (`task_at`,
-      `child_indent`, `subtask_insert_index`, `task_get_direct_children`, `bullet.rs`) still
-      call `Outline::of` themselves, `TaskFileRef` and `OutlinedFile` are two file wrappers, and
-      `search-bullets`/`backlinks` keep their own per-file loops.
-- TODO One `Query` type owns `get`'s pipeline @effort(medium) @priority(B)
-    - Parse → analyse → load → context → filter is wired by hand in `cli.rs:667` and `:508`, and
-      five more times in `integration_tests.rs` (some skip `QueryContext`, so `parent:` differs
-      there). `filter_tasks_in` clones every survivor; `title:` lowercases per task; `file:` and
-      `parent:` always load the whole vault (`parent:` 255 ms vs 167 for plain `get`; the web's
-      per-file view 132 ms vs 15 ms when only that file is read).
-    - `Query::prepare(config, input)` → `strategy()`, `retain(&mut Vec<Task>)`, matchers compiled
-      once; one `tasks_query` used by `get`, `children` and the tests; `GrepStrategy::Files` for
-      `file:`/`parent:` (narrowing must never under-return; `Not(file:)` stays `All`).
 - TODO `path:line` is parsed apart below `TaskAddress`; a `:` in a filename breaks everything @effort(medium) @priority(B)
     - `task_filename_get`/`task_line_get` (`task.rs:516`) split on the **first** `:` — a file
       named `2026-10-17 10:00.md` gives `get` `[]` and `task` `null`. `repository.rs:67` formats an
