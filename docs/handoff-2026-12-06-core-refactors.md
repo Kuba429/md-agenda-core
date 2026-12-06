@@ -27,7 +27,7 @@ Ticked by the orchestrator with the commit range.
 - [x] **Checkpoint A** — review, fixes, full suites, merge into `vibe`, push (a1e8f8c7 fix; core 635, web unit 1137, e2e 406)
 - [x] B1 Contract: new scenarios (`.txt`, gitignored folder, symlink) + benchmark before (1b3ef39b; benchmark before = *Baseline*)
 - [x] B2 `scan.rs`; `grep.rs` and `bullet_search.rs` read through it; `rg` gone (1e27afa0..818da267; get 179→145 ms, search-bullets 63→41)
-- [ ] B3 `search.rs`, `index.rs`, `links.rs` read through it; benchmark after; docs
+- [x] B3 `search.rs`, `index.rs`, `links.rs` read through it; benchmark after; docs (4fdaa9ac..23193299)
 - [ ] **Checkpoint B** — review, fixes, full suites, merge into `vibe`, push
 - [ ] C1 Contract: the `get` cases the plan lists
 - [ ] C2 `Query::prepare` / `tasks`; strategy pattern and line check as one type; the cycle broken
@@ -281,6 +281,7 @@ After Checkpoint C (already merged and pushed):
 - A3: core 634 passed; *Done when* greps clean. Accepted: the 12 helpers stay as one-line wrappers over `TempVault` (hundreds of call sites use their return type); `write_whole` stays a separate path (whole-file writes, files.rs); `bullet::walk_path` deleted (test-only).
 - Checkpoint A: one review nit fixed inline (`replace_line` rebuilds the outline, a1e8f8c7). Plan A deleted; D1 plus A1's childless-indent finding are under *Waiting on you* (web TODO). The user (2026-12-06): push all remotes at each checkpoint and at the end.
 - B1: 3 ignored `b2_…` tests in `mod scan_contract` (gitignore case needs `.git/HEAD`); D3 grep: no client relies on the old set. Decided: a file under a symlinked folder takes the name `list_files` gives it (first walked, `link/x.md`), the one name search and the drawer already use — `get`'s id for such a file changes from `real/x.md`; rare, told to the user at the end.
+- B3: core 645 passed; every command at or under *Baseline* (backlinks 346→350, noise). Accepted: `scan_every(source)` for whole-vault walkers; `wearers_in`/`first_wearer`/`taken_ids` keep their early-exit parallel walk over `list_files`. Stale TODO items (rg in-process, rg prefilter vs file list, search.rs two loops) removed at Checkpoint B.
 
 ## Edge cases found
 
