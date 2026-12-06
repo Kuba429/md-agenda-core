@@ -1,16 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::error::Error;
-use std::process::Command;
 
 use rayon::prelude::*;
 use regex::Regex;
 
-use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
-use crate::fs_utils::split_lines_lossy;
 use crate::line::{lead_word, tags};
 use crate::query::{GrepStrategy, strategy_regex};
-use crate::source::VaultSource;
+use crate::scan::scan;
 
 pub const TASK_STATES: &[&str] = &[
     "TODO",
@@ -99,10 +96,10 @@ pub fn pattern_get_property(property: &str) -> String {
     }
 }
 
-/// What a matched line must satisfy, beyond the rg pattern itself, to be kept.
+/// What a matched line must satisfy, beyond the pattern itself, to be kept.
 /// Callers describe the intention; `grep_task_lines` owns the mechanics.
 enum LineCheck {
-    /// The rg pattern alone is exact — keep every match.
+    /// The pattern alone is exact — keep every match.
     PatternOnly,
     /// Keep only lines carrying a state (i.e. actual task lines).
     /// Used when the pattern can also match non-task lines (properties, unions).
@@ -141,17 +138,11 @@ fn line_has_any_state(states: &[String], line: &str) -> bool {
     lead_word(line).is_some_and(|word| states.iter().any(|state| state == word.name))
 }
 
-fn line_check_passes(check: &LineCheck, line: Option<&str>, states: &[String]) -> bool {
+fn line_check_passes(check: &LineCheck, line: &str, states: &[String]) -> bool {
     match check {
         LineCheck::PatternOnly => true,
-        LineCheck::TaskLine => match line {
-            // If the file can't be re-read, trust the original rg match.
-            None => true,
-            Some(line) => line_has_any_state(states, line),
-        },
+        LineCheck::TaskLine => line_has_any_state(states, line),
         LineCheck::TaggedTaskLine { tags } => {
-            let Some(line) = line else { return false };
-
             let has_tag = line_tag_names(line)
                 .iter()
                 .any(|name| tags.iter().any(|tag| tag == name));
@@ -161,138 +152,37 @@ fn line_check_passes(check: &LineCheck, line: Option<&str>, states: &[String]) -
     }
 }
 
-/// Parses rg's `file:line:content` output into per-file `(line_nr, content)` lists.
-fn group_matches_by_file(rg_stdout: &str) -> HashMap<String, Vec<(usize, String)>> {
-    let mut by_file: HashMap<String, Vec<(usize, String)>> = HashMap::new();
-
-    for line in rg_stdout.lines() {
-        let mut parts = line.splitn(3, ':');
-        let (Some(filename), Some(line_nr_str)) = (parts.next(), parts.next()) else {
-            continue;
-        };
-        let Ok(line_nr) = line_nr_str.parse::<usize>() else {
-            continue;
-        };
-        let filename = filename.strip_prefix("./").unwrap_or(filename);
-        let content = parts.next().unwrap_or("").to_string();
-        by_file
-            .entry(filename.to_string())
-            .or_default()
-            .push((line_nr, content));
-    }
-
-    by_file
-}
-
-/// The candidate matches, before any filtering: `rg` over the vault, or the
-/// same pattern run over content that was handed in.
-///
-/// The in-memory side is one scan for every caller rather than a per-strategy
-/// reimplementation, and that is safe for a documented reason: `GrepStrategy` is
-/// only a *superset prefilter* (see `query.rs`) — correctness lives in
-/// `filter_tasks`, which is pure and already runs
-/// on whatever this returns. A prefilter that returns too much is slow; one that
-/// returns too little is wrong, and matching the pattern per line cannot.
-///
-/// Under an overlay, `rg` still reads the directory, but what it found in an
-/// overlaid file is the disk's stale copy: those are dropped, and the overlaid
-/// files are scanned in memory instead.
-fn candidate_matches(
-    config: &AgendaConfig,
-    pattern: &str,
-) -> Result<HashMap<String, Vec<(usize, String)>>, Box<dyn Error>> {
-    if let VaultSource::Memory(files) = &config.source {
-        let regex = Regex::new(pattern)?;
-        let mut by_file = HashMap::new();
-        for (filename, content) in files {
-            add_matches(&mut by_file, filename, content, &regex);
-        }
-        return Ok(by_file);
-    }
-
-    let output = Command::new("rg")
-        .args(["-H", "-n", "--multiline", pattern, "."])
-        .current_dir(config.vault_dir_string())
-        .output()?;
-    let mut by_file = group_matches_by_file(&String::from_utf8_lossy(&output.stdout));
-
-    let overlaid = config.source.overlaid_files();
-    if overlaid.is_empty() {
-        return Ok(by_file);
-    }
-    by_file.retain(|filename, _| !config.source.is_overlaid(filename));
-    let regex = Regex::new(pattern)?;
-    for filename in &overlaid {
-        if let Some(content) = config.source.read_string(filename) {
-            add_matches(&mut by_file, filename, &content, &regex);
-        }
-    }
-    Ok(by_file)
-}
-
-fn add_matches(
-    by_file: &mut HashMap<String, Vec<(usize, String)>>,
-    filename: &str,
-    content: &str,
-    regex: &Regex,
-) {
-    let matches: Vec<(usize, String)> = split_lines_lossy(content.as_bytes())
-        .into_iter()
-        .enumerate()
-        .filter(|(_, line)| regex.is_match(line))
-        .map(|(index, line)| (index + 1, line))
-        .collect();
-    if !matches.is_empty() {
-        by_file.insert(filename.to_string(), matches);
-    }
-}
-
 /// The task lines a pattern finds, as addresses.
 ///
-/// Collects the candidate matches from the source, drops the ones inside a
-/// fenced code block (a snippet showing a task, not a task), and applies the
-/// line check.
+/// The scan reads each file once and keeps those the pattern matches; here the
+/// matching lines inside a fenced code block are dropped (a snippet showing a
+/// task, not a task) and the line check applied.
+///
+/// The pattern is only a *superset prefilter* (see `query.rs`): correctness
+/// lives in `filter_tasks`, which is pure and runs on whatever this returns. A
+/// prefilter that returns too much is slow; one that returns too little is wrong.
 fn grep_task_lines(
     config: &AgendaConfig,
     pattern: &str,
     check: &LineCheck,
 ) -> Result<Vec<TaskAddress>, Box<dyn Error>> {
-    let matches_by_file: Vec<(String, Vec<(usize, String)>)> =
-        candidate_matches(config, pattern)?.into_iter().collect();
-
-    let kept_per_file: Vec<Vec<TaskAddress>> = matches_by_file
+    let regex = Regex::new(pattern)?;
+    let mut kept: Vec<TaskAddress> = scan(&config.source, &regex)
         .par_iter()
-        .map(|(filename, matches)| {
-            let file_content = config.source.read_string(filename);
-            let lines: Vec<&str> = match &file_content {
-                Some(content) => content.lines().collect(),
-                None => Vec::new(),
-            };
-            let code = code_lines(&lines);
-
-            matches
-                .iter()
-                .filter_map(|(line_nr, _)| {
-                    let index = *line_nr - 1;
-                    if code.get(index).copied().unwrap_or(false) {
-                        return None;
-                    }
-
-                    let line = lines.get(index).copied();
-                    if !line_check_passes(check, line, &config.states) {
-                        return None;
-                    }
-
-                    Some(TaskAddress {
-                        file: filename.clone(),
-                        line: *line_nr,
-                    })
+        .flat_map_iter(|scanned| {
+            let code = scanned.code_mask();
+            scanned
+                .matching_lines(&regex)
+                .into_iter()
+                .filter(|&index| !code[index])
+                .filter(|&index| line_check_passes(check, &scanned.lines[index], &config.states))
+                .map(|index| TaskAddress {
+                    file: scanned.file.clone(),
+                    line: index + 1,
                 })
-                .collect()
+                .collect::<Vec<_>>()
         })
         .collect();
-
-    let mut kept: Vec<TaskAddress> = kept_per_file.into_iter().flatten().collect();
     kept.sort();
     Ok(kept)
 }

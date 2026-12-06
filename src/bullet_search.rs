@@ -9,17 +9,16 @@
 //! A bullet's text is what `bullet` answers as its text — its line and the lines
 //! up to its first child — and its path and trail are `outline.rs`'s.
 
-use std::collections::HashSet;
-use std::process::Command;
 use std::sync::Arc;
 
 use rayon::prelude::*;
+use regex::Regex;
 use serde::Serialize;
 
 use crate::config::AgendaConfig;
 use crate::line;
 use crate::outline::Outline;
-use crate::source::VaultSource;
+use crate::scan::{ScannedFile, scan};
 use crate::task::{Task, has_state};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -93,8 +92,8 @@ pub fn search_bullets(
     let files = candidate_files(config, &words)?;
 
     let mut ranked: Vec<Found> = files
-        .par_iter()
-        .map(|file| search_file(config, file, &needles, &phrase))
+        .into_par_iter()
+        .map(|scanned| search_file(scanned, &needles, &phrase))
         .collect::<Vec<_>>()
         .into_iter()
         .flatten()
@@ -147,47 +146,17 @@ fn push_word(words: &mut Vec<String>, current: &mut String) {
 }
 
 /// The files worth opening: those holding the longest word, the most selective
-/// one a prefilter can ask for alone. Only the vault's markdown files, sorted —
+/// one a prefilter can ask for alone, read once by the scan, in vault order —
 /// the order a match's rank falls back on.
-fn candidate_files(config: &AgendaConfig, words: &[String]) -> Result<Vec<String>, String> {
+fn candidate_files(config: &AgendaConfig, words: &[String]) -> Result<Vec<ScannedFile>, String> {
     let longest = words
         .iter()
         .max_by_key(|word| word.chars().count())
-        .cloned()
+        .map(String::as_str)
         .unwrap_or_default();
-    let markdown: Vec<String> = config.source.list_files();
-    let needle = longest.to_lowercase();
-    let holds_needle = |file: &String| {
-        config
-            .source
-            .read_string(file)
-            .is_some_and(|content| content.to_lowercase().contains(&needle))
-    };
-
-    if let VaultSource::Memory(_) = &config.source {
-        return Ok(markdown.into_iter().filter(holds_needle).collect());
-    }
-
-    // An overlaid file's disk copy is stale, so it is never asked of `rg`.
-    let output = Command::new("rg")
-        .args(["-i", "-F", "-l", "--", &longest, "."])
-        .current_dir(&config.vault_dir)
-        .output()
-        .map_err(|e| format!("Cannot run rg: {}", e))?;
-    let found: HashSet<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| line.strip_prefix("./").unwrap_or(line).to_string())
-        .collect();
-    Ok(markdown
-        .into_iter()
-        .filter(|file| {
-            if config.source.is_overlaid(file) {
-                holds_needle(file)
-            } else {
-                found.contains(file)
-            }
-        })
-        .collect())
+    let needle = Regex::new(&format!("(?i){}", regex::escape(longest)))
+        .map_err(|e| format!("Cannot search for {}: {}", longest, e))?;
+    Ok(scan(&config.source, &needle))
 }
 
 /// A bullet with its text, or a line outside any bullet's text.
@@ -241,12 +210,10 @@ fn bullet_unit(lines: &[String], outline: &Outline, index: usize) -> Unit {
 /// One pass over the file's outline: a bullet with its text is one unit, any
 /// other line outside code is a unit of its own. A unit's place — path and
 /// trail — is worked out only when it matched.
-fn search_file(config: &AgendaConfig, file: &str, needles: &[String], phrase: &str) -> Vec<Found> {
-    let Some(lines) = config.source.read_lines(file) else {
-        return Vec::new();
-    };
-    let outline = Arc::new(Outline::of(&lines));
-    let lines = Arc::new(lines);
+fn search_file(scanned: ScannedFile, needles: &[String], phrase: &str) -> Vec<Found> {
+    let file = scanned.file.as_str();
+    let outline = Arc::new(scanned.outline());
+    let lines = Arc::new(scanned.lines);
     let mut found = Vec::new();
     let mut read_until = 0;
 

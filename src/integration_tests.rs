@@ -6484,14 +6484,12 @@ mod scan_contract {
     }
 
     #[test]
-    #[ignore = "b2: the scan lists only .md files"]
     fn b2_a_task_in_a_txt_file_is_not_listed() {
         let v = TempVault::new(&[("a.md", "- TODO in md\n"), ("n.txt", "- TODO in txt\n")]);
         assert_eq!(ids(&v.config), vec!["a.md:1"]);
     }
 
     #[test]
-    #[ignore = "b2: the scan does not read .gitignore"]
     fn b2_a_task_in_a_gitignored_folder_is_listed() {
         let v = TempVault::new(&[
             (".git/HEAD", "ref: refs/heads/main\n"),
@@ -6503,7 +6501,6 @@ mod scan_contract {
     }
 
     #[test]
-    #[ignore = "b2: a symlinked folder is walked once, by the scan"]
     fn b2_a_symlinked_folder_is_walked_once() {
         let v = TempVault::new(&[("real/x.md", "- TODO once\n")]);
         std::os::unix::fs::symlink(v.path().join("real"), v.path().join("link")).unwrap();
