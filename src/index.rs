@@ -12,6 +12,7 @@ use crate::config::AgendaConfig;
 use crate::fs_utils::lines_content;
 use crate::line;
 use crate::outlined_file::OutlinedFile;
+use crate::scan::scan_every;
 use crate::task::has_state;
 
 #[derive(Debug, Default, PartialEq)]
@@ -359,12 +360,10 @@ fn split_address(address: &str) -> Result<(String, usize), String> {
 /// Of two bullets sharing an id, the first in sorted file order keeps it.
 pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
     config.source.accepts_whole_file(".")?;
-    let mut files: Vec<(String, Vec<String>)> = Vec::new();
-    for filename in config.source.list_files() {
-        if let Some(lines) = config.source.read_lines(&filename) {
-            files.push((filename, lines));
-        }
-    }
+    let mut files: Vec<(String, Vec<String>)> = scan_every(&config.source)
+        .into_iter()
+        .map(|scanned| (scanned.file, scanned.lines))
+        .collect();
 
     let mut report = IndexReport::default();
     let mut taken: HashSet<String> = HashSet::new();
