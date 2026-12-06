@@ -284,6 +284,7 @@ After Checkpoint C (already merged and pushed):
 - B3: core 645 passed; every command at or under *Baseline* (backlinks 346→350, noise). Accepted: `scan_every(source)` for whole-vault walkers; `wearers_in`/`first_wearer`/`taken_ids` keep their early-exit parallel walk over `list_files`. Stale TODO items (rg in-process, rg prefilter vs file list, search.rs two loops) removed at Checkpoint B.
 - Checkpoint B review: two nits fixed inline (stale `b2_` comment; `search_text` panicked on a regex over the size limit — test first). Accepted: `scan_every` collects every file's lines before work (memory peak, not speed; bench is at or under *Baseline*) — revisit only if a vault's size makes it matter.
 - C1: 8 `c1_` tests in `mod query_contract` (core 654). The context-free path (`filter_tasks`/`parse_and_filter`/`evaluate`) answers `parent:` with nothing (and `-parent:` with everything); per D6 the CLI's answer is right — C2/C3 make every path go through `Query` so the context is always there.
+- C2: core 661. Interface: `Query::prepare(&config, text)`, `Query::everything(&config)`, `query.tasks(&Include{children, ancestors, body, sort})`, `query.filter(tasks)`. Moved to C3 (accepted): the file-set strategy / `GrepStrategy::Files` (needs `parent:`'s context first); cli and the 17 test sites. C3 keeps the CLI's answer where `tasks()` errs today (cli swallows to `[]` — keep it, the missing-vault item in `core/.agent/TODO.md` changes that separately).
 
 ## Edge cases found
 
