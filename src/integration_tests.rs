@@ -6461,3 +6461,82 @@ mod writers_contract {
         assert_eq!(v.read("a.md"), "- ```js @id(1)\n  let x;\n  ```\n");
     }
 }
+
+/// The vault scan's file set: which files are the vault, and what a search of
+/// it answers. The `b2_` cases are red until the scan replaces `rg`.
+#[cfg(test)]
+mod scan_contract {
+    use crate::bullet_search::search_bullets;
+    use crate::config::AgendaConfig;
+    use crate::grep::tasks_grep;
+    use crate::query::GrepStrategy;
+    use crate::test_support::TempVault;
+    use std::collections::BTreeMap;
+
+    fn ids(config: &AgendaConfig) -> Vec<String> {
+        tasks_grep(config, &GrepStrategy::All)
+            .unwrap()
+            .iter()
+            .map(|address| address.id())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "b2: the scan lists only .md files"]
+    fn b2_a_task_in_a_txt_file_is_not_listed() {
+        let v = TempVault::new(&[("a.md", "- TODO in md\n"), ("n.txt", "- TODO in txt\n")]);
+        assert_eq!(ids(&v.config), vec!["a.md:1"]);
+    }
+
+    #[test]
+    #[ignore = "b2: the scan does not read .gitignore"]
+    fn b2_a_task_in_a_gitignored_folder_is_listed() {
+        let v = TempVault::new(&[
+            (".git/HEAD", "ref: refs/heads/main\n"),
+            (".gitignore", "hidden/\n"),
+            ("a.md", "- TODO kept\n"),
+            ("hidden/b.md", "- TODO in an ignored folder\n"),
+        ]);
+        assert_eq!(ids(&v.config), vec!["a.md:1", "hidden/b.md:1"]);
+    }
+
+    #[test]
+    #[ignore = "b2: a symlinked folder is walked once, by the scan"]
+    fn b2_a_symlinked_folder_is_walked_once() {
+        let v = TempVault::new(&[("real/x.md", "- TODO once\n")]);
+        std::os::unix::fs::symlink(v.path().join("real"), v.path().join("link")).unwrap();
+        assert_eq!(ids(&v.config), vec!["link/x.md:1"]);
+    }
+
+    #[test]
+    fn memory_lists_every_file_it_was_handed_non_md_included() {
+        let files: BTreeMap<String, String> = [
+            ("a.md".to_string(), "- TODO in md\n".to_string()),
+            ("n.txt".to_string(), "- TODO in txt\n".to_string()),
+        ]
+        .into();
+        let config = AgendaConfig::from_content(files);
+        assert_eq!(ids(&config), vec!["a.md:1", "n.txt:1"]);
+        let found = search_bullets(&config, "in txt", 50).unwrap();
+        assert_eq!(found.matches.len(), 1);
+        assert_eq!(found.matches[0].address, "n.txt:1");
+    }
+
+    #[test]
+    fn search_bullets_ties_fall_back_to_vault_order_across_files() {
+        let v = TempVault::new(&[
+            ("b.md", "- the zebra herd\n"),
+            ("a.md", "- the zebra herd\n- another zebra herd\n"),
+            ("sub/c.md", "- the zebra herd\n"),
+            ("a0.md", "- stray zebra and herd apart\n"),
+        ]);
+        let found = search_bullets(&v.config, "zebra herd", 50).unwrap();
+        let addresses: Vec<&str> = found.matches.iter().map(|m| m.address.as_str()).collect();
+        assert_eq!(
+            addresses,
+            vec!["a.md:1", "a.md:2", "b.md:1", "sub/c.md:1", "a0.md:1"]
+        );
+    }
+}
