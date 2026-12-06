@@ -28,7 +28,7 @@ Ticked by the orchestrator with the commit range.
 - [x] B1 Contract: new scenarios (`.txt`, gitignored folder, symlink) + benchmark before (1b3ef39b; benchmark before = *Baseline*)
 - [x] B2 `scan.rs`; `grep.rs` and `bullet_search.rs` read through it; `rg` gone (1e27afa0..818da267; get 179→145 ms, search-bullets 63→41)
 - [x] B3 `search.rs`, `index.rs`, `links.rs` read through it; benchmark after; docs (4fdaa9ac..23193299)
-- [ ] **Checkpoint B** — review, fixes, full suites, merge into `vibe`, push
+- [x] **Checkpoint B** — review, fixes, full suites, merge into `vibe`, push (8bab54a7 fix; core 646, web unit 1137, e2e 406)
 - [ ] C1 Contract: the `get` cases the plan lists
 - [ ] C2 `Query::prepare` / `tasks`; strategy pattern and line check as one type; the cycle broken
 - [ ] C3 cli and the 17 test sites call `Query`; `Files` strategy; sort after filter; benchmark; docs

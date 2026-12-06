@@ -5,7 +5,7 @@ Candidate #4 of the architecture review of 2026-12-05
 type owns `get`'s pipeline* (walkthrough #20) plus *The grep pattern and its line check are
 chosen in two modules* (#11). **Delete this file when it ships.**
 
-**Do after** `plan-vault-scan.md` (the query then asks the scan, not `rg`). Line numbers from
+The vault scan (`src/scan.rs`) shipped 2026-12-06: the query asks the scan. Line numbers from
 2026-12-05; re-locate by name.
 
 ## Why

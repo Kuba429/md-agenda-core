@@ -29,7 +29,6 @@ delete it when it ships). Order: 1 → 2 → 3 → 4 (each leans on the one befo
 They subsume review items #19, #26 (plan 2), #21, #3, #18 (plan 3), #20, #11 (plan 4) below.
 
 - **Core refactors 2026-12-06** (plans A outlined-file edit → B vault scan → C query pipeline, a checkpoint with a usable app after each): `docs/handoff-2026-12-06-core-refactors.md` — run with `/handoff run`. #NEXT
-- TODO One vault scan, in process, no `rg` — `docs/plan-vault-scan.md` @effort(medium) @priority(B)
 - TODO The query module owns the whole read pipeline — `docs/plan-query-pipeline.md` @effort(medium) @priority(B)
 
 - TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
@@ -98,19 +97,12 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
 - TODO A missing vault, or a failing grep, answers an empty agenda ✓ @effort(low) @priority(A)
     - `AGENDA_VAULT_DIR=/nonexistent get` answers `[]`, exit 0. `config.rs:85` never checks the
       vault exists; `cli.rs:688` retries through the same grep and `unwrap_or_default()`s;
-      `grep.rs:198` ignores `rg`'s exit status (2 = error, partial output), and a missing `rg` is
-      `[]` too. LOG: "a config that cannot be read is an error, not a silent fallback".
-    - Refuse a `Dir` vault that is not a directory; `rg` exit 2 / spawn failure → `Err` with
-      stderr; drop the fallback; answer `{"code":500,…}`. **API:** `get` answers an object on
+      LOG: "a config that cannot be read is an error, not a silent fallback". (`rg` is gone since
+      2026-12-06; the scan reads through the source.)
+    - Refuse a `Dir` vault that is not a directory; a read failure → `Err`; drop the fallback;
+      answer `{"code":500,…}`. **API:** `get` answers an object on
       failure — both clients must accept it (web reads `code`; check nvim's `Fetch.api`, which
       already does).
-- TODO The `rg` prefilter and the file list disagree on what the vault is @effort(low) @priority(A)
-    - `grep.rs:198` and `bullet_search.rs:178` run `rg … .`: it honours `.gitignore`/`.ignore`/
-      `.rgignore` and `RIPGREP_CONFIG_PATH`, and searches non-`.md` files. `source.rs:294`
-      lists every `.md` not under a dot-dir. A note in a gitignored folder vanishes from `get`
-      and `search-bullets` while `files`, `links`, `index` see it; a `#TODO` bullet in
-      `stray.txt` is listed as a task. LOG: a prefilter "must never under-return".
-    - Short term `--no-ignore --no-config -g '*.md'`; for good, see *search in-process* (B).
 - TODO `links`, `backlinks --path`, `file-references`, `file-move`/`dir-move` are quadratic @effort(low) @priority(A)
     - `links.rs:114` `Lookup::exists` and `:563` `resolve_wikilink` scan the whole file list per
       link (up to four scans per wikilink); `file_move.rs:189,196` resolves each link twice.
@@ -180,9 +172,6 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
 - TODO `code_lines` is quadratic on unclosed fences @effort(low) @priority(D)
     - `code_block.rs:24` scans to EOF from every opening fence nobody closes. Remember "nothing
       closes this marker after i". Pathological files only.
-- TODO `search.rs`'s two scan loops @effort(low) @priority(D)
-    - `search_text`/`search_bullet_links` share list → read → `code_lines` → prose lines; one
-      `prose_lines()`; `TextMatch` carries a `TaskAddress` so `links.rs` stops prefix-matching.
 
 #### B · medium effort and up
 
@@ -212,13 +201,6 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
     - `Query::prepare(config, input)` → `strategy()`, `retain(&mut Vec<Task>)`, matchers compiled
       once; one `tasks_query` used by `get`, `children` and the tests; `GrepStrategy::Files` for
       `file:`/`parent:` (narrowing must never under-return; `Not(file:)` stays `All`).
-- TODO Search in-process instead of spawning `rg`; read each file once @effort(medium) @priority(B)
-    - Three source paths in `grep.rs:185` (memory regex, `rg`, `rg` minus overlay plus memory),
-      then every hit file read again by `read_string` and again by `repository::parse`.
-    - rayon over `list_files()`, `read_lines` once, a whole-content `is_match` to skip a file,
-      the outline built from the same lines. One way in for all sources (retires LOG's "anything
-      that shells out must handle the overlay"), no `rg` on PATH, the `.md` boundary kept. The
-      in-memory path already answers in 19 ms vs `rg`'s 14 — measure on 2,000 files first.
 - TODO `path:line` is parsed apart below `TaskAddress`; a `:` in a filename breaks everything @effort(medium) @priority(B)
     - `task_filename_get`/`task_line_get` (`task.rs:516`) split on the **first** `:` — a file
       named `2026-10-17 10:00.md` gives `get` `[]` and `task` `null`. `repository.rs:67` formats an
