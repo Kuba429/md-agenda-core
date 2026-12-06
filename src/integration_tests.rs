@@ -6538,7 +6538,7 @@ mod scan_contract {
 }
 
 /// What `get` answers for a query, pinned before the query module owns the read pipeline
-/// (plan-query-pipeline, C1).
+/// (the `Query` contract, 2026-12-06).
 #[cfg(test)]
 mod query_contract {
     use crate::cli::handle_get_filtered_tasks;
@@ -6769,7 +6769,7 @@ mod query_contract {
     }
 }
 
-/// `Query` answers what `get` answers, for every shape the contract pinned (plan-query-pipeline, C2).
+/// `Query` answers what `get` answers, for every shape the contract pinned (the `Query` contract, 2026-12-06).
 #[cfg(test)]
 mod query_type {
     use crate::cli::handle_get_filtered_tasks;
