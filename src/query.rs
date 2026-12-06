@@ -132,11 +132,11 @@ fn tokenize_word(word: &str) -> Result<Vec<Token>, QueryError> {
         }
     }
 
-    if let Some(prefix) = word.strip_suffix(':') {
-        if is_known_prefix(prefix) {
-            result.push(prefix_token(prefix));
-            return Ok(result);
-        }
+    if let Some(prefix) = word.strip_suffix(':')
+        && is_known_prefix(prefix)
+    {
+        result.push(prefix_token(prefix));
+        return Ok(result);
     }
 
     result.push(Token::Ident(word.to_string()));
@@ -1730,7 +1730,7 @@ mod tests {
             vec![("scheduled", "2024-01-15T10:30")],
         );
         let expr = parse_query("property:scheduled=2024-01-15").unwrap();
-        let result = filter_tasks(&expr, &[task.clone()]);
+        let result = filter_tasks(&expr, std::slice::from_ref(&task));
         assert_eq!(result.len(), 1);
     }
 

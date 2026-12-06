@@ -407,11 +407,10 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
         touched.insert(file_index);
     }
 
-    for file_index in 0..files.len() {
+    for (file_index, (filename, lines)) in files.iter().enumerate() {
         if !touched.contains(&file_index) {
             continue;
         }
-        let (filename, lines) = &files[file_index];
         config.source.write_whole(filename, &lines_content(lines))?;
         report.files += 1;
     }

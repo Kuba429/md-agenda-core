@@ -249,7 +249,7 @@ pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
         raw_lines
             .iter()
             .zip(code)
-            .filter(|(line, is_code)| !(only_prose && **is_code) && !line.trim().is_empty())
+            .filter(|(line, is_code)| !(line.trim().is_empty() || only_prose && **is_code))
             .map(|(line, _)| line::indent(line))
             .min()
     };
