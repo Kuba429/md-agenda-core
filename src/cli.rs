@@ -13,7 +13,7 @@ use crate::files::{
 use crate::index::task_wearing;
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
-use crate::query::{Include, Query, analyze_query, parse_query, strategy_regex};
+use crate::query::{Include, Query};
 use crate::search::search_text;
 use crate::source::VaultSource;
 use crate::task::task_capture;
@@ -607,16 +607,8 @@ fn handle_get_parent_children(
 }
 
 fn handle_query_debug(config: &AgendaConfig, query: &str) -> Value {
-    match parse_query(query) {
-        Ok(expr) => {
-            let strategy = analyze_query(&expr);
-            let regex = strategy_regex(&strategy, &config.states);
-            json!({
-                "ast": expr,
-                "strategy": strategy,
-                "regex": regex,
-            })
-        }
+    match Query::prepare(config, query) {
+        Ok(query) => query.explain(),
         Err(e) => json!({"code": 400, "error": e.to_string()}),
     }
 }

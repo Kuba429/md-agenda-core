@@ -574,6 +574,21 @@ impl<'a> Query<'a> {
         Ok(tasks)
     }
 
+    /// How the query is read, context-free (`parent:` reads every file): the syntax tree,
+    /// the grep strategy and its regex.
+    pub fn explain(&self) -> serde_json::Value {
+        let Some(expr) = &self.expr else {
+            return serde_json::json!({ "ast": null, "strategy": GrepStrategy::All,
+                "regex": strategy_regex(&GrepStrategy::All, &self.config.states) });
+        };
+        let strategy = analyze_query(expr);
+        serde_json::json!({
+            "ast": expr,
+            "regex": strategy_regex(&strategy, &self.config.states),
+            "strategy": strategy,
+        })
+    }
+
     /// The tasks of `tasks` the query matches, for a caller that already holds a set.
     pub fn filter(&self, tasks: Vec<Task>) -> Vec<Task> {
         let Some(expr) = &self.expr else {
