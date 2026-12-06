@@ -31,7 +31,12 @@ pub fn search_text(config: &AgendaConfig, needle: &str) -> Vec<TextMatch> {
         return Vec::new();
     }
 
-    let needle_re = Regex::new(&regex::escape(needle)).unwrap();
+    let Ok(needle_re) = regex::RegexBuilder::new(&regex::escape(needle))
+        .size_limit(1 << 30)
+        .build()
+    else {
+        return Vec::new();
+    };
     let mut matches = Vec::new();
     for scanned in scan(&config.source, &needle_re) {
         let code = scanned.code_mask();

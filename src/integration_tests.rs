@@ -3328,6 +3328,13 @@ mod portals {
     }
 
     #[test]
+    fn a_huge_literal_search_answers_without_panicking() {
+        let config = config();
+        let needle = "x(".repeat(2_000_000);
+        assert!(search_text(&config, &needle).is_empty());
+    }
+
+    #[test]
     fn a_bullet_resolves_by_address_too() {
         let bullet = bullet_by_address(&config(), "sub/b.md:1").unwrap();
         assert_eq!(bullet.text, "![[id:p1]]");
@@ -6463,7 +6470,7 @@ mod writers_contract {
 }
 
 /// The vault scan's file set: which files are the vault, and what a search of
-/// it answers. The `b2_` cases are red until the scan replaces `rg`.
+/// it answers.
 #[cfg(test)]
 mod scan_contract {
     use crate::bullet_search::search_bullets;
