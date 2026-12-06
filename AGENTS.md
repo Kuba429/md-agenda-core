@@ -41,6 +41,8 @@ When add new feature:
    * Run tests first → see fail
    * Write code step by step
    * Stop when tests pass
+   * Before commit: `scripts/check.sh` exits 0 (fmt, clippy `-D warnings`, every test). Format with
+     `cargo fmt`, which reads the edition from `Cargo.toml`
 
 4. Commit
 
