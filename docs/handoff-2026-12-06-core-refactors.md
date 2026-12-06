@@ -282,6 +282,7 @@ After Checkpoint C (already merged and pushed):
 - Checkpoint A: one review nit fixed inline (`replace_line` rebuilds the outline, a1e8f8c7). Plan A deleted; D1 plus A1's childless-indent finding are under *Waiting on you* (web TODO). The user (2026-12-06): push all remotes at each checkpoint and at the end.
 - B1: 3 ignored `b2_…` tests in `mod scan_contract` (gitignore case needs `.git/HEAD`); D3 grep: no client relies on the old set. Decided: a file under a symlinked folder takes the name `list_files` gives it (first walked, `link/x.md`), the one name search and the drawer already use — `get`'s id for such a file changes from `real/x.md`; rare, told to the user at the end.
 - B3: core 645 passed; every command at or under *Baseline* (backlinks 346→350, noise). Accepted: `scan_every(source)` for whole-vault walkers; `wearers_in`/`first_wearer`/`taken_ids` keep their early-exit parallel walk over `list_files`. Stale TODO items (rg in-process, rg prefilter vs file list, search.rs two loops) removed at Checkpoint B.
+- Checkpoint B review: two nits fixed inline (stale `b2_` comment; `search_text` panicked on a regex over the size limit — test first). Accepted: `scan_every` collects every file's lines before work (memory peak, not speed; bench is at or under *Baseline*) — revisit only if a vault's size makes it matter.
 
 ## Edge cases found
 
