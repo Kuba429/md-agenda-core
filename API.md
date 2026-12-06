@@ -649,7 +649,7 @@ and within each, vault order. At most `--limit` (default 50) are answered;
 (default 3 letters, summed over the words) the answer is `"tooShort":true` with no
 matches, and no file is read — so a client can search on every keystroke.
 
-Files are narrowed with `rg -i -F -l` on the longest word, then walked in
+Files are narrowed by the in-process scan (a case-insensitive match of the longest word), then walked in
 parallel. Measured on 2 000 files / 200 000 lines: 20–40 ms for a selective query,
 ~95 ms to walk every file, ~200 ms for a word on every line.
 

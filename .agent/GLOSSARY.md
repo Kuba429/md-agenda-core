@@ -64,9 +64,16 @@ The language `parse_query` accepts — `tag:`, `property:key[=value]`, `state:`,
 
 The plan `analyze_query` derives from a `FilterExpr` to decide *how* to search before any
 in-memory filtering: `All`, `Tag`, `MultiTag`, `IncludeState`, `ExcludeState`, `Property`, or
-`Union` (alternatives OR'd, for a query no single ripgrep pattern expresses). Two phases — cheap
+`Union` (alternatives OR'd, for a query no single regex pattern expresses). Two phases — cheap
 prefilter, then precise `evaluate()` — which is why a query bug hides in the *strategy* layer
 while parsing and filtering each look right. Test end to end.
+
+## Vault scan
+
+`scan.rs` — the one reader of the vault's files: `scan(source, prefilter)` lists `source.list_files()`,
+reads each file once in parallel (rayon) and keeps those the prefilter matches; `scan_every` keeps all.
+A `ScannedFile` holds the lines and gives `matching_lines`, `code_mask` and `outline`. `get`,
+`search-bullets`, `search`, `index`, `links` and `backlinks` read through it; no `rg`.
 
 ## LineCheck
 

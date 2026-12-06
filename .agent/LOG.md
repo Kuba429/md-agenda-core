@@ -107,10 +107,12 @@ holds the mechanical workflow and outranks this file for that.
   source**) — and the answer lists `files` with `before`/`after`. The overlay is shared behind an
   `Arc` because `MarkdownTaskRepository::new(config.clone())` clones the config mid-command; a
   clone that wrote into its own copy would lose the write.
-- **`rg` reads the disk, so under an overlay its hits in an overlaid file are stale.**
-  `grep.rs::candidate_matches` drops them and scans the overlaid files in memory with the same
-  pattern; `bullet_search.rs::candidate_files` asks the overlaid files in memory. Anything new
-  that shells out to read the vault must do the same.
+- **Every walker of the vault reads through `scan.rs`** (2026-12-06), which asks `source.list_files()` and
+  reads each file once, overlay and `Memory` included — so a new reader needs no overlay case of its
+  own. The file set is `list_files`' (`.md`, no dotfiles, a symlinked folder once; `.gitignore` is not
+  honoured). Benchmark, 3,000 files / 15k tasks, release, best of 5, ms, before (`rg`) then after:
+  get 179/146, get tag:x 53/41, get parent:5 139/104, get file+children 130/94, search 41/34,
+  search-bullets 65/40, backlinks 346/350, links 114/104, index 147/133.
 - **A write given `--overlay` without `--no-write` is refused**, not run: it would land the
   overlay's unwritten text on disk with no compare-and-swap. Not in the plan; chosen as the
   safe answer to a case the plan left open.
