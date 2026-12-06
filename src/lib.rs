@@ -16,6 +16,7 @@ pub(crate) mod outline;
 pub(crate) mod outlined_file;
 pub mod query;
 pub mod repository;
+pub(crate) mod scan;
 pub mod search;
 pub mod source;
 pub mod task;
