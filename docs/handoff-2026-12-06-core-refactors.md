@@ -285,6 +285,7 @@ After Checkpoint C (already merged and pushed):
 - Checkpoint B review: two nits fixed inline (stale `b2_` comment; `search_text` panicked on a regex over the size limit — test first). Accepted: `scan_every` collects every file's lines before work (memory peak, not speed; bench is at or under *Baseline*) — revisit only if a vault's size makes it matter.
 - C1: 8 `c1_` tests in `mod query_contract` (core 654). The context-free path (`filter_tasks`/`parse_and_filter`/`evaluate`) answers `parent:` with nothing (and `-parent:` with everything); per D6 the CLI's answer is right — C2/C3 make every path go through `Query` so the context is always there.
 - C2: core 661. Interface: `Query::prepare(&config, text)`, `Query::everything(&config)`, `query.tasks(&Include{children, ancestors, body, sort})`, `query.filter(tasks)`. Moved to C3 (accepted): the file-set strategy / `GrepStrategy::Files` (needs `parent:`'s context first); cli and the 17 test sites. C3 keeps the CLI's answer where `tasks()` errs today (cli swallows to `[]` — keep it, the missing-vault item in `core/.agent/TODO.md` changes that separately).
+- C3: core 665. Accepted: `Query::explain()` for `query-debug`, whose `strategy` field now shows `Files` for `file:` (clients read only `ast`); only the hand-wired helper sites moved to `Query` — strategy/parser unit tests keep calling the parser directly.
 
 ## Edge cases found
 
