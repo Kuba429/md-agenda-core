@@ -29,7 +29,7 @@ Ticked by the orchestrator with the commit range.
 - [x] B2 `scan.rs`; `grep.rs` and `bullet_search.rs` read through it; `rg` gone (1e27afa0..818da267; get 179→145 ms, search-bullets 63→41)
 - [x] B3 `search.rs`, `index.rs`, `links.rs` read through it; benchmark after; docs (4fdaa9ac..23193299)
 - [x] **Checkpoint B** — review, fixes, full suites, merge into `vibe`, push (8bab54a7 fix; core 646, web unit 1137, e2e 406)
-- [ ] C1 Contract: the `get` cases the plan lists
+- [x] C1 Contract: the `get` cases the plan lists (4a3b6a5a)
 - [ ] C2 `Query::prepare` / `tasks`; strategy pattern and line check as one type; the cycle broken
 - [ ] C3 cli and the 17 test sites call `Query`; `Files` strategy; sort after filter; benchmark; docs
 - [ ] **Checkpoint C** — review, fixes, full suites, merge into `vibe`, push
@@ -283,6 +283,7 @@ After Checkpoint C (already merged and pushed):
 - B1: 3 ignored `b2_…` tests in `mod scan_contract` (gitignore case needs `.git/HEAD`); D3 grep: no client relies on the old set. Decided: a file under a symlinked folder takes the name `list_files` gives it (first walked, `link/x.md`), the one name search and the drawer already use — `get`'s id for such a file changes from `real/x.md`; rare, told to the user at the end.
 - B3: core 645 passed; every command at or under *Baseline* (backlinks 346→350, noise). Accepted: `scan_every(source)` for whole-vault walkers; `wearers_in`/`first_wearer`/`taken_ids` keep their early-exit parallel walk over `list_files`. Stale TODO items (rg in-process, rg prefilter vs file list, search.rs two loops) removed at Checkpoint B.
 - Checkpoint B review: two nits fixed inline (stale `b2_` comment; `search_text` panicked on a regex over the size limit — test first). Accepted: `scan_every` collects every file's lines before work (memory peak, not speed; bench is at or under *Baseline*) — revisit only if a vault's size makes it matter.
+- C1: 8 `c1_` tests in `mod query_contract` (core 654). The context-free path (`filter_tasks`/`parse_and_filter`/`evaluate`) answers `parent:` with nothing (and `-parent:` with everything); per D6 the CLI's answer is right — C2/C3 make every path go through `Query` so the context is always there.
 
 ## Edge cases found
 
