@@ -1,9 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::config::AgendaConfig;
-use crate::grep::{pattern_get, pattern_get_include, pattern_get_property, pattern_get_tags};
+use crate::grep::{LineCheck, TaskLines};
 use crate::index::task_wearing;
-use crate::task::{Task, task_filename_get, task_get_direct_children};
+use crate::repository::MarkdownTaskRepository;
+use crate::task::{
+    Task, task_filename_get, task_get_direct_children, tasks_attach_ancestors, tasks_resolve_trees,
+    tasks_sort,
+};
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -465,14 +469,7 @@ pub fn evaluate_in(expr: &FilterExpr, task: &Task, context: &QueryContext) -> bo
         FilterExpr::Property(key, Some(value)) => task
             .properties
             .get(key)
-            .map(|pv| {
-                if value.contains('T') {
-                    pv == value
-                } else {
-                    pv.split('T').next().unwrap_or(pv.as_str()) == value.as_str()
-                }
-            })
-            .unwrap_or(false),
+            .is_some_and(|stored| PropertyValue::matches(stored, value)),
         FilterExpr::Property(key, None) => task.properties.contains_key(key),
         FilterExpr::Title(query) => task.title.to_lowercase().contains(&query.to_lowercase()),
         FilterExpr::State(state) => task.state == *state,
@@ -504,6 +501,80 @@ pub fn filter_tasks_in(expr: &FilterExpr, tasks: &[Task], context: &QueryContext
 pub fn parse_and_filter(query: &str, tasks: &[Task]) -> Result<Vec<Task>, QueryError> {
     let expr = parse_query(query)?;
     Ok(filter_tasks(&expr, tasks))
+}
+
+/// What `Query::tasks` adds around the matches.
+#[derive(Debug, Default, Clone)]
+pub struct Include {
+    /// Each match comes with its subtree.
+    pub children: bool,
+    /// Each match comes under the ancestors above it.
+    pub ancestors: bool,
+    /// Each task carries its body text.
+    pub body: bool,
+    /// Sort criteria; empty means the config's.
+    pub sort: Vec<String>,
+}
+
+/// A query ready to run: parsed, analysed, its context to be resolved against the vault.
+///
+/// The one owner of `get`'s pipeline — strategy (pattern and line check made together), read,
+/// `parent:` context, filter, sort, trees, ancestors — so no caller wires the phases by hand.
+pub struct Query<'a> {
+    config: &'a AgendaConfig,
+    expr: Option<FilterExpr>,
+    strategy: GrepStrategy,
+}
+
+impl<'a> Query<'a> {
+    pub fn prepare(config: &'a AgendaConfig, text: &str) -> Result<Self, QueryError> {
+        let expr = parse_query(text)?;
+        let strategy = analyze_query(&expr);
+        Ok(Query {
+            config,
+            expr: Some(expr),
+            strategy,
+        })
+    }
+
+    /// No filter: every task.
+    pub fn everything(config: &'a AgendaConfig) -> Self {
+        Query {
+            config,
+            expr: None,
+            strategy: GrepStrategy::All,
+        }
+    }
+
+    /// The tasks the query matches, read from the vault.
+    pub fn tasks(&self, include: &Include) -> Result<Vec<Task>, String> {
+        let repo = MarkdownTaskRepository::new(self.config.clone());
+        let tasks = repo
+            .load_tasks_for_query(&self.strategy, include.body)
+            .or_else(|_| repo.load_all_tasks(include.body))?;
+
+        let mut tasks = self.filter(tasks);
+        tasks_sort(self.config, &mut tasks, &include.sort);
+        if include.children {
+            tasks = tasks_resolve_trees(self.config, tasks);
+        }
+        if include.ancestors {
+            tasks = tasks_attach_ancestors(self.config, tasks);
+        }
+        Ok(tasks)
+    }
+
+    /// The tasks of `tasks` the query matches, for a caller that already holds a set.
+    pub fn filter(&self, tasks: Vec<Task>) -> Vec<Task> {
+        let Some(expr) = &self.expr else {
+            return tasks;
+        };
+        let context = QueryContext::resolve(self.config, expr);
+        tasks
+            .into_iter()
+            .filter(|task| evaluate_in(expr, task, &context))
+            .collect()
+    }
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
@@ -638,6 +709,103 @@ fn strategy_priority(s: &GrepStrategy) -> u8 {
     }
 }
 
+/// Matches `#name` for any of `names`, written as a tag: after whitespace or at the start of a
+/// line, before whitespace, closing punctuation or the end (`task::tag_ranges`).
+fn tags_pattern<'a>(names: impl Iterator<Item = &'a String>) -> String {
+    let names: Vec<String> = names.map(|name| regex::escape(name)).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        r"(?m:^|[^\S\n])#(?:{})(?m:$|[^\S\n]|[.,;:!?)\]])",
+        names.join("|")
+    )
+}
+
+/// Matches a bullet whose first word is one of `states`: `* TODO title` (`line::lead_word`).
+fn states_pattern<'a>(states: impl Iterator<Item = &'a String>) -> String {
+    let names: Vec<String> = states.map(|name| regex::escape(name)).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        r"(?m:^)[^\S\n]*[-*+][^\S\n]+(?:{})(?m:$|[^\S\n])",
+        names.join("|")
+    )
+}
+
+fn pattern_get(states: &[String], excluded: Option<&HashSet<String>>) -> String {
+    states_pattern(
+        states
+            .iter()
+            .filter(|state| excluded.is_none_or(|ex| !ex.contains(*state))),
+    )
+}
+
+fn pattern_get_include(states: &[String], included: &HashSet<String>) -> String {
+    states_pattern(states.iter().filter(|state| included.contains(*state)))
+}
+
+/// Pattern matching any of the given tags; whether the line is a task is the line check's.
+fn pattern_get_tags(tags: &[String]) -> String {
+    tags_pattern(tags.iter())
+}
+
+/// "A date matches a datetime", written once: asking for a date also accepts that date with a
+/// time (`@due(2026-07-06T10:00)`), asking for a datetime accepts only itself. `matches` is the
+/// check on a stored value; `pattern` is the same rule as the prefilter regex.
+struct PropertyValue;
+
+impl PropertyValue {
+    fn matches(stored: &str, wanted: &str) -> bool {
+        if wanted.contains('T') {
+            stored == wanted
+        } else {
+            stored.split('T').next().unwrap_or(stored) == wanted
+        }
+    }
+
+    /// `property` is a bare key (any value) or `key=value`.
+    fn pattern(property: &str) -> String {
+        match property.split_once('=') {
+            Some((key, value)) => format!(
+                r"@{}\({}(?:T[^)]*)?\)",
+                regex::escape(key),
+                regex::escape(value)
+            ),
+            None => format!("@{}\\([^)]+\\)", regex::escape(property)),
+        }
+    }
+}
+
+/// What a strategy's matches must satisfy beyond its pattern: the other half of the answer
+/// `GrepStrategy::lines` makes, so the two are never picked apart.
+fn line_check_for(strategy: &GrepStrategy) -> LineCheck {
+    match strategy {
+        // The pattern is state words after a marker, so every match is a task line.
+        GrepStrategy::All
+        | GrepStrategy::IncludeState { .. }
+        | GrepStrategy::ExcludeState { .. } => LineCheck::PatternOnly,
+        GrepStrategy::Tag { tag } => LineCheck::TaggedTaskLine {
+            tags: vec![tag.clone()],
+        },
+        GrepStrategy::MultiTag { tags } => LineCheck::TaggedTaskLine { tags: tags.clone() },
+        // A `@key(value)` annotation, or a union of patterns, can match a line
+        // that carries no state at all.
+        GrepStrategy::Property { .. } | GrepStrategy::Union { .. } => LineCheck::TaskLine,
+    }
+}
+
+impl GrepStrategy {
+    /// The prefilter and the line check this strategy reads the vault with.
+    pub fn lines(&self, all_states: &[String]) -> TaskLines {
+        TaskLines {
+            pattern: strategy_regex(self, all_states),
+            check: line_check_for(self),
+        }
+    }
+}
+
 pub fn strategy_regex(strategy: &GrepStrategy, all_states: &[String]) -> String {
     match strategy {
         GrepStrategy::All => pattern_get(all_states, None),
@@ -645,7 +813,7 @@ pub fn strategy_regex(strategy: &GrepStrategy, all_states: &[String]) -> String 
         GrepStrategy::MultiTag { tags } => pattern_get_tags(tags),
         GrepStrategy::IncludeState { states } => pattern_get_include(all_states, states),
         GrepStrategy::ExcludeState { exclude } => pattern_get(all_states, Some(exclude)),
-        GrepStrategy::Property { property } => pattern_get_property(property),
+        GrepStrategy::Property { property } => PropertyValue::pattern(property),
         GrepStrategy::Union { strategies } => strategies
             .iter()
             .map(|s| strategy_regex(s, all_states))
@@ -1503,6 +1671,317 @@ mod tests {
         assert_eq!(
             expr,
             FilterExpr::Property("scheduled".to_string(), Some("2024-01-15".to_string()))
+        );
+    }
+}
+
+/// What each strategy reads off a vault, through the grep that runs it.
+#[cfg(test)]
+mod strategy_reads {
+    use super::*;
+    use crate::grep::{TASK_STATES, TaskAddress, tasks_grep};
+    use regex::Regex;
+
+    fn default_states() -> Vec<String> {
+        TASK_STATES.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn test_pattern_get_all_states() {
+        let pattern = pattern_get(&default_states(), None);
+        assert!(pattern.contains("TODO"));
+        assert!(pattern.contains("IN_PROGRESS"));
+        assert!(pattern.contains("DONE"));
+    }
+
+    #[test]
+    fn test_pattern_get_excluded() {
+        let mut excluded = HashSet::new();
+        excluded.insert("DONE".to_string());
+        excluded.insert("CANCELLED".to_string());
+
+        let pattern = pattern_get(&default_states(), Some(&excluded));
+        assert!(pattern.contains("TODO"));
+        assert!(!pattern.contains("DONE"));
+    }
+
+    /// A vault written under a name of its own, cleaned up when the test ends.
+    struct Vault(std::path::PathBuf);
+
+    impl Vault {
+        fn new(name: &str, files: &[(&str, &str)]) -> Vault {
+            let dir = std::env::temp_dir().join(name);
+            std::fs::remove_dir_all(&dir).ok();
+            std::fs::create_dir_all(&dir).unwrap();
+            for (filename, content) in files {
+                std::fs::write(dir.join(filename), content).unwrap();
+            }
+            Vault(dir)
+        }
+
+        fn config(&self) -> AgendaConfig {
+            AgendaConfig::new(self.0.clone())
+        }
+    }
+
+    impl Drop for Vault {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// The `path:line` ids a grep found.
+    fn ids(config: &AgendaConfig, strategy: &GrepStrategy) -> Vec<String> {
+        tasks_grep(config, &strategy.lines(&config.states))
+            .unwrap()
+            .iter()
+            .map(TaskAddress::id)
+            .collect()
+    }
+
+    fn state_set(states: &[&str]) -> HashSet<String> {
+        states.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn test_tasks_grep_reaches_every_file_in_the_vault() {
+        let files: Vec<(String, String)> = (1..=5)
+            .map(|i| {
+                (
+                    format!("file{}.md", i),
+                    format!("# File {}\n\n- TODO Task {}\n", i, i),
+                )
+            })
+            .collect();
+        let borrowed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(name, content)| (name.as_str(), content.as_str()))
+            .collect();
+        let vault = Vault::new("test_vault_file_reads", &borrowed);
+
+        let found = ids(&vault.config(), &GrepStrategy::All);
+
+        for i in 1..=5 {
+            assert!(found.contains(&format!("file{}.md:3", i)), "{:?}", found);
+        }
+    }
+
+    #[test]
+    fn test_tasks_grep_property_finds_the_annotated_task() {
+        let vault = Vault::new(
+            "test_vault_prop",
+            &[("test.md", "# Test\n\n- TODO Task @scheduled(2024-01-15)\n")],
+        );
+
+        let strategy = GrepStrategy::Property {
+            property: "scheduled".to_string(),
+        };
+
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_pattern_get_include() {
+        let included = state_set(&["TODO", "IN_PROGRESS"]);
+
+        let pattern = pattern_get_include(&default_states(), &included);
+        let regex = Regex::new(&pattern).unwrap();
+        assert!(regex.is_match("- TODO a"));
+        assert!(regex.is_match("- IN_PROGRESS a"));
+        assert!(!regex.is_match("- DONE a"));
+    }
+
+    #[test]
+    fn a_state_pattern_is_the_word_right_after_a_marker() {
+        let regex = Regex::new(&pattern_get(&default_states(), None)).unwrap();
+        assert!(regex.is_match("- DONE"));
+        assert!(regex.is_match("\t* TODO pay, then"));
+        assert!(regex.is_match("text\n  + NEXT\tlater"));
+        assert!(!regex.is_match("TODO not a bullet"));
+        assert!(!regex.is_match("- a #TODO"));
+        assert!(!regex.is_match("- TODOLIST"));
+        assert!(regex.is_match("-  TODO two spaces"));
+        assert!(!regex.is_match("## TODO heading"));
+    }
+
+    #[test]
+    fn test_tasks_grep_include_only_todo() {
+        let vault = Vault::new(
+            "test_vault_include",
+            &[(
+                "test.md",
+                "# Test\n\n- TODO TODO task\n- IN_PROGRESS IN_PROGRESS task\n- DONE DONE task\n",
+            )],
+        );
+
+        let strategy = GrepStrategy::IncludeState {
+            states: state_set(&["TODO"]),
+        };
+
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_tasks_grep_excluded_state_is_not_read() {
+        let vault = Vault::new(
+            "test_vault_exclude",
+            &[("test.md", "# Test\n\n- TODO TODO task\n- DONE DONE task\n")],
+        );
+
+        let strategy = GrepStrategy::ExcludeState {
+            exclude: state_set(&["DONE"]),
+        };
+
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string()]
+        );
+    }
+
+    /// A tag grep looks for states *or* the tag, since the two can be written in
+    /// either order — so what it matches has to be narrowed back down to lines
+    /// that are both.
+    #[test]
+    fn test_tasks_grep_tag_keeps_only_tagged_task_lines() {
+        let vault = Vault::new(
+            "test_vault_tag",
+            &[(
+                "test.md",
+                "# Test\n\n* bullet with #foo but no state\n- bullet with #bug but no state\n- TODO real task #bug\n- IN_PROGRESS another task\n",
+            )],
+        );
+
+        let strategy = GrepStrategy::Tag {
+            tag: "bug".to_string(),
+        };
+
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:5".to_string()]
+        );
+    }
+
+    /// **A prefilter is allowed to over-return.** `state:DONE` is not the grep's
+    /// job to exclude here: `evaluate` re-checks every task it hands back, and a
+    /// grep that narrowed on its own guess is how a task the query matched goes
+    /// missing instead.
+    #[test]
+    fn test_tasks_grep_tag_does_not_second_guess_the_state() {
+        let vault = Vault::new(
+            "test_vault_tag_states",
+            &[(
+                "test.md",
+                "# Test\n\n- TODO Bug task #bug\n- TODO Feature task #feature\n- DONE Bug done #bug\n",
+            )],
+        );
+
+        let strategy = GrepStrategy::Tag {
+            tag: "bug".to_string(),
+        };
+
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string(), "test.md:5".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_tasks_grep_property_with_value() {
+        let vault = Vault::new(
+            "test_vault_prop_value",
+            &[(
+                "test.md",
+                "# Test\n\n- TODO Task A @scheduled(2024-01-01)\n- TODO Task B @scheduled(2024-01-02)\n- TODO Task C @scheduled(2024-01-01)\n",
+            )],
+        );
+
+        let strategy = GrepStrategy::Property {
+            property: "scheduled=2024-01-01".to_string(),
+        };
+
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string(), "test.md:5".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_tasks_grep_property_different_key() {
+        let vault = Vault::new(
+            "test_vault_prop_key",
+            &[(
+                "test.md",
+                "# Test\n\n- TODO High task @priority(high)\n- TODO Low task @priority(low)\n- TODO High again @priority(high)\n",
+            )],
+        );
+
+        let strategy = GrepStrategy::Property {
+            property: "priority=high".to_string(),
+        };
+
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string(), "test.md:5".to_string()]
+        );
+    }
+
+    /// A snippet in a code block can show what a task looks like without being
+    /// one — flush left, indented, or with its fence opened on a bullet.
+    #[test]
+    fn test_tasks_grep_skips_task_lines_inside_code_blocks() {
+        let content = "- TODO real\n  - ```md\n- TODO example\n    - DONE nested example\n    ```\n  - TODO after\n";
+        let vault = Vault::new("test_vault_code_block", &[("test.md", content)]);
+
+        assert_eq!(
+            ids(&vault.config(), &GrepStrategy::All),
+            vec!["test.md:1".to_string(), "test.md:6".to_string()]
+        );
+
+        let handed_in = AgendaConfig::from_content(
+            [("test.md".to_string(), content.to_string())]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(
+            ids(&handed_in, &GrepStrategy::All),
+            vec!["test.md:1".to_string(), "test.md:6".to_string()]
+        );
+    }
+
+    /// The union pattern is several patterns joined, so it reaches lines that are
+    /// not tasks at all — the `@priority(high)` written on a body line here. Those
+    /// are dropped; a task neither pattern names is never reached.
+    #[test]
+    fn test_tasks_grep_union_keeps_only_task_lines() {
+        let vault = Vault::new(
+            "test_vault_union",
+            &[(
+                "test.md",
+                "# Test\n\n- TODO A task #urgent\n    plain body @priority(high)\n- NEXT Another\n",
+            )],
+        );
+
+        let strategy = GrepStrategy::Union {
+            strategies: vec![
+                GrepStrategy::Tag {
+                    tag: "urgent".to_string(),
+                },
+                GrepStrategy::Property {
+                    property: "priority=high".to_string(),
+                },
+            ],
+        };
+
+        assert_eq!(
+            ids(&vault.config(), &strategy),
+            vec!["test.md:3".to_string()],
+            "the body line is dropped"
         );
     }
 }

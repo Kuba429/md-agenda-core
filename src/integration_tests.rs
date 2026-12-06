@@ -4518,7 +4518,8 @@ mod overlay_scenario {
     /// The scenario copied somewhere a broken `--no-write` could only hurt a
     /// copy, with its bytes kept to compare against.
     fn copy() -> (tempfile::TempDir, BTreeMap<String, String>) {
-        let vault = crate::test_support::TempVault::from_scenario("overlay", &["notes.md", "README.md"]);
+        let vault =
+            crate::test_support::TempVault::from_scenario("overlay", &["notes.md", "README.md"]);
         let disk = ["notes.md", "README.md"]
             .iter()
             .map(|name| (name.to_string(), vault.read(name)))
@@ -5915,11 +5916,11 @@ mod file_effects_scenario {
 /// one outlined-file edit cannot change a character of what is written.
 #[cfg(test)]
 mod writers_contract {
-    use crate::bullet::{bullet_add, bullet_append_to_file, bullet_set, ChildPosition};
-    use crate::index::{index_task, IndexRoot, IndexTarget};
+    use crate::bullet::{ChildPosition, bullet_add, bullet_append_to_file, bullet_set};
+    use crate::index::{IndexRoot, IndexTarget, index_task};
     use crate::task::{
-        task_capture, task_change, task_line_set, task_set_fields, LineChange, TagChange,
-        TaskFields,
+        LineChange, TagChange, TaskFields, task_capture, task_change, task_line_set,
+        task_set_fields,
     };
     use crate::test_support::TempVault;
     use std::collections::HashMap;
@@ -6301,9 +6302,10 @@ mod writers_contract {
         let v = TempVault::with_file("a.md", "- x\n- TODO a @id(u1)\n  - TODO c\n");
         let (file, index) = crate::index::bullet_wearing(&v.config, "u1").unwrap();
         capture(&v, "new", &format!("{}:{}", file, index + 1));
-        assert!(v
-            .read("a.md")
-            .starts_with("- x\n- TODO a @id(u1)\n  - TODO c\n  * TODO new @id("));
+        assert!(
+            v.read("a.md")
+                .starts_with("- x\n- TODO a @id(u1)\n  - TODO c\n  * TODO new @id(")
+        );
     }
 
     #[test]
@@ -6481,7 +6483,7 @@ mod scan_contract {
     use std::collections::BTreeMap;
 
     fn ids(config: &AgendaConfig) -> Vec<String> {
-        tasks_grep(config, &GrepStrategy::All)
+        tasks_grep(config, &GrepStrategy::All.lines(&config.states))
             .unwrap()
             .iter()
             .map(|address| address.id())
@@ -6721,6 +6723,158 @@ mod query_contract {
                 r#"{"code":400,"error":"query error at position 0: unexpected token \"ident\""}"#,
                 r#"{"code":400,"error":"query error at position 0: empty query"}"#,
             ]
+        );
+    }
+}
+
+/// `Query` answers what `get` answers, for every shape the contract pinned (plan-query-pipeline, C2).
+#[cfg(test)]
+mod query_type {
+    use crate::cli::handle_get_filtered_tasks;
+    use crate::query::{Include, Query};
+    use crate::test_support::TempVault;
+    use serde_json::{Value, json};
+
+    fn through_query(v: &TempVault, text: &str, children: bool, ancestors: bool) -> Value {
+        let query = Query::prepare(&v.config, text).unwrap();
+        let include = Include {
+            children,
+            ancestors,
+            ..Include::default()
+        };
+        json!(query.tasks(&include).unwrap())
+    }
+
+    fn through_get(v: &TempVault, text: &str, children: bool, ancestors: bool) -> Value {
+        handle_get_filtered_tasks(
+            &v.config,
+            &Some(text.to_string()),
+            &None,
+            children,
+            ancestors,
+            false,
+        )
+    }
+
+    fn titles(answer: &Value) -> Vec<String> {
+        answer
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["title"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn vault() -> TempVault {
+        TempVault::new(&[
+            (
+                "tasks.md",
+                "* TODO garden @id(1) #x\n  * TODO weed\n  * DONE plant\n* TODO house @id(2)\n  * NEXT paint @due(2026-07-06T10:00)\n    * TODO leaf\n",
+            ),
+            ("sub/b.md", "* TODO in b @due(2026-07-06)\n* TODO plain\n"),
+        ])
+    }
+
+    #[test]
+    fn parent_is_resolved_without_the_caller_doing_anything() {
+        let v = vault();
+        assert_eq!(
+            titles(&through_query(&v, "parent:1", false, false)),
+            vec!["weed", "plant"]
+        );
+        assert_eq!(
+            titles(&through_query(&v, "-parent:1 AND state:DONE", false, false)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn every_shape_answers_what_get_answers() {
+        let v = vault();
+        for text in [
+            "parent:1",
+            "-parent:1",
+            "file:sub/b.md",
+            "-file:sub/b.md",
+            "file:tasks.md OR file:sub/b.md",
+            "tag:x OR property:due",
+            "property:due=2026-07-06",
+            "property:due=2026-07-06T10:00",
+            "state:NEXT",
+            "-state:DONE AND title:A",
+            "tag:x",
+        ] {
+            for (children, ancestors) in
+                [(false, false), (true, false), (false, true), (true, true)]
+            {
+                assert_eq!(
+                    through_query(&v, text, children, ancestors),
+                    through_get(&v, text, children, ancestors),
+                    "{text} children={children} ancestors={ancestors}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_date_matches_a_datetime_but_a_datetime_matches_only_itself() {
+        let v = vault();
+        assert_eq!(
+            titles(&through_query(&v, "property:due=2026-07-06", false, false)),
+            vec!["in b", "paint"]
+        );
+        assert_eq!(
+            titles(&through_query(
+                &v,
+                "property:due=2026-07-06T10:00",
+                false,
+                false
+            )),
+            vec!["paint"]
+        );
+    }
+
+    #[test]
+    fn sort_is_asked_through_include() {
+        let v = TempVault::new(&[(
+            "a.md",
+            "* TODO b @due(2026-02-01)\n* TODO a @due(2026-01-01)\n",
+        )]);
+        let include = Include {
+            sort: vec!["due".to_string()],
+            ..Include::default()
+        };
+        let query = Query::prepare(&v.config, "property:due").unwrap();
+        assert_eq!(
+            titles(&json!(query.tasks(&include).unwrap())),
+            vec!["a", "b"]
+        );
+    }
+
+    #[test]
+    fn everything_has_no_filter() {
+        let v = vault();
+        let all = Query::everything(&v.config)
+            .tasks(&Include::default())
+            .unwrap();
+        assert_eq!(all.len(), 8);
+    }
+
+    #[test]
+    fn a_task_set_is_filtered_by_the_same_query() {
+        let v = vault();
+        let query = Query::prepare(&v.config, "parent:1 AND state:DONE").unwrap();
+        let children = crate::task::task_get_direct_children(&v.config, "tasks.md:1");
+        assert_eq!(titles(&json!(query.filter(children))), vec!["plant"]);
+    }
+
+    #[test]
+    fn a_bad_query_keeps_its_position() {
+        let v = vault();
+        let error = Query::prepare(&v.config, "tag:").err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "query error at position 1: expected value for tag but reached end of input"
         );
     }
 }

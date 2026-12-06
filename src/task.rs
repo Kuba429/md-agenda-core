@@ -567,7 +567,7 @@ pub fn tasks_sort(config: &AgendaConfig, tasks: &mut [Task], criteria: &[String]
 }
 
 pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
-    tasks_grep(config, &GrepStrategy::All)
+    tasks_grep(config, &GrepStrategy::All.lines(&config.states))
         .unwrap_or_default()
         .iter()
         .map(TaskAddress::id)

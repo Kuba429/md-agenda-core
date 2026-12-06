@@ -32,7 +32,8 @@ impl MarkdownTaskRepository {
         strategy: &GrepStrategy,
         include_body: bool,
     ) -> Result<Vec<Task>, String> {
-        let addresses = tasks_grep(&self.config, strategy).map_err(|e| e.to_string())?;
+        let addresses = tasks_grep(&self.config, &strategy.lines(&self.config.states))
+            .map_err(|e| e.to_string())?;
         Ok(self.parse(addresses, include_body))
     }
 
