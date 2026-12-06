@@ -13,19 +13,15 @@ use crate::files::{
 use crate::index::task_wearing;
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
-use crate::query::{
-    GrepStrategy, QueryContext, analyze_query, filter_tasks_in, parse_query, strategy_regex,
-};
-use crate::repository::MarkdownTaskRepository;
+use crate::query::{Include, Query, analyze_query, parse_query, strategy_regex};
 use crate::search::search_text;
 use crate::source::VaultSource;
 use crate::task::task_capture;
 use crate::task::task_parent_get;
-use crate::task::tasks_sort;
 use crate::task::{LineChange, TagChange, task_change};
 use crate::task::{
     Task, TaskFields, task_at, task_get_by_id, task_get_direct_children, task_line_set,
-    task_set_fields, tasks_attach_ancestors, tasks_resolve_trees,
+    task_set_fields,
 };
 use clap::Parser;
 use clap::Subcommand;
@@ -479,9 +475,8 @@ fn filter_by_query(
     let Some(query) = query else {
         return Ok(tasks);
     };
-    let expr = parse_query(query).map_err(|e| e.to_string())?;
-    let context = QueryContext::resolve(config, &expr);
-    Ok(filter_tasks_in(&expr, &tasks, &context))
+    let query = Query::prepare(config, query).map_err(|e| e.to_string())?;
+    Ok(query.filter(tasks))
 }
 
 pub(crate) fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
@@ -611,10 +606,6 @@ fn handle_get_parent_children(
     }
 }
 
-fn sort_or_default(config: &AgendaConfig, tasks: &mut [Task], sort: &Option<Vec<String>>) {
-    tasks_sort(config, tasks, sort.as_deref().unwrap_or(&[]));
-}
-
 fn handle_query_debug(config: &AgendaConfig, query: &str) -> Value {
     match parse_query(query) {
         Ok(expr) => {
@@ -638,39 +629,20 @@ pub(crate) fn handle_get_filtered_tasks(
     include_ancestors: bool,
     include_body: bool,
 ) -> Value {
-    let repo = MarkdownTaskRepository::new(config.clone());
-
-    let query_expr = match query.as_ref().map(|q| parse_query(q)) {
-        Some(Ok(expr)) => Some(expr),
-        Some(Err(e)) => return json!({"code": 400, "error": e.to_string()}),
-        None => None,
+    let query = match query {
+        Some(text) => match Query::prepare(config, text) {
+            Ok(query) => query,
+            Err(e) => return json!({"code": 400, "error": e.to_string()}),
+        },
+        None => Query::everything(config),
     };
-
-    let strategy = match &query_expr {
-        Some(expr) => analyze_query(expr),
-        None => GrepStrategy::All,
+    let include = Include {
+        children: include_children,
+        ancestors: include_ancestors,
+        body: include_body,
+        sort: sort.clone().unwrap_or_default(),
     };
-
-    let mut tasks = repo
-        .load_tasks_for_query(&strategy, include_body)
-        .or_else(|_| repo.load_all_tasks(include_body))
-        .unwrap_or_default();
-
-    sort_or_default(config, &mut tasks, sort);
-
-    if let Some(expr) = &query_expr {
-        tasks = filter_tasks_in(expr, &tasks, &QueryContext::resolve(config, expr));
-    }
-
-    if include_children {
-        tasks = tasks_resolve_trees(config, tasks);
-    }
-
-    if include_ancestors {
-        tasks = tasks_attach_ancestors(config, tasks);
-    }
-
-    json!(tasks)
+    json!(query.tasks(&include).unwrap_or_default())
 }
 
 fn target_address(

@@ -5,6 +5,8 @@
 //! and a file the prefilter never matches is dropped before any line work.
 //! What the scan hands out arrives in file order; sorting is the caller's job.
 
+use std::collections::HashSet;
+
 use rayon::prelude::*;
 use regex::Regex;
 
@@ -42,17 +44,34 @@ impl ScannedFile {
 
 /// The files of `source` whose content `prefilter` matches, in `list_files` order.
 pub fn scan(source: &VaultSource, prefilter: &Regex) -> Vec<ScannedFile> {
-    scan_where(source, |content| prefilter.is_match(content))
+    scan_among(source, |_| true, |content| prefilter.is_match(content))
+}
+
+/// `scan`, reading only `files` — those of them the vault lists, in `list_files` order.
+pub fn scan_files(source: &VaultSource, files: &[String], prefilter: &Regex) -> Vec<ScannedFile> {
+    let wanted: HashSet<&str> = files.iter().map(String::as_str).collect();
+    scan_among(
+        source,
+        |file| wanted.contains(file),
+        |content| prefilter.is_match(content),
+    )
 }
 
 /// Every file of `source`, in `list_files` order: for a caller that wants each one.
 pub fn scan_every(source: &VaultSource) -> Vec<ScannedFile> {
-    scan_where(source, |_| true)
+    scan_among(source, |_| true, |_| true)
 }
 
-fn scan_where(source: &VaultSource, keep: impl Fn(&str) -> bool + Sync) -> Vec<ScannedFile> {
+fn scan_among(
+    source: &VaultSource,
+    named: impl Fn(&str) -> bool,
+    keep: impl Fn(&str) -> bool + Sync,
+) -> Vec<ScannedFile> {
     source
         .list_files()
+        .into_iter()
+        .filter(|file| named(file))
+        .collect::<Vec<_>>()
         .into_par_iter()
         .filter_map(|file| {
             let content = source.read_string(&file)?;

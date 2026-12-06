@@ -5,7 +5,7 @@ use regex::Regex;
 
 use crate::config::AgendaConfig;
 use crate::line::{lead_word, tags};
-use crate::scan::scan;
+use crate::scan::{scan, scan_files};
 
 pub const TASK_STATES: &[&str] = &[
     "TODO",
@@ -85,9 +85,14 @@ fn grep_task_lines(
     config: &AgendaConfig,
     pattern: &str,
     check: &LineCheck,
+    files: &Option<Vec<String>>,
 ) -> Result<Vec<TaskAddress>, Box<dyn Error>> {
     let regex = Regex::new(pattern)?;
-    let mut kept: Vec<TaskAddress> = scan(&config.source, &regex)
+    let scanned = match files {
+        Some(files) => scan_files(&config.source, files, &regex),
+        None => scan(&config.source, &regex),
+    };
+    let mut kept: Vec<TaskAddress> = scanned
         .par_iter()
         .flat_map_iter(|scanned| {
             let code = scanned.code_mask();
@@ -117,6 +122,8 @@ fn grep_task_lines(
 pub struct TaskLines {
     pub pattern: String,
     pub check: LineCheck,
+    /// Read only these files (those that are in the vault); `None` reads them all.
+    pub files: Option<Vec<String>>,
 }
 
 /// Every task line `lines` reaches.
@@ -124,7 +131,7 @@ pub fn tasks_grep(
     config: &AgendaConfig,
     lines: &TaskLines,
 ) -> Result<Vec<TaskAddress>, Box<dyn Error>> {
-    grep_task_lines(config, &lines.pattern, &lines.check)
+    grep_task_lines(config, &lines.pattern, &lines.check, &lines.files)
 }
 
 #[cfg(test)]

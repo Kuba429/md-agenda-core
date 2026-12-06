@@ -347,19 +347,15 @@ mod query_file {
 mod query_uid {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::query::{analyze_query, filter_tasks, parse_query};
-    use crate::repository::MarkdownTaskRepository;
+    use crate::query::{Include, Query};
 
     fn titles(query: &str) -> Vec<String> {
         let config = AgendaConfig::new(vault_path("query-uid"));
-        let expr = parse_query(query).unwrap();
-        let tasks = MarkdownTaskRepository::new(config)
-            .load_tasks_for_query(&analyze_query(&expr), false)
+        let tasks = Query::prepare(&config, query)
+            .unwrap()
+            .tasks(&Include::default())
             .unwrap();
-        let mut titles: Vec<String> = filter_tasks(&expr, &tasks)
-            .into_iter()
-            .map(|task| task.title)
-            .collect();
+        let mut titles: Vec<String> = tasks.into_iter().map(|task| task.title).collect();
         titles.sort();
         titles
     }
@@ -384,20 +380,15 @@ mod query_uid {
 mod query_parent {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::query::{QueryContext, analyze_query, filter_tasks_in, parse_query};
-    use crate::repository::MarkdownTaskRepository;
+    use crate::query::{Include, Query};
 
     fn titles(query: &str) -> Vec<String> {
         let config = AgendaConfig::new(vault_path("query-parent"));
-        let expr = parse_query(query).unwrap();
-        let context = QueryContext::resolve(&config, &expr);
-        let tasks = MarkdownTaskRepository::new(config)
-            .load_tasks_for_query(&analyze_query(&expr), false)
+        let tasks = Query::prepare(&config, query)
+            .unwrap()
+            .tasks(&Include::default())
             .unwrap();
-        let mut titles: Vec<String> = filter_tasks_in(&expr, &tasks, &context)
-            .into_iter()
-            .map(|task| task.title)
-            .collect();
+        let mut titles: Vec<String> = tasks.into_iter().map(|task| task.title).collect();
         titles.sort();
         titles
     }
@@ -435,7 +426,7 @@ mod query_parent {
 mod query_grep_strategy {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::query::{GrepStrategy, analyze_query, filter_tasks, parse_query};
+    use crate::query::{GrepStrategy, Include, Query, filter_tasks, parse_query};
     use crate::repository::MarkdownTaskRepository;
     use std::collections::HashSet;
 
@@ -443,6 +434,14 @@ mod query_grep_strategy {
         let config = AgendaConfig::new(vault_path("query"));
         let repo = MarkdownTaskRepository::new(config);
         repo.load_tasks_for_query(strategy, false).unwrap()
+    }
+
+    fn end_to_end(query: &str) -> Vec<crate::task::Task> {
+        let config = AgendaConfig::new(vault_path("query"));
+        Query::prepare(&config, query)
+            .unwrap()
+            .tasks(&Include::default())
+            .unwrap()
     }
 
     fn count_by_title(tasks: &[crate::task::Task], title: &str) -> usize {
@@ -525,20 +524,14 @@ mod query_grep_strategy {
 
     #[test]
     fn analyze_end_to_end_tag_and_property() {
-        let expr = parse_query("tag:foo AND property:priority=high").unwrap();
-        let strategy = analyze_query(&expr);
-        let tasks = load_via_strategy(&strategy);
-        let result = filter_tasks(&expr, &tasks);
+        let result = end_to_end("tag:foo AND property:priority=high");
         assert_eq!(result.len(), 1);
         assert!(result[0].title.contains("task_with_tag_and_property"));
     }
 
     #[test]
     fn analyze_end_to_end_or_tags() {
-        let expr = parse_query("tag:foo OR tag:bar").unwrap();
-        let strategy = analyze_query(&expr);
-        let tasks = load_via_strategy(&strategy);
-        let result = filter_tasks(&expr, &tasks);
+        let result = end_to_end("tag:foo OR tag:bar");
         assert_eq!(result.len(), 6);
     }
 }
@@ -547,19 +540,16 @@ mod query_grep_strategy {
 mod query_week_view {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::query::{analyze_query, filter_tasks, parse_query};
-    use crate::repository::MarkdownTaskRepository;
+    use crate::query::{Include, Query};
 
     const WEEK_QUERY: &str = "(-state:DONE AND -state:ARCHIVED) OR (property:scheduled=2026-07-06 OR property:scheduled=2026-07-07)";
 
     fn run_query(query: &str) -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("query-week"));
-        let repo = MarkdownTaskRepository::new(config);
-        let expr = parse_query(query).unwrap();
-        let tasks = repo
-            .load_tasks_for_query(&analyze_query(&expr), false)
-            .unwrap();
-        filter_tasks(&expr, &tasks)
+        Query::prepare(&config, query)
+            .unwrap()
+            .tasks(&Include::default())
+            .unwrap()
     }
 
     fn titles(tasks: &[crate::task::Task]) -> Vec<String> {
@@ -6582,6 +6572,58 @@ mod query_contract {
             "tasks.md",
             "* TODO garden @id(1)\n  * TODO weed\n  * DONE plant\n* TODO house @id(2)\n  * TODO paint\n",
         )])
+    }
+
+    fn strategy(query: &str) -> GrepStrategy {
+        analyze_query(&parse_query(query).unwrap())
+    }
+
+    fn files(names: &[&str]) -> GrepStrategy {
+        GrepStrategy::Files {
+            files: names.iter().map(|name| name.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn c3_a_file_term_reads_only_that_file() {
+        assert_eq!(strategy("file:a.md"), files(&["a.md"]));
+        assert_eq!(strategy("file:a.md AND tag:x"), files(&["a.md"]));
+        assert_eq!(strategy("file:a.md AND file:b.md"), files(&[]));
+        assert_eq!(strategy("file:b.md OR file:a.md"), files(&["a.md", "b.md"]));
+    }
+
+    #[test]
+    fn c3_a_file_term_never_narrows_what_it_cannot_bound() {
+        assert_eq!(strategy("-file:a.md"), GrepStrategy::All);
+        assert_eq!(strategy("file:a.md OR tag:x"), GrepStrategy::All);
+        assert_eq!(strategy("tag:x OR file:a.md"), GrepStrategy::All);
+        assert_eq!(strategy("-file:a.md AND file:b.md"), files(&["b.md"]));
+    }
+
+    #[test]
+    fn c3_a_file_that_is_not_in_the_vault_answers_nothing() {
+        let v = TempVault::new(&[("a.md", "* TODO in a\n"), ("notes.txt", "* TODO in text\n")]);
+        assert!(titles(&get(&v, "file:missing.md", false, false)).is_empty());
+        assert!(titles(&get(&v, "file:notes.txt", false, false)).is_empty());
+        assert_eq!(titles(&get(&v, "file:a.md", false, false)), vec!["in a"]);
+    }
+
+    #[test]
+    fn c3_parent_reads_the_parents_file_and_finds_children_there() {
+        let v = TempVault::new(&[
+            ("a.md", "* TODO other @id(7)\n  * TODO not mine\n"),
+            ("b.md", "* TODO garden @id(1)\n  * TODO weed\n"),
+        ]);
+        assert_eq!(titles(&get(&v, "parent:1", false, false)), vec!["weed"]);
+        assert_eq!(
+            titles(&get(&v, "parent:1 OR parent:7", false, false)),
+            vec!["not mine", "weed"]
+        );
+        assert_eq!(
+            titles(&get(&v, "-parent:1 AND file:a.md", false, false)),
+            vec!["other", "not mine"]
+        );
+        assert!(titles(&get(&v, "parent:9", false, false)).is_empty());
     }
 
     #[test]

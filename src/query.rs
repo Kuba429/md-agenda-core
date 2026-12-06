@@ -451,6 +451,15 @@ impl QueryContext {
         }
     }
 
+    /// The files holding the children of `uid`, once the context has resolved it.
+    fn children_files(&self, uid: &str) -> Option<Vec<String>> {
+        let ids = self.children.get(uid)?;
+        let mut files: Vec<String> = ids.iter().map(|id| task_filename_get(id)).collect();
+        files.sort();
+        files.dedup();
+        Some(files)
+    }
+
     fn is_child_of(&self, uid: &str, task: &Task) -> bool {
         self.children
             .get(uid)
@@ -523,37 +532,38 @@ pub struct Include {
 pub struct Query<'a> {
     config: &'a AgendaConfig,
     expr: Option<FilterExpr>,
-    strategy: GrepStrategy,
 }
 
 impl<'a> Query<'a> {
     pub fn prepare(config: &'a AgendaConfig, text: &str) -> Result<Self, QueryError> {
         let expr = parse_query(text)?;
-        let strategy = analyze_query(&expr);
         Ok(Query {
             config,
             expr: Some(expr),
-            strategy,
         })
     }
 
     /// No filter: every task.
     pub fn everything(config: &'a AgendaConfig) -> Self {
-        Query {
-            config,
-            expr: None,
-            strategy: GrepStrategy::All,
-        }
+        Query { config, expr: None }
     }
 
     /// The tasks the query matches, read from the vault.
     pub fn tasks(&self, include: &Include) -> Result<Vec<Task>, String> {
         let repo = MarkdownTaskRepository::new(self.config.clone());
+        let (context, strategy) = match &self.expr {
+            Some(expr) => {
+                let context = QueryContext::resolve(self.config, expr);
+                let strategy = analyze_in(expr, &context);
+                (context, strategy)
+            }
+            None => (QueryContext::default(), GrepStrategy::All),
+        };
         let tasks = repo
-            .load_tasks_for_query(&self.strategy, include.body)
+            .load_tasks_for_query(&strategy, include.body)
             .or_else(|_| repo.load_all_tasks(include.body))?;
 
-        let mut tasks = self.filter(tasks);
+        let mut tasks = self.filter_in(tasks, &context);
         tasks_sort(self.config, &mut tasks, &include.sort);
         if include.children {
             tasks = tasks_resolve_trees(self.config, tasks);
@@ -570,9 +580,16 @@ impl<'a> Query<'a> {
             return tasks;
         };
         let context = QueryContext::resolve(self.config, expr);
+        self.filter_in(tasks, &context)
+    }
+
+    fn filter_in(&self, tasks: Vec<Task>, context: &QueryContext) -> Vec<Task> {
+        let Some(expr) = &self.expr else {
+            return tasks;
+        };
         tasks
             .into_iter()
-            .filter(|task| evaluate_in(expr, task, &context))
+            .filter(|task| evaluate_in(expr, task, context))
             .collect()
     }
 }
@@ -580,12 +597,28 @@ impl<'a> Query<'a> {
 #[derive(Debug, PartialEq, Clone, Serialize)]
 pub enum GrepStrategy {
     All,
-    Tag { tag: String },
-    MultiTag { tags: Vec<String> },
-    IncludeState { states: HashSet<String> },
-    ExcludeState { exclude: HashSet<String> },
-    Property { property: String },
-    Union { strategies: Vec<GrepStrategy> },
+    Tag {
+        tag: String,
+    },
+    MultiTag {
+        tags: Vec<String>,
+    },
+    IncludeState {
+        states: HashSet<String>,
+    },
+    ExcludeState {
+        exclude: HashSet<String>,
+    },
+    Property {
+        property: String,
+    },
+    Union {
+        strategies: Vec<GrepStrategy>,
+    },
+    /// Only these files are read (sorted); every task line in them.
+    Files {
+        files: Vec<String>,
+    },
 }
 
 /// Chooses which lines are read off disk before `evaluate` applies the full
@@ -593,6 +626,11 @@ pub enum GrepStrategy {
 /// tasks the expression can accept: a task its grep never reads can never be
 /// returned, no matter what `evaluate` would have said about it.
 pub fn analyze_query(expr: &FilterExpr) -> GrepStrategy {
+    analyze_in(expr, &QueryContext::default())
+}
+
+/// `analyze_query` with the `parent:` terms resolved: a parent's children share its file.
+fn analyze_in(expr: &FilterExpr, context: &QueryContext) -> GrepStrategy {
     match expr {
         FilterExpr::Tag(tag) => GrepStrategy::Tag { tag: tag.clone() },
         FilterExpr::State(state) => GrepStrategy::IncludeState {
@@ -601,7 +639,14 @@ pub fn analyze_query(expr: &FilterExpr) -> GrepStrategy {
         FilterExpr::Property(key, value) => GrepStrategy::Property {
             property: property_filter(key, value),
         },
-        FilterExpr::Title(_) | FilterExpr::File(_) | FilterExpr::Parent(_) => GrepStrategy::All,
+        FilterExpr::Title(_) => GrepStrategy::All,
+        FilterExpr::File(path) => GrepStrategy::Files {
+            files: vec![path.clone()],
+        },
+        FilterExpr::Parent(uid) => match context.children_files(uid) {
+            Some(files) => GrepStrategy::Files { files },
+            None => GrepStrategy::All,
+        },
         FilterExpr::Uid(uid) => GrepStrategy::Property {
             property: format!("id={}", uid),
         },
@@ -612,9 +657,11 @@ pub fn analyze_query(expr: &FilterExpr) -> GrepStrategy {
             _ => GrepStrategy::All,
         },
         FilterExpr::And(left, right) => {
-            strategy_intersect(analyze_query(left), analyze_query(right))
+            strategy_intersect(analyze_in(left, context), analyze_in(right, context))
         }
-        FilterExpr::Or(left, right) => strategy_union(analyze_query(left), analyze_query(right)),
+        FilterExpr::Or(left, right) => {
+            strategy_union(analyze_in(left, context), analyze_in(right, context))
+        }
     }
 }
 
@@ -641,6 +688,11 @@ fn strategy_intersect(left: GrepStrategy, right: GrepStrategy) -> GrepStrategy {
         ) => GrepStrategy::ExcludeState {
             exclude: left.union(&right).cloned().collect(),
         },
+        (GrepStrategy::Files { files: left }, GrepStrategy::Files { files: right }) => {
+            GrepStrategy::Files {
+                files: left.into_iter().filter(|f| right.contains(f)).collect(),
+            }
+        }
         (left, right) => {
             if strategy_priority(&left) >= strategy_priority(&right) {
                 left
@@ -657,6 +709,14 @@ fn strategy_intersect(left: GrepStrategy, right: GrepStrategy) -> GrepStrategy {
 fn strategy_union(left: GrepStrategy, right: GrepStrategy) -> GrepStrategy {
     match (left, right) {
         (GrepStrategy::All, _) | (_, GrepStrategy::All) => GrepStrategy::All,
+        (GrepStrategy::Files { files: left }, GrepStrategy::Files { files: right }) => {
+            let mut files = [left, right].concat();
+            files.sort();
+            files.dedup();
+            GrepStrategy::Files { files }
+        }
+        // A file set cannot sit beside another alternative: the others read every file.
+        (GrepStrategy::Files { .. }, _) | (_, GrepStrategy::Files { .. }) => GrepStrategy::All,
         (
             GrepStrategy::IncludeState { states: left },
             GrepStrategy::IncludeState { states: right },
@@ -698,6 +758,7 @@ fn strategy_alternatives(strategy: GrepStrategy) -> Vec<GrepStrategy> {
 fn strategy_priority(s: &GrepStrategy) -> u8 {
     match s {
         GrepStrategy::All => 0,
+        GrepStrategy::Files { .. } => 6,
         GrepStrategy::ExcludeState { .. } => 1,
         GrepStrategy::IncludeState { .. } => 2,
         GrepStrategy::Property { .. } => 3,
@@ -784,6 +845,7 @@ fn line_check_for(strategy: &GrepStrategy) -> LineCheck {
     match strategy {
         // The pattern is state words after a marker, so every match is a task line.
         GrepStrategy::All
+        | GrepStrategy::Files { .. }
         | GrepStrategy::IncludeState { .. }
         | GrepStrategy::ExcludeState { .. } => LineCheck::PatternOnly,
         GrepStrategy::Tag { tag } => LineCheck::TaggedTaskLine {
@@ -802,13 +864,17 @@ impl GrepStrategy {
         TaskLines {
             pattern: strategy_regex(self, all_states),
             check: line_check_for(self),
+            files: match self {
+                GrepStrategy::Files { files } => Some(files.clone()),
+                _ => None,
+            },
         }
     }
 }
 
 pub fn strategy_regex(strategy: &GrepStrategy, all_states: &[String]) -> String {
     match strategy {
-        GrepStrategy::All => pattern_get(all_states, None),
+        GrepStrategy::All | GrepStrategy::Files { .. } => pattern_get(all_states, None),
         GrepStrategy::Tag { tag } => pattern_get_tags(std::slice::from_ref(tag)),
         GrepStrategy::MultiTag { tags } => pattern_get_tags(tags),
         GrepStrategy::IncludeState { states } => pattern_get_include(all_states, states),
