@@ -1,4 +1,4 @@
-use crate::fs_utils::lines_content;
+use crate::fs_utils::{BOM, lines_content, split_lines_lossy};
 use crate::line;
 use crate::outline::Outline;
 use crate::source::VaultSource;
@@ -16,6 +16,8 @@ pub(crate) struct OutlinedFile {
     filename: String,
     lines: Vec<String>,
     outline: Outline,
+    /// The file opened with a byte-order mark, which `lines` leave out.
+    bom: bool,
 }
 
 impl OutlinedFile {
@@ -24,15 +26,24 @@ impl OutlinedFile {
             filename: filename.to_string(),
             outline: Outline::of(&lines),
             lines,
+            bom: false,
         }
     }
 
     /// `None` when the source has no such file.
     pub(crate) fn read(source: &VaultSource, filename: &str) -> Option<OutlinedFile> {
-        Some(OutlinedFile::from_lines(
-            filename,
-            source.read_lines(filename)?,
-        ))
+        OutlinedFile::read_content(source, filename).map(|(file, _)| file)
+    }
+
+    /// `read`, and the content it was read from: what a write is compared against.
+    pub(crate) fn read_content(
+        source: &VaultSource,
+        filename: &str,
+    ) -> Option<(OutlinedFile, String)> {
+        let content = source.read_string(filename)?;
+        let mut file = OutlinedFile::from_lines(filename, split_lines_lossy(content.as_bytes()));
+        file.bom = content.starts_with(BOM);
+        Some((file, content))
     }
 
     /// A file that does not exist yet loads as an empty one: a write creates it.
@@ -179,7 +190,11 @@ impl OutlinedFile {
     }
 
     pub(crate) fn commit(self, source: &VaultSource) -> Result<(), String> {
-        source.write_file(&self.filename, &lines_content(&self.lines))
+        let content = lines_content(&self.lines);
+        match self.bom {
+            true => source.write_file(&self.filename, &format!("{BOM}{content}")),
+            false => source.write_file(&self.filename, &content),
+        }
     }
 
     fn rebuild(&mut self) {

@@ -7229,11 +7229,8 @@ mod bullet_set_expect_scenario {
         );
     }
 
-    /// A hash core did not answer (another case, not hex, empty) is a mismatch, as in `file-set`.
-    /// Found by the S6 hunt, owned by no step yet: a BOM before the first line hides its bullet,
-    /// so a portal to it is drawn as removed.
+    /// A BOM before the first line once hid its bullet, so a portal to it was drawn as removed.
     #[test]
-    #[ignore = "BOM on the first line: Questions found, 2026-12-12"]
     fn a_bullet_on_the_first_line_after_a_bom_resolves_by_uid() {
         let dir = copy();
         write(&dir, NOTES, "\u{feff}- Source @id(s1)\n  - first child\n");
@@ -7241,8 +7238,28 @@ mod bullet_set_expect_scenario {
         let answer = run(&dir, &["bullet", "--uid", "s1"]);
 
         assert_eq!(answer["bullet"]["address"], "notes.md:1", "{answer}");
+        assert_eq!(answer["bullet"]["text"], "Source @id(s1)", "{answer}");
     }
 
+    /// The BOM is the file's, not the line's: a write to the first line keeps it.
+    #[test]
+    fn a_write_to_the_first_line_after_a_bom_keeps_the_bom() {
+        let dir = copy();
+        write(&dir, NOTES, "\u{feff}- Source @id(s1)\n  - first child\n");
+
+        let answer = run(
+            &dir,
+            &["bullet-set", "--uid", "s1", "--text", "Source edited"],
+        );
+
+        assert_eq!(answer["code"], 200, "{answer}");
+        assert_eq!(
+            read(&dir, NOTES),
+            "\u{feff}- Source edited @id(s1)\n  - first child\n"
+        );
+    }
+
+    /// A hash core did not answer (another case, not hex, empty) is a mismatch, as in `file-set`.
     #[test]
     #[ignore = "S7"]
     fn s7_a_hash_core_never_answered_is_a_mismatch() {

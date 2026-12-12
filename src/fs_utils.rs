@@ -52,7 +52,11 @@ pub fn file_lines_get_result(filename: &str) -> Result<Vec<String>> {
 /// Line splitting matches `BufRead::lines()` exactly: `\r\n` and `\n` both end a
 /// line, a trailing newline ends the last line rather than starting an empty
 /// one, and an empty file has no lines at all.
+///
+/// A byte-order mark is the file's, not its first line's: it is left out, or the
+/// line it opens would be no bullet. `OutlinedFile` puts it back on a write.
 pub(crate) fn split_lines_lossy(bytes: &[u8]) -> Vec<String> {
+    let bytes = bytes.strip_prefix(BOM.as_bytes()).unwrap_or(bytes);
     if bytes.is_empty() {
         return vec![];
     }
@@ -68,6 +72,9 @@ pub(crate) fn split_lines_lossy(bytes: &[u8]) -> Vec<String> {
 
     lines
 }
+
+/// The byte-order mark a file may open with.
+pub(crate) const BOM: &str = "\u{feff}";
 
 /// A file's content from its lines: each one ended by `\n`.
 pub(crate) fn lines_content(lines: &[String]) -> String {
@@ -199,6 +206,9 @@ mod tests {
             (b"\n", &[""]),
             (b"a\n\nb\n", &["a", "", "b"]),
             (b"a\r\nb\r\n", &["a", "b"]),
+            (b"\xEF\xBB\xBF- a\n", &["- a"]),
+            (b"\xEF\xBB\xBF", &[]),
+            (b"- a\n\xEF\xBB\xBF- b\n", &["- a", "\u{feff}- b"]),
         ];
 
         for (bytes, expected) in cases {

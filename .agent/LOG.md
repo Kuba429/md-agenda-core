@@ -48,6 +48,11 @@ holds the mechanical workflow and outranks this file for that.
   `write_file`; a new writer is a new verb with a pure test on `from_lines`, not a splice in
   its own function. Body indent stays two verbs (`set_body_at_tab_width`,
   `set_body_like_children`) until the indent question is answered.
+- **A byte-order mark is the file's, not its first line's** (2026-12-12). With it in `lines[0]`
+  the first bullet was no bullet (U+FEFF is not whitespace), so `bullet --uid` answered null and a
+  portal to it drew "removed". `split_lines_lossy` leaves it out for every reader;
+  `OutlinedFile::read` remembers it and `commit` writes it back, so a write keeps it.
+  `read_string` (`file-get`, the hashes) still answers the bytes with it.
 - **`Outline::end` is the single definition of where a body stops**, shared by reader and writer.
   When only the reader knew about interior blank lines, a `--body` write drained the wrong range
   and orphaned lines. A blank line inside a body is content; a blank ends a body only if no
