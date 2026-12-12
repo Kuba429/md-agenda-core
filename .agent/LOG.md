@@ -380,3 +380,5 @@ tests broke.
 - Benchmark (3,000-file vault, release, best of 5, ms; before = S0 baseline): get 179 -> 145,
   get tag:x 53 -> 40, get parent:5 139 -> 25, get file: --include-children 130 -> 14, search 41 ->
   34, search-bullets 65 -> 40, backlinks 346 -> 346, links 114 -> 104, index 147 -> 137.
+- **A leading BOM is stripped on read, so every whole-file write must put it back** (2026-12-12). `split_lines_lossy` drops it so a first-line bullet resolves by `--uid`. `OutlinedFile::commit` restored it but index minting (`write_whole(lines_content(..))`) did not, and silently dropped the BOM when it added an `@id`. Fixed (60dcb05c); a new whole-file writer needs the same test.
+- **`bullet-set --expect-sha256` is `file-set`'s guard for one bullet** (2026-12-12). The hash is the whole file's as `bullet --uid` read it (its `sha256` field, the same reader `file-get` hashes). A mismatch, or an id nothing wears any more, answers 409 and writes nothing.
