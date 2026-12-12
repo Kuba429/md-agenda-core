@@ -7248,6 +7248,23 @@ mod bullet_set_expect_scenario {
         );
     }
 
+    /// `bullet --uid` and `file-get` answer one hash for one file, whatever its bytes.
+    #[test]
+    fn bullet_uid_and_file_get_hash_a_file_alike() {
+        let contents: [&[u8]; 2] = [
+            b"- Source @id(s1)\n  - caf\xe9 \xff\n",
+            "\u{feff}- Source @id(s1)\r\n  - child\r\n".as_bytes(),
+        ];
+        for bytes in contents {
+            let dir = copy();
+            std::fs::write(dir.path().join(NOTES), bytes).unwrap();
+
+            let bullet = run(&dir, &["bullet", "--uid", "s1"]);
+
+            assert_eq!(bullet["sha256"], sha_of(&dir, NOTES), "{bytes:?}");
+        }
+    }
+
     /// A hash core did not answer (another case, not hex, empty) is a mismatch, as in `file-set`.
     #[test]
     fn s7_a_hash_core_never_answered_is_a_mismatch() {
