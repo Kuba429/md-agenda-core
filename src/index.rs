@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
-use crate::fs_utils::lines_content;
+use crate::fs_utils::{BOM, lines_content};
 use crate::line;
 use crate::outlined_file::OutlinedFile;
 use crate::scan::scan_every;
@@ -411,7 +411,17 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
         if !touched.contains(&file_index) {
             continue;
         }
-        config.source.write_whole(filename, &lines_content(lines))?;
+        let bom = config
+            .source
+            .read_string(filename)
+            .is_some_and(|content| content.starts_with(BOM));
+        let content = lines_content(lines);
+        let content = if bom {
+            format!("{BOM}{content}")
+        } else {
+            content
+        };
+        config.source.write_whole(filename, &content)?;
         report.files += 1;
     }
 
@@ -423,6 +433,18 @@ pub fn index_vault(config: &AgendaConfig) -> Result<IndexReport, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minting_an_id_in_a_bom_file_keeps_the_bom() {
+        let vault =
+            crate::test_support::TempVault::new(&[("a.md", "\u{feff}- TODO one\n- TODO two\n")]);
+
+        index_vault(&vault.config).unwrap();
+
+        let written = vault.read("a.md");
+        assert!(written.starts_with(BOM), "{written:?}");
+        assert!(written.contains("@id("), "{written:?}");
+    }
 
     #[test]
     fn ids_are_handed_out_in_order() {
