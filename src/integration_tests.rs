@@ -6920,3 +6920,409 @@ mod query_type {
         );
     }
 }
+
+/// The compare-and-swap a portal's push to another file needs (handoff 2026-12-12, S6/S7): the
+/// hash is the one `file-get` answers for the file the bullet is in, as `file-set --expect-sha256`
+/// takes it.
+#[cfg(test)]
+mod bullet_set_expect_scenario {
+    use crate::cli::{Args, CliOutput, output_for};
+    use crate::files::content_sha256;
+    use clap::Parser;
+    use serde_json::Value;
+    use tempfile::TempDir;
+
+    const NOTES: &str = "notes.md";
+
+    fn copy() -> TempDir {
+        crate::test_support::TempVault::from_scenario("bullet-set-expect", &[NOTES, "other.md"])
+            .into_parts()
+            .0
+    }
+
+    /// `try_parse_from`: before S7 the flag is unknown, and `parse_from` would exit the test binary.
+    fn run(dir: &TempDir, args: &[&str]) -> Value {
+        let vault = dir.path().to_string_lossy().to_string();
+        let mut argv = vec!["agenda-core", "--vault-dir", vault.as_str()];
+        argv.extend_from_slice(args);
+        let parsed = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{e}"));
+        match output_for(&parsed) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        }
+    }
+
+    fn read(dir: &TempDir, name: &str) -> String {
+        std::fs::read_to_string(dir.path().join(name)).unwrap()
+    }
+
+    fn write(dir: &TempDir, name: &str, content: &str) {
+        std::fs::write(dir.path().join(name), content).unwrap();
+    }
+
+    fn sha_of(dir: &TempDir, name: &str) -> String {
+        let answer = run(dir, &["file-get", "--path", name]);
+        answer["sha256"].as_str().unwrap().to_string()
+    }
+
+    fn set_body(dir: &TempDir, hash: &str, body: &str) -> Value {
+        run(
+            dir,
+            &[
+                "bullet-set",
+                "--uid",
+                "s1",
+                "--body",
+                body,
+                "--expect-sha256",
+                hash,
+            ],
+        )
+    }
+
+    fn assert_refused(answer: &Value, dir: &TempDir, expected: &[(&str, &str)]) {
+        assert_eq!(answer["code"], 409, "{answer}");
+        assert!(answer.get("bullet").is_none(), "{answer}");
+        for (name, content) in expected {
+            assert_eq!(&read(dir, name), content, "{name}");
+        }
+    }
+
+    // ---- contract today: without the flag nothing changed --------------------------------
+
+    /// What S7 must not change: a `bullet-set` without `--expect-sha256` still writes over
+    /// whatever the file says now.
+    #[test]
+    fn without_the_flag_bullet_set_writes_over_a_file_changed_since_any_read() {
+        let dir = copy();
+        let changed = read(&dir, NOTES).replace("second child", "second child, outside");
+        write(&dir, NOTES, &changed);
+
+        let answer = run(&dir, &["bullet-set", "--uid", "s1", "--body", "- mine"]);
+
+        assert_eq!(answer["code"], 200, "{answer}");
+        let notes = read(&dir, NOTES);
+        assert!(
+            notes.contains("- Source @id(s1)\n  - mine\n- another note\n"),
+            "{notes}"
+        );
+        assert!(!notes.contains("outside"), "{notes}");
+    }
+
+    /// A CRLF file keeps every line, in order, when a bullet in it is written (it comes back LF):
+    /// what the hash of the next read is taken over.
+    #[test]
+    fn bullet_set_on_a_crlf_file_keeps_its_lines_and_their_order() {
+        let dir = copy();
+        write(
+            &dir,
+            NOTES,
+            "- Source @id(s1)\r\n  - first child\r\n- another note\r\n",
+        );
+
+        let answer = run(
+            &dir,
+            &["bullet-set", "--uid", "s1", "--text", "Source edited"],
+        );
+
+        assert_eq!(answer["code"], 200, "{answer}");
+        assert_eq!(
+            read(&dir, NOTES),
+            "- Source edited @id(s1)\n  - first child\n- another note\n"
+        );
+    }
+
+    /// The bullet `bullet --uid` reads and the one `bullet-set` writes are the same when an id is
+    /// worn twice: the first file in sorted order, so a hash read with one names the other's file.
+    #[test]
+    fn an_id_worn_in_two_files_is_read_and_written_in_the_same_one() {
+        let dir = copy();
+        write(&dir, "a.md", "- copy @id(s1)\n");
+
+        let read_answer = run(&dir, &["bullet", "--uid", "s1"]);
+        let set_answer = run(
+            &dir,
+            &["bullet-set", "--uid", "s1", "--text", "copy edited"],
+        );
+
+        assert_eq!(read_answer["bullet"]["address"], "a.md:1");
+        assert_eq!(set_answer["bullet"]["address"], "a.md:1");
+        assert!(read(&dir, NOTES).contains("- Source @id(s1)\n"));
+    }
+
+    // ---- S7 -------------------------------------------------------------------------------
+
+    #[test]
+    #[ignore = "S7"]
+    fn s7_a_hash_of_the_file_as_it_is_writes_and_answers_the_bullet() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+
+        let answer = set_body(&dir, &hash, "- mine");
+
+        assert_eq!(answer["code"], 200, "{answer}");
+        assert_eq!(answer["bullet"]["body"], "- mine");
+        assert!(read(&dir, NOTES).contains("- Source @id(s1)\n  - mine\n- another note\n"));
+    }
+
+    #[test]
+    #[ignore = "S7"]
+    fn s7_a_file_changed_since_the_read_answers_file_sets_409_and_writes_nothing() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+        let changed = read(&dir, NOTES).replace("second child", "second child, outside");
+        write(&dir, NOTES, &changed);
+
+        let answer = set_body(&dir, &hash, "- mine");
+
+        assert_refused(&answer, &dir, &[(NOTES, &changed)]);
+        assert_eq!(answer["error"], "notes.md changed since it was read");
+    }
+
+    /// A change elsewhere in the file counts: the hash is of the whole file, not of the bullet.
+    #[test]
+    #[ignore = "S7"]
+    fn s7_a_change_outside_the_bullets_subtree_is_a_change_too() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+        let changed = read(&dir, NOTES).replace("another note", "another note, outside");
+        write(&dir, NOTES, &changed);
+
+        assert_refused(&set_body(&dir, &hash, "- mine"), &dir, &[(NOTES, &changed)]);
+    }
+
+    #[test]
+    #[ignore = "S7"]
+    fn s7_the_id_moved_to_another_line_since_the_read_answers_409() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+        let original = read(&dir, NOTES);
+        let moved = original.replace(
+            "- Source @id(s1)\n  - first child\n  - second child\n- another note\n",
+            "- another note\n- Source @id(s1)\n  - first child\n  - second child\n",
+        );
+        assert_ne!(moved, original);
+        write(&dir, NOTES, &moved);
+
+        assert_refused(&set_body(&dir, &hash, "- mine"), &dir, &[(NOTES, &moved)]);
+    }
+
+    /// The bullet now lives in `other.md`: the hash read of `notes.md` matches neither file.
+    #[test]
+    #[ignore = "S7"]
+    fn s7_the_id_moved_to_another_file_since_the_read_answers_409_and_neither_is_written() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+        let notes =
+            read(&dir, NOTES).replace("- Source @id(s1)\n  - first child\n  - second child\n", "");
+        let other = "- elsewhere\n- Source @id(s1)\n  - first child\n  - second child\n";
+        write(&dir, NOTES, &notes);
+        write(&dir, "other.md", other);
+
+        assert_refused(
+            &set_body(&dir, &hash, "- mine"),
+            &dir,
+            &[(NOTES, &notes), ("other.md", other)],
+        );
+    }
+
+    /// A copy of the bullet in a file sorted before it now answers for the id.
+    #[test]
+    #[ignore = "S7"]
+    fn s7_the_id_copied_into_an_earlier_file_since_the_read_answers_409() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+        let original = read(&dir, NOTES);
+        write(&dir, "a.md", "- copy @id(s1)\n");
+
+        assert_refused(
+            &set_body(&dir, &hash, "- mine"),
+            &dir,
+            &[(NOTES, &original), ("a.md", "- copy @id(s1)\n")],
+        );
+    }
+
+    /// TODO(S7 decision): 409 (the source moved on; the client re-reads and finds it gone) rather than
+    /// today's 400 "No bullet with id".
+    #[test]
+    #[ignore = "S7"]
+    fn s7_the_bullet_deleted_since_the_read_answers_409_and_nothing_is_written() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+        let deleted = "- another note\n";
+        write(&dir, NOTES, deleted);
+
+        let answer = set_body(&dir, &hash, "- mine");
+
+        assert_refused(&answer, &dir, &[(NOTES, deleted)]);
+    }
+
+    #[test]
+    #[ignore = "S7"]
+    fn s7_the_file_deleted_since_the_read_answers_409_and_no_file_is_made() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+        std::fs::remove_file(dir.path().join(NOTES)).unwrap();
+
+        let answer = set_body(&dir, &hash, "- mine");
+
+        assert_eq!(answer["code"], 409, "{answer}");
+        assert!(!dir.path().join(NOTES).exists());
+    }
+
+    /// Content, not time: the same bytes written again (a checkout, a sync tool) are the file read.
+    #[test]
+    #[ignore = "S7"]
+    fn s7_the_same_bytes_written_again_since_the_read_still_write() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+        let same = read(&dir, NOTES);
+        write(&dir, NOTES, &same);
+
+        assert_eq!(set_body(&dir, &hash, "- mine")["code"], 200);
+    }
+
+    /// The hash is of the content as read, `\r` included: an untouched CRLF file is never a
+    /// mismatch (else a portal's push meets 409 on every retry).
+    #[test]
+    #[ignore = "S7"]
+    fn s7_a_crlf_file_untouched_since_the_read_writes() {
+        let dir = copy();
+        write(
+            &dir,
+            NOTES,
+            "- Source @id(s1)\r\n  - first child\r\n- another note\r\n",
+        );
+        let hash = sha_of(&dir, NOTES);
+        assert_eq!(
+            hash,
+            content_sha256("- Source @id(s1)\r\n  - first child\r\n- another note\r\n")
+        );
+
+        let answer = set_body(&dir, &hash, "- mine");
+
+        assert_eq!(answer["code"], 200, "{answer}");
+        assert_eq!(
+            read(&dir, NOTES),
+            "- Source @id(s1)\n  - mine\n- another note\n"
+        );
+    }
+
+    /// The BOM is part of what was read, and of the hash.
+    #[test]
+    #[ignore = "S7"]
+    fn s7_a_file_with_a_bom_untouched_since_the_read_writes() {
+        let dir = copy();
+        write(
+            &dir,
+            NOTES,
+            "\u{feff}- first line\n- Source @id(s1)\n  - first child\n",
+        );
+        let hash = sha_of(&dir, NOTES);
+
+        let answer = set_body(&dir, &hash, "- mine");
+
+        assert_eq!(answer["code"], 200, "{answer}");
+        assert_eq!(
+            read(&dir, NOTES),
+            "\u{feff}- first line\n- Source @id(s1)\n  - mine\n"
+        );
+    }
+
+    /// A hash core did not answer (another case, not hex, empty) is a mismatch, as in `file-set`.
+    /// Found by the S6 hunt, owned by no step yet: a BOM before the first line hides its bullet,
+    /// so a portal to it is drawn as removed.
+    #[test]
+    #[ignore = "BOM on the first line: Questions found, 2026-12-12"]
+    fn a_bullet_on_the_first_line_after_a_bom_resolves_by_uid() {
+        let dir = copy();
+        write(&dir, NOTES, "\u{feff}- Source @id(s1)\n  - first child\n");
+
+        let answer = run(&dir, &["bullet", "--uid", "s1"]);
+
+        assert_eq!(answer["bullet"]["address"], "notes.md:1", "{answer}");
+    }
+
+    #[test]
+    #[ignore = "S7"]
+    fn s7_a_hash_core_never_answered_is_a_mismatch() {
+        let dir = copy();
+        let original = read(&dir, NOTES);
+        let upper = sha_of(&dir, NOTES).to_uppercase();
+
+        for hash in [upper.as_str(), "not-a-hash", ""] {
+            assert_refused(&set_body(&dir, hash, "- mine"), &dir, &[(NOTES, &original)]);
+        }
+    }
+
+    /// The hash a client sends comes from the same read as the words it merges over: `bullet`
+    /// answers the `sha256` of the file it read, the one `file-get` answers.
+    /// TODO(S7 decision): or the desktop calls `file-get` itself (two reads, a gap between).
+    #[test]
+    #[ignore = "S7"]
+    fn s7_bullet_by_uid_answers_the_sha256_of_its_file() {
+        let dir = copy();
+
+        let answer = run(&dir, &["bullet", "--uid", "s1"]);
+
+        assert_eq!(answer["sha256"], sha_of(&dir, NOTES), "{answer}");
+    }
+
+    /// Under `--overlay --no-write` the file read is the overlay's: its hash is what is compared,
+    /// and a 409 answers no `files`.
+    #[test]
+    #[ignore = "S7"]
+    fn s7_under_no_write_the_hash_compared_is_the_overlays() {
+        let dir = copy();
+        let disk = read(&dir, NOTES);
+        let held = disk.replace("second child", "second child, held");
+        let overlay = serde_json::json!({ NOTES: held }).to_string();
+        let held_hash = content_sha256(&held);
+        let disk_hash = content_sha256(&disk);
+        let under = |hash: &str| {
+            run(
+                &dir,
+                &[
+                    "--overlay",
+                    &overlay,
+                    "--no-write",
+                    "bullet-set",
+                    "--uid",
+                    "s1",
+                    "--body",
+                    "- mine",
+                    "--expect-sha256",
+                    hash,
+                ],
+            )
+        };
+
+        let written = under(&held_hash);
+        let refused = under(&disk_hash);
+
+        assert_eq!(written["code"], 200, "{written}");
+        assert!(
+            written["files"][NOTES]["after"]
+                .as_str()
+                .unwrap()
+                .contains("  - mine\n")
+        );
+        assert_eq!(refused["code"], 409, "{refused}");
+        assert!(refused.get("files").is_none(), "{refused}");
+        assert_eq!(read(&dir, NOTES), disk);
+    }
+
+    #[test]
+    #[ignore = "S7"]
+    fn s7_the_flag_with_neither_text_nor_body_is_still_a_400() {
+        let dir = copy();
+        let hash = sha_of(&dir, NOTES);
+
+        let answer = run(
+            &dir,
+            &["bullet-set", "--uid", "s1", "--expect-sha256", &hash],
+        );
+
+        assert_eq!(answer["code"], 400, "{answer}");
+    }
+}
