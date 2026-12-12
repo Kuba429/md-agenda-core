@@ -156,6 +156,11 @@ holds the mechanical workflow and outranks this file for that.
   gets an id only when somebody asks for *that* bullet (`index --task-id` / `--uid` / `--file`).
 - **`bullet --uid` answers `null` with code 200 for an id nothing wears.** A removed source is
   something a client *draws*, and every client turns `code >= 400` into an error toast.
+- **`bullet-set --expect-sha256` answers 409 for an id nothing wears** (2026-12-12), where the
+  same write without the flag answers 400: the source moved on since the read, the client reads
+  again and finds it gone, so the two `--expect-sha256` flags mean one thing. The hash comes from
+  `bullet --uid`'s own read (`bullet_by_uid_hashed`), never a `file-get` beside it, so the words
+  merged over and the hash compared are one read.
 - **A path is how a client names a bullet it cannot address.** The outline editor's document has no
   blank lines and its own indent width, so a `path:line` from it is a guess. `bullet.rs`'s walk
   mirrors `markdown.ts::parseMarkdownIntoTree` and the answer carries the line's `text` so the

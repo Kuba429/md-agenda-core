@@ -1,5 +1,6 @@
 use crate::bullet::{
-    ChildPosition, bullet_add, bullet_append_to_file, bullet_by_address, bullet_by_uid, bullet_set,
+    BulletSet, ChildPosition, bullet_add, bullet_append_to_file, bullet_by_address,
+    bullet_by_uid_hashed, bullet_set_expecting,
 };
 use crate::bullet_search::search_bullets;
 use crate::config::AgendaConfig;
@@ -284,6 +285,11 @@ pub enum Commands {
         text: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         body: Option<String>,
+        /// Write only while the bullet's file is the content whose `sha256`
+        /// `bullet --uid` or `file-get` answered; a file that changed since, or a
+        /// bullet that is gone, is left alone and answers 409.
+        #[arg(long)]
+        expect_sha256: Option<String>,
     },
     /// Puts one bullet line under the bullet wearing `--uid`, as its first or
     /// last child (`last` when not given) — or, with `--file` instead, at the
@@ -770,7 +776,10 @@ fn handle_bullet(config: &AgendaConfig, uid: Option<&str>, address: Option<&str>
         (Some(_), Some(_)) => {
             json!({"code": 400, "error": "--uid and --address name two different bullets"})
         }
-        (Some(uid), None) => json!({"code": 200, "bullet": bullet_by_uid(config, uid)}),
+        (Some(uid), None) => match bullet_by_uid_hashed(config, uid) {
+            Some((bullet, sha256)) => json!({"code": 200, "bullet": bullet, "sha256": sha256}),
+            None => json!({"code": 200, "bullet": null}),
+        },
         (None, Some(address)) => match bullet_by_address(config, address) {
             Ok(bullet) => json!({"code": 200, "bullet": bullet}),
             Err(error) => json!({"code": 400, "error": error}),
@@ -784,12 +793,14 @@ fn handle_bullet_set(
     uid: &str,
     text: Option<&str>,
     body: Option<&str>,
+    expect: Option<&str>,
 ) -> Value {
     if text.is_none() && body.is_none() {
         return json!({"code": 400, "error": "Either --text or --body is required"});
     }
-    match bullet_set(config, uid, text, body) {
-        Ok(bullet) => json!({"code": 200, "bullet": bullet}),
+    match bullet_set_expecting(config, uid, text, body, expect) {
+        Ok(BulletSet::Written(bullet)) => json!({"code": 200, "bullet": bullet}),
+        Ok(BulletSet::MovedOn(why)) => json!({"code": 409, "error": why}),
         Err(error) => json!({"code": 400, "error": error}),
     }
 }
@@ -1136,9 +1147,18 @@ pub fn output_for(args: &Args) -> CliOutput {
         Commands::Bullet { uid, address } => {
             handle_bullet(&config, uid.as_deref(), address.as_deref())
         }
-        Commands::BulletSet { uid, text, body } => {
-            handle_bullet_set(&config, uid, text.as_deref(), body.as_deref())
-        }
+        Commands::BulletSet {
+            uid,
+            text,
+            body,
+            expect_sha256,
+        } => handle_bullet_set(
+            &config,
+            uid,
+            text.as_deref(),
+            body.as_deref(),
+            expect_sha256.as_deref(),
+        ),
         Commands::BulletAdd {
             uid,
             file,

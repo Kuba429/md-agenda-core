@@ -535,9 +535,14 @@ agenda-core bullet --address notes.md:12
 # {"code":200,"bullet":{"address":"notes.md:12","uid":"7","path":"3.1",
 #   "text":"first child @id(7)\ncontinuation line",
 #   "body":"- TODO grandchild @id(t1)\n- second",
-#   "task":null}}
+#   "task":null},
+#  "sha256":"…"}                             # --uid only: the hash of notes.md as read
 agenda-core bullet --uid nope               # {"code":200,"bullet":null}
 ```
+
+With `--uid` the answer also carries `sha256`, the hash of the whole file the
+bullet was read from, as `file-get` answers it: what `bullet-set
+--expect-sha256` takes, from the same read as the words.
 
 | Field | What it is |
 |-------|------------|
@@ -570,6 +575,24 @@ file already uses for its children, with the body's own nesting kept. A field
 not given is left as it was; at least one must be. Answers the bullet re-read
 from disk, in `bullet`'s shape, so what comes back is what was kept. Refused
 under `--input`.
+
+```bash
+agenda-core bullet-set --uid 7 --body "- mine" --expect-sha256 <sha256>   # only over what was read; else 409
+```
+
+`--expect-sha256` is `file-set`'s compare-and-swap for a bullet: `<sha256>` is
+what `bullet --uid` (or `file-get`) answered for the file the bullet is in.
+When that file changed since — anywhere, not only in the bullet — or the id now
+lives in another file, or no bullet wears it any more, or the file is gone,
+nothing is written and the answer is a 409:
+`{"code":409,"error":"notes.md changed since it was read"}` (or `"No bullet
+wears id 7 any more"`). Read again, merge, write again. The hash is of the
+content, so the same bytes written back meanwhile are no change; a CRLF file or
+a byte-order mark is part of what is hashed. Under `--overlay --no-write` the
+content compared is the overlay's, and a 409 answers no `files`. Without the
+flag `bullet-set` writes over whatever is there, and an id nothing wears is a
+400. Like `file-set`, the compare and the write are two steps: a write landing
+between them is not seen.
 
 ## `bullet-add` — Add one child under a bullet by its id
 
@@ -990,6 +1013,6 @@ Mutations return a `code` field:
 
 - `200` on success, with command-specific fields (e.g., `"message"`, `"task"`, `"taskId"`, `"newLine"`)
 - `400` on failure, e.g.: `{"code": 400, "error": "Invalid state: XYZ"}`
-- `409` when `file-set --expect-sha256` finds the file changed since it was read, or `--expect-absent` finds one there
+- `409` when `file-set --expect-sha256` or `bullet-set --expect-sha256` finds the file changed since it was read (or the bullet gone), or `--expect-absent` finds one there
 
 All errors — I/O failures included — use this JSON format. No panics, no stderr-only messages, no non-zero exit codes.

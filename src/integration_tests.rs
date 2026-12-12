@@ -7053,7 +7053,6 @@ mod bullet_set_expect_scenario {
     // ---- S7 -------------------------------------------------------------------------------
 
     #[test]
-    #[ignore = "S7"]
     fn s7_a_hash_of_the_file_as_it_is_writes_and_answers_the_bullet() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);
@@ -7066,7 +7065,6 @@ mod bullet_set_expect_scenario {
     }
 
     #[test]
-    #[ignore = "S7"]
     fn s7_a_file_changed_since_the_read_answers_file_sets_409_and_writes_nothing() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);
@@ -7081,7 +7079,6 @@ mod bullet_set_expect_scenario {
 
     /// A change elsewhere in the file counts: the hash is of the whole file, not of the bullet.
     #[test]
-    #[ignore = "S7"]
     fn s7_a_change_outside_the_bullets_subtree_is_a_change_too() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);
@@ -7092,7 +7089,6 @@ mod bullet_set_expect_scenario {
     }
 
     #[test]
-    #[ignore = "S7"]
     fn s7_the_id_moved_to_another_line_since_the_read_answers_409() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);
@@ -7109,7 +7105,6 @@ mod bullet_set_expect_scenario {
 
     /// The bullet now lives in `other.md`: the hash read of `notes.md` matches neither file.
     #[test]
-    #[ignore = "S7"]
     fn s7_the_id_moved_to_another_file_since_the_read_answers_409_and_neither_is_written() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);
@@ -7128,7 +7123,6 @@ mod bullet_set_expect_scenario {
 
     /// A copy of the bullet in a file sorted before it now answers for the id.
     #[test]
-    #[ignore = "S7"]
     fn s7_the_id_copied_into_an_earlier_file_since_the_read_answers_409() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);
@@ -7142,10 +7136,9 @@ mod bullet_set_expect_scenario {
         );
     }
 
-    /// TODO(S7 decision): 409 (the source moved on; the client re-reads and finds it gone) rather than
-    /// today's 400 "No bullet with id".
+    /// 409, not the 400 "No bullet with id" a write without the flag answers: the source moved on, and
+    /// the client re-reads and finds it gone.
     #[test]
-    #[ignore = "S7"]
     fn s7_the_bullet_deleted_since_the_read_answers_409_and_nothing_is_written() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);
@@ -7158,7 +7151,6 @@ mod bullet_set_expect_scenario {
     }
 
     #[test]
-    #[ignore = "S7"]
     fn s7_the_file_deleted_since_the_read_answers_409_and_no_file_is_made() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);
@@ -7172,7 +7164,6 @@ mod bullet_set_expect_scenario {
 
     /// Content, not time: the same bytes written again (a checkout, a sync tool) are the file read.
     #[test]
-    #[ignore = "S7"]
     fn s7_the_same_bytes_written_again_since_the_read_still_write() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);
@@ -7185,7 +7176,6 @@ mod bullet_set_expect_scenario {
     /// The hash is of the content as read, `\r` included: an untouched CRLF file is never a
     /// mismatch (else a portal's push meets 409 on every retry).
     #[test]
-    #[ignore = "S7"]
     fn s7_a_crlf_file_untouched_since_the_read_writes() {
         let dir = copy();
         write(
@@ -7210,7 +7200,6 @@ mod bullet_set_expect_scenario {
 
     /// The BOM is part of what was read, and of the hash.
     #[test]
-    #[ignore = "S7"]
     fn s7_a_file_with_a_bom_untouched_since_the_read_writes() {
         let dir = copy();
         write(
@@ -7261,7 +7250,6 @@ mod bullet_set_expect_scenario {
 
     /// A hash core did not answer (another case, not hex, empty) is a mismatch, as in `file-set`.
     #[test]
-    #[ignore = "S7"]
     fn s7_a_hash_core_never_answered_is_a_mismatch() {
         let dir = copy();
         let original = read(&dir, NOTES);
@@ -7274,9 +7262,7 @@ mod bullet_set_expect_scenario {
 
     /// The hash a client sends comes from the same read as the words it merges over: `bullet`
     /// answers the `sha256` of the file it read, the one `file-get` answers.
-    /// TODO(S7 decision): or the desktop calls `file-get` itself (two reads, a gap between).
     #[test]
-    #[ignore = "S7"]
     fn s7_bullet_by_uid_answers_the_sha256_of_its_file() {
         let dir = copy();
 
@@ -7288,7 +7274,6 @@ mod bullet_set_expect_scenario {
     /// Under `--overlay --no-write` the file read is the overlay's: its hash is what is compared,
     /// and a 409 answers no `files`.
     #[test]
-    #[ignore = "S7"]
     fn s7_under_no_write_the_hash_compared_is_the_overlays() {
         let dir = copy();
         let disk = read(&dir, NOTES);
@@ -7330,7 +7315,6 @@ mod bullet_set_expect_scenario {
     }
 
     #[test]
-    #[ignore = "S7"]
     fn s7_the_flag_with_neither_text_nor_body_is_still_a_400() {
         let dir = copy();
         let hash = sha_of(&dir, NOTES);

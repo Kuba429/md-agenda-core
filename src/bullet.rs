@@ -15,7 +15,7 @@
 use serde::Serialize;
 
 use crate::config::AgendaConfig;
-use crate::files::resolve_vault_path;
+use crate::files::{content_sha256, resolve_vault_path};
 use crate::index::bullet_wearing;
 use crate::line;
 use crate::outline::Outline;
@@ -123,15 +123,26 @@ pub fn bullet_by_address(config: &AgendaConfig, address: &str) -> Result<BulletR
 /// The bullet wearing `uid`, wherever it has moved to — or `None`. A source
 /// that no longer exists is an *answer*: a portal draws it as removed.
 pub fn bullet_by_uid(config: &AgendaConfig, uid: &str) -> Option<BulletRef> {
+    bullet_by_uid_hashed(config, uid).map(|(bullet, _)| bullet)
+}
+
+/// `bullet_by_uid`, and the `sha256` of the file it was read from, as `file-get`
+/// answers it: from the same read, so a write handed it back meets the words read.
+pub fn bullet_by_uid_hashed(config: &AgendaConfig, uid: &str) -> Option<(BulletRef, String)> {
     let (filename, index) = bullet_wearing(config, uid)?;
-    let file = OutlinedFile::read(&config.source, &filename)?;
-    Some(resolve(
-        config,
-        &filename,
-        file.lines(),
-        file.outline(),
-        index,
-    ))
+    let (file, content) = OutlinedFile::read_content(&config.source, &filename)?;
+    let bullet = resolve(config, &filename, file.lines(), file.outline(), index);
+    Some((bullet, content_sha256(&content)))
+}
+
+/// What a `bullet-set` did.
+#[derive(Debug)]
+pub enum BulletSet {
+    /// The bullet as written, re-read.
+    Written(Box<BulletRef>),
+    /// The file it is in changed since the read whose hash was expected, or it is
+    /// gone: nothing written, and why.
+    MovedOn(String),
 }
 
 /// `"3.1"` → `[3, 1]`; an empty string is the empty path.
@@ -163,11 +174,40 @@ pub fn bullet_set(
     text: Option<&str>,
     body: Option<&str>,
 ) -> Result<BulletRef, String> {
-    let (filename, index) =
-        bullet_wearing(config, uid).ok_or_else(|| format!("No bullet with id {}", uid))?;
-    let Some(mut file) = OutlinedFile::read(&config.source, &filename) else {
-        return Err(format!("No such file: {}", filename));
+    match bullet_set_expecting(config, uid, text, body, None)? {
+        BulletSet::Written(bullet) => Ok(*bullet),
+        BulletSet::MovedOn(why) => Err(why),
+    }
+}
+
+/// `bullet_set`; `expect`, the `sha256` of the file as last read (`file-get`, `bullet --uid`),
+/// makes it `file-set --expect-sha256`'s compare-and-swap: a file that changed
+/// since, or a bullet that is gone, is left alone. The hash is of the file the id
+/// is in now, so a bullet moved to another file is a change too.
+pub fn bullet_set_expecting(
+    config: &AgendaConfig,
+    uid: &str,
+    text: Option<&str>,
+    body: Option<&str>,
+    expect: Option<&str>,
+) -> Result<BulletSet, String> {
+    let gone = || format!("No bullet wears id {} any more", uid);
+    let Some((filename, index)) = bullet_wearing(config, uid) else {
+        return match expect {
+            Some(_) => Ok(BulletSet::MovedOn(gone())),
+            None => Err(format!("No bullet with id {}", uid)),
+        };
     };
+    let Some((mut file, content)) = OutlinedFile::read_content(&config.source, &filename) else {
+        return match expect {
+            Some(_) => Ok(BulletSet::MovedOn(gone())),
+            None => Err(format!("No such file: {}", filename)),
+        };
+    };
+    if expect.is_some_and(|expected| content_sha256(&content) != expected) {
+        let why = format!("{} changed since it was read", filename);
+        return Ok(BulletSet::MovedOn(why));
+    }
 
     let continuation: Option<Vec<&str>> = match text {
         Some(text) => {
@@ -191,6 +231,7 @@ pub fn bullet_set(
     file.commit(&config.source)?;
 
     bullet_by_address(config, &format!("{}:{}", filename, index + 1))
+        .map(|bullet| BulletSet::Written(Box::new(bullet)))
 }
 
 /// Puts one bullet line under the bullet wearing `uid`, first or last among its
