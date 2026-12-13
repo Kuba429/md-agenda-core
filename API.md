@@ -10,7 +10,7 @@ written against. Neither parses markdown itself.
 
 | Flag | Description |
 |------|-------------|
-| `--vault-dir <PATH>` | The vault to work in. Falls back to the `AGENDA_VAULT_DIR` environment variable. |
+| `--vault-dir <PATH>` | The vault to work in. Falls back to the `AGENDA_VAULT_DIR` environment variable. A path that is not a directory is refused by every command (`{"code":400,…}`), never read as an empty vault. |
 | `--input <JSON>` | Read the vault's content from a JSON object of vault-relative path → content, instead of from a directory. **Read-only**: a command that writes is refused, because handed-in content has nowhere to be written back to. Used for a file's previous version, which lives only inside git. |
 | `--overlay <JSON>` | Some files' content handed in **over** the vault directory: a JSON object of vault-relative path → content, written as the vault names the file (`notes/a.md`, never `./notes/a.md`). Every read takes these files from here and the rest from disk. Excludes `--input`. See [Overlay and no-write](#overlay-and-no-write). |
 | `--no-write` | Run a write command into the overlay instead of the vault, and answer the files it changed. Needs `--overlay` (it may be `{}`). A read accepts it and ignores it. |
@@ -936,7 +936,7 @@ Every command returns exactly one JSON object (success or error). Clients should
 - `400` — refused (the `error` field describes the problem)
 - `404` — `change`/`set --uid` naming an id no task wears; nothing written
 - `409` — a compare-and-swap that lost (`--expect-sha256`, `--expect-absent`); read again
-- `500` — `search-bullets` could not search
+- `500` — `get` or `search-bullets` could not read the vault
 
 A query that cannot be read says where: `query error at position 4: …`, the
 0-based character the parser stopped at (the input's length when it ran out).

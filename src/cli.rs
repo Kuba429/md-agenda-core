@@ -640,7 +640,10 @@ pub(crate) fn handle_get_filtered_tasks(
         body: include_body,
         sort: sort.clone().unwrap_or_default(),
     };
-    json!(query.tasks(&include).unwrap_or_default())
+    match query.tasks(&include) {
+        Ok(tasks) => json!(tasks),
+        Err(e) => json!({"code": 500, "error": e}),
+    }
 }
 
 fn target_address(

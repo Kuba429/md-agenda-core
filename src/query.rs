@@ -533,9 +533,7 @@ impl<'a> Query<'a> {
             }
             None => (QueryContext::default(), GrepStrategy::All),
         };
-        let tasks = repo
-            .load_tasks_for_query(&strategy, include.body)
-            .or_else(|_| repo.load_all_tasks(include.body))?;
+        let tasks = repo.load_tasks_for_query(&strategy, include.body)?;
 
         let mut tasks = self.filter_in(tasks, &context);
         tasks_sort(self.config, &mut tasks, &include.sort);

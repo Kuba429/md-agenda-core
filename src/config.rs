@@ -81,8 +81,16 @@ impl AgendaConfig {
         }
     }
 
-    /// An unreadable file is an error, never a fallback to the defaults.
+    /// An unreadable file is an error, never a fallback to the defaults, and so
+    /// is a vault that is not a directory: read as empty, it answers an agenda
+    /// with nothing to do.
     pub fn load(vault_dir: PathBuf) -> Result<AgendaConfig, String> {
+        if !vault_dir.is_dir() {
+            return Err(format!(
+                "The vault {} is not a directory",
+                vault_dir.display()
+            ));
+        }
         let mut config = Self::new(vault_dir);
         let path = config.vault_dir.join(CONFIG_PATH);
         let Some(file) = read_config_file(&path)? else {

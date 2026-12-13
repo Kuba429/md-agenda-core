@@ -7391,3 +7391,40 @@ mod change_unknown_state {
         assert!(vault.read("tasks.md").starts_with("- DONE keep me\n"));
     }
 }
+
+/// A vault that is not a directory is refused at config load, by every command.
+#[cfg(test)]
+mod missing_vault {
+    use super::scenarios::*;
+    use crate::cli::{Args, CliOutput, output_for};
+    use clap::Parser;
+
+    fn answer(vault: &std::path::Path, command: &str) -> serde_json::Value {
+        let vault = vault.to_string_lossy().to_string();
+        match output_for(&Args::parse_from([
+            "agenda-core",
+            "--vault-dir",
+            &vault,
+            command,
+        ])) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        }
+    }
+
+    #[test]
+    fn a_vault_that_is_not_a_directory_is_refused() {
+        let absent = answer(&vault_path("missing-vault").join("absent"), "get");
+        assert_eq!(absent["code"], 400, "{absent}");
+        assert!(absent["error"].as_str().unwrap().contains("absent"));
+
+        let file = answer(
+            &vault_path("missing-vault").join("not-a-folder.md"),
+            "states",
+        );
+        assert_eq!(file["code"], 400, "{file}");
+
+        let folder = answer(&vault_path("missing-vault"), "get");
+        assert!(folder.is_array(), "{folder}");
+    }
+}
