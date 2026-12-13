@@ -720,6 +720,9 @@ pub fn task_change(
     change: &LineChange,
 ) -> Result<(), String> {
     change.tags.check(config)?;
+    if let Some(state) = change.state.filter(|state| !config.is_valid_state(state)) {
+        return Err(format!("Invalid state: {}", state));
+    }
     let (mut file, index) = load_task_at(config, task_id)?;
     file.replace_line(index, change.applied_to(config, file.line(index)));
     file.commit(&config.source)

@@ -7356,3 +7356,38 @@ mod bullet_set_expect_scenario {
         assert_eq!(answer["code"], 400, "{answer}");
     }
 }
+
+/// `change --state` with a word outside the vocabulary: refused, nothing written.
+#[cfg(test)]
+mod change_unknown_state {
+    use crate::cli::handle_change;
+    use crate::task::TagChange;
+    use crate::test_support::TempVault;
+
+    fn change(vault: &TempVault, state: &str) -> serde_json::Value {
+        handle_change(
+            &vault.config,
+            Some("tasks.md:1"),
+            None,
+            Some(state),
+            None,
+            &TagChange::default(),
+        )
+    }
+
+    #[test]
+    fn a_state_that_is_not_a_state_is_refused_and_nothing_is_written() {
+        let vault = TempVault::from_scenario("change-unknown-state", &["tasks.md"]);
+        let before = vault.read("tasks.md");
+
+        let answer = change(&vault, "BOGUS");
+
+        assert_eq!(answer["code"], 400, "{answer}");
+        assert_eq!(vault.read("tasks.md"), before);
+
+        let answer = change(&vault, "DONE");
+
+        assert_eq!(answer["code"], 200, "{answer}");
+        assert!(vault.read("tasks.md").starts_with("- DONE keep me\n"));
+    }
+}

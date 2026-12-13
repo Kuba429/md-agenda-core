@@ -313,7 +313,9 @@ agenda-core change (--task-id <ID> | --uid <UID>) [--state <STATE>] [--property 
 ```
 
 `--uid` names the task by its `@id(...)` wherever it is now, as `set --uid` does;
-an id nothing wears is a 404 and nothing is written. Every edit one `change`
+an id nothing wears is a 404 and nothing is written. A `--state` that is not one
+of `agenda-core states` is a 400 and nothing is written — written, the line would
+no longer be a task. Every edit one `change`
 asks for is made on one read of the file and written once, in the order state,
 property, removed tags, added tags — a refusal writes nothing, never the first
 edit alone.
