@@ -21,7 +21,7 @@ use crate::task::task_capture;
 use crate::task::task_parent_get;
 use crate::task::{LineChange, TagChange, task_change};
 use crate::task::{
-    Task, TaskFields, task_at, task_get_by_id, task_get_direct_children, task_line_set,
+    Task, TaskFields, resolve_task_tree, task_at, task_get_direct_children, task_line_set,
     task_set_fields,
 };
 use clap::Parser;
@@ -570,7 +570,7 @@ fn index_target(
 }
 
 fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
-    let task = task_wearing(config, wanted).map(|address| task_get_by_id(config, &address));
+    let task = task_wearing(config, wanted).map(|address| resolve_task_tree(config, &address));
     json!({ "task": task })
 }
 
@@ -699,7 +699,7 @@ pub(crate) fn handle_set(
     // caching it would think the task has no subtasks.
     match task_set_fields(config, id, fields) {
         Ok(_) => {
-            json!({"code": 200, "message": "task updated", "task": task_get_by_id(config, id)})
+            json!({"code": 200, "message": "task updated", "task": resolve_task_tree(config, id)})
         }
         Err(e) => json!({"code": 400, "error": e}),
     }
@@ -726,7 +726,7 @@ pub(crate) fn handle_change(
         tags: *tags,
     };
     match task_change(config, &resolved, &change) {
-        Ok(()) => json!({"code": 200, "task": task_get_by_id(config, &resolved)}),
+        Ok(()) => json!({"code": 200, "task": resolve_task_tree(config, &resolved)}),
         Err(e) => json!({"code": 400, "error": e}),
     }
 }
@@ -765,7 +765,7 @@ fn handle_capture(
             "code": 200,
             "message": "task captured",
             "taskId": task_id,
-            "task": task_get_by_id(config, &task_id),
+            "task": resolve_task_tree(config, &task_id),
         }),
         Err(e) => json!({"code": 400, "error": e}),
     }

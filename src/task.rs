@@ -107,10 +107,6 @@ pub fn has_state(config: &AgendaConfig, line: &str) -> bool {
     written_state(config, line).is_some()
 }
 
-pub fn task_get_by_id(config: &AgendaConfig, task_id: &str) -> Task {
-    resolve_task_tree(config, task_id)
-}
-
 pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
     let (file, index) = load_at(config, address).ok()?;
     let line = file.line(index);
@@ -215,7 +211,7 @@ pub(crate) fn parent_task_line(
 pub fn task_parent_get(config: &AgendaConfig, child_id: &str) -> Option<Task> {
     let (file, _) = load_at(config, child_id).ok()?;
     let parent_id = compute_parent(config, child_id, &file)?;
-    Some(task_get_by_id(config, &parent_id))
+    Some(resolve_task_tree(config, &parent_id))
 }
 
 #[cfg(test)]

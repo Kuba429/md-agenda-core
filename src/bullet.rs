@@ -21,7 +21,7 @@ use crate::line;
 use crate::outline::Outline;
 pub use crate::outlined_file::ChildPosition;
 use crate::outlined_file::OutlinedFile;
-use crate::task::{Task, dedent_lines, has_state, task_get_by_id};
+use crate::task::{Task, dedent_lines, has_state, resolve_task_tree};
 
 /// One bullet, resolved: where it is, what it says, and what hangs under it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -78,7 +78,7 @@ pub(crate) fn resolve(
     let line = &lines[index];
     let (text, body) = split_text_and_body(outline, lines, index);
     let task = if has_state(config, line) {
-        Some(task_get_by_id(config, &address))
+        Some(resolve_task_tree(config, &address))
     } else {
         None
     };

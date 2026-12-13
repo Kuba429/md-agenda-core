@@ -2620,7 +2620,7 @@ mod outline {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::{Task, task_get_by_id, tasks_resolve_trees};
+    use crate::task::{Task, resolve_task_tree, tasks_resolve_trees};
 
     pub fn config(scenario: &str) -> AgendaConfig {
         AgendaConfig::new(vault_path(scenario))
@@ -2648,7 +2648,7 @@ mod outline {
     /// One task with its subtree and body — what `get --task-id` answers, and
     /// what the kanban's hover preview counts subtasks from.
     pub fn tree(scenario: &str, title: &str) -> Task {
-        task_get_by_id(&config(scenario), &id_of(scenario, title))
+        resolve_task_tree(&config(scenario), &id_of(scenario, title))
     }
 
     pub fn child_titles(scenario: &str, title: &str) -> Vec<String> {
@@ -3013,7 +3013,7 @@ mod code_block_mutations {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::index::{IndexTarget, index_task, index_vault};
-    use crate::task::{TaskFields, task_capture, task_get_by_id, task_set_fields};
+    use crate::task::{TaskFields, resolve_task_tree, task_capture, task_set_fields};
     use std::collections::HashMap;
     use tempfile::TempDir;
 
@@ -3059,7 +3059,7 @@ mod code_block_mutations {
         assert_eq!(after[7], "  * TODO new child");
         assert_eq!(after[8..], before[7..]);
 
-        let parent = task_get_by_id(&config, "file.md:1");
+        let parent = resolve_task_tree(&config, "file.md:1");
         let children: Vec<&str> = parent.children.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(children, vec!["existing child", "new child"]);
     }
@@ -3081,7 +3081,7 @@ mod code_block_mutations {
         assert_eq!(id, "file.md:13");
         assert_eq!(lines(&dir)[12], "    * TODO captured child");
 
-        let parent = task_get_by_id(&config, "file.md:8");
+        let parent = resolve_task_tree(&config, "file.md:8");
         let children: Vec<&str> = parent.children.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(children, vec!["real child", "captured child"]);
     }
@@ -5298,7 +5298,7 @@ mod one_outline_rule {
     use crate::bullet_search::search_bullets;
     use crate::config::AgendaConfig;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::{TaskFields, task_capture, task_get_by_id, task_set_fields};
+    use crate::task::{TaskFields, resolve_task_tree, task_capture, task_set_fields};
     use std::collections::HashMap;
 
     const SCENARIO: &str = "one-outline-rule";
@@ -5318,7 +5318,7 @@ mod one_outline_rule {
     }
 
     fn child_ids(address: &str) -> Vec<String> {
-        task_get_by_id(&config(), address)
+        resolve_task_tree(&config(), address)
             .children
             .into_iter()
             .map(|child| child.id)
@@ -5359,7 +5359,7 @@ mod one_outline_rule {
         let b = format!("{}:8", file);
 
         assert_eq!(child_ids(&a), vec![b.clone()]);
-        assert_eq!(task_get_by_id(&config(), &a).body, "## B\n  - TODO B");
+        assert_eq!(resolve_task_tree(&config(), &a).body, "## B\n  - TODO B");
         assert_eq!(listed_parent(&b), Some(a));
         assert_eq!(bullet_by_address(&config(), &b).unwrap().path, "0.0");
         assert_eq!(captured_under(file, 6), format!("{}:9", file));
@@ -5372,7 +5372,10 @@ mod one_outline_rule {
         let step = format!("{}:8", file);
 
         assert_eq!(child_ids(&a), vec![step.clone()]);
-        assert_eq!(task_get_by_id(&config(), &a).body, "## Plan\n- TODO step");
+        assert_eq!(
+            resolve_task_tree(&config(), &a).body,
+            "## Plan\n- TODO step"
+        );
         assert_eq!(bullet_by_address(&config(), &step).unwrap().path, "0.0");
         assert_eq!(
             bullet_by_address(&config(), &a).unwrap().text,
@@ -5389,7 +5392,7 @@ mod one_outline_rule {
         assert_eq!(child_ids(&a), vec![b.clone()]);
         assert_eq!(bullet_by_address(&config(), &b).unwrap().path, "0.0");
         assert_eq!(
-            task_get_by_id(&config(), &a).body,
+            resolve_task_tree(&config(), &a).body,
             "```\n- TODO not a task\n```\n  - TODO B"
         );
         let addresses: Vec<String> = MarkdownTaskRepository::new(config())
@@ -5408,7 +5411,7 @@ mod one_outline_rule {
         let a = format!("{}:6", file);
 
         assert_eq!(
-            task_get_by_id(&config(), &a).body,
+            resolve_task_tree(&config(), &a).body,
             "#later follow up\n- TODO A1"
         );
         assert_eq!(child_ids(&a), vec![format!("{}:8", file)]);
@@ -5438,7 +5441,7 @@ mod one_outline_rule {
         let file = "blank-line-kept.md";
 
         assert_eq!(
-            task_get_by_id(&config(), &format!("{}:6", file)).body,
+            resolve_task_tree(&config(), &format!("{}:6", file)).body,
             "first line\n\nlater prose"
         );
         let written = set_body(file, 6, "one\n\ntwo");
@@ -5461,7 +5464,7 @@ mod one_outline_rule {
         assert_eq!(child_ids(&at(9)), vec![at(10)]);
         assert_eq!(bullet_by_address(&config(), &at(12)).unwrap().path, "1.0.0");
         assert_eq!(
-            task_get_by_id(&config(), &at(10)).body,
+            resolve_task_tree(&config(), &at(10)).body,
             "between the children\n  - TODO C2"
         );
     }
@@ -5471,7 +5474,7 @@ mod one_outline_rule {
         let file = "indented-heading-in-body.md";
 
         assert_eq!(
-            task_get_by_id(&config(), &format!("{}:6", file)).body,
+            resolve_task_tree(&config(), &format!("{}:6", file)).body,
             "body\n## sub\nmore"
         );
         let written = set_body(file, 6, "new");
