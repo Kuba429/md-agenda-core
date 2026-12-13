@@ -16,6 +16,10 @@ use crate::line;
 /// stray run of backticks hides nothing.
 pub fn code_lines<S: AsRef<str>>(lines: &[S]) -> Vec<bool> {
     let mut inside = vec![false; lines.len()];
+    // Per marker, the shortest fence a search found no closer for: nothing
+    // later closes one as long or longer either, so it is not searched again,
+    // which kept a file of unclosed fences from being read once per fence.
+    let mut never_closed: Vec<(char, usize)> = Vec::new();
     let mut i = 0;
 
     while i < lines.len() {
@@ -23,8 +27,18 @@ pub fn code_lines<S: AsRef<str>>(lines: &[S]) -> Vec<bool> {
             i += 1;
             continue;
         };
-        let Some(close) = (i + 1..lines.len()).find(|&j| fence.is_closed_by(lines[j].as_ref()))
-        else {
+        let known_unclosed = never_closed
+            .iter()
+            .any(|&(marker, length)| marker == fence.marker && fence.length >= length);
+        let close = match known_unclosed {
+            true => None,
+            false => (i + 1..lines.len()).find(|&j| fence.is_closed_by(lines[j].as_ref())),
+        };
+        let Some(close) = close else {
+            if !known_unclosed {
+                never_closed.retain(|&(marker, _)| marker != fence.marker);
+                never_closed.push((fence.marker, fence.length));
+            }
             i += 1;
             continue;
         };
@@ -217,6 +231,14 @@ mod tests {
         assert_eq!(
             marked("````\nx\n```\ncode\n```\nafter"),
             vec![false, false, false, true, true, false]
+        );
+    }
+
+    #[test]
+    fn an_open_fence_of_one_marker_leaves_the_other_marker_closable() {
+        assert_eq!(
+            marked("~~~\n```\ncode\n```\n~~~~ rust\nlater"),
+            vec![false, false, true, true, false, false]
         );
     }
 
