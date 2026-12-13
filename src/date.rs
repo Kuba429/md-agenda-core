@@ -48,25 +48,25 @@ pub fn resolve_date(expr: &str) -> Option<String> {
     if is_date_literal(expr) {
         return Some(expr.to_string());
     }
-    resolve_via_gnu_date(&to_gnu_expression(expr)?)
+    resolve_via_gnu_date(&to_gnu_expression(expr))
 }
 
 /// Rewrites the expression into one GNU `date` understands. `today+3` is ours,
 /// not its: it reads that as a malformed time, but understands `today 3 days`.
 /// Everything else is already English and passes through.
-fn to_gnu_expression(expr: &str) -> Option<String> {
+fn to_gnu_expression(expr: &str) -> String {
     let Some(caps) = TODAY_RE.captures(expr) else {
-        return Some(expr.to_string());
+        return expr.to_string();
     };
     let Some(offset) = caps.get(1) else {
-        return Some("today".to_string());
+        return "today".to_string();
     };
     let offset: String = offset
         .as_str()
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
-    Some(format!("today {} days", offset))
+    format!("today {} days", offset)
 }
 
 /// Asks GNU `date` what the expression means, as a day when it names a day and
@@ -161,16 +161,16 @@ mod tests {
 
     #[test]
     fn translates_the_today_shorthand_for_gnu_date() {
-        assert_eq!(to_gnu_expression("today").unwrap(), "today");
-        assert_eq!(to_gnu_expression("today+3").unwrap(), "today +3 days");
-        assert_eq!(to_gnu_expression("today-7").unwrap(), "today -7 days");
-        assert_eq!(to_gnu_expression("TODAY + 3").unwrap(), "today +3 days");
+        assert_eq!(to_gnu_expression("today"), "today");
+        assert_eq!(to_gnu_expression("today+3"), "today +3 days");
+        assert_eq!(to_gnu_expression("today-7"), "today -7 days");
+        assert_eq!(to_gnu_expression("TODAY + 3"), "today +3 days");
     }
 
     #[test]
     fn leaves_natural_language_for_gnu_date_to_read() {
-        assert_eq!(to_gnu_expression("next friday").unwrap(), "next friday");
-        assert_eq!(to_gnu_expression("tomorrow").unwrap(), "tomorrow");
+        assert_eq!(to_gnu_expression("next friday"), "next friday");
+        assert_eq!(to_gnu_expression("tomorrow"), "tomorrow");
     }
 
     #[test]
