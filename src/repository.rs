@@ -12,12 +12,12 @@ pub trait TaskRepository: Send + Sync {
     fn load_tasks(&self) -> Result<Vec<Task>, String>;
 }
 
-pub struct MarkdownTaskRepository {
-    config: AgendaConfig,
+pub struct MarkdownTaskRepository<'a> {
+    config: &'a AgendaConfig,
 }
 
-impl MarkdownTaskRepository {
-    pub fn new(config: AgendaConfig) -> Self {
+impl<'a> MarkdownTaskRepository<'a> {
+    pub fn new(config: &'a AgendaConfig) -> Self {
         MarkdownTaskRepository { config }
     }
 
@@ -30,7 +30,7 @@ impl MarkdownTaskRepository {
         strategy: &GrepStrategy,
         include_body: bool,
     ) -> Result<Vec<Task>, String> {
-        let addresses = tasks_grep(&self.config, &strategy.lines(&self.config.states))
+        let addresses = tasks_grep(self.config, &strategy.lines(&self.config.states))
             .map_err(|e| e.to_string())?;
         Ok(self.parse(addresses, include_body))
     }
@@ -67,9 +67,9 @@ impl MarkdownTaskRepository {
                     .iter()
                     .filter_map(|line_nr| {
                         let id = format!("{}:{}", filename, line_nr);
-                        let mut task = task_get_from_lines(&self.config, &id, &lines)?;
+                        let mut task = task_get_from_lines(self.config, &id, &lines)?;
                         let index = line_nr - 1;
-                        task.parent = parent_task_line(&self.config, &outline, &lines, index)
+                        task.parent = parent_task_line(self.config, &outline, &lines, index)
                             .map(|parent| format!("{}:{}", filename, parent + 1));
                         if include_body {
                             task.body = body_in(&outline, &lines, index);
@@ -84,7 +84,7 @@ impl MarkdownTaskRepository {
     }
 }
 
-impl TaskRepository for MarkdownTaskRepository {
+impl TaskRepository for MarkdownTaskRepository<'_> {
     fn load_tasks(&self) -> Result<Vec<Task>, String> {
         self.load_all_tasks(false)
     }

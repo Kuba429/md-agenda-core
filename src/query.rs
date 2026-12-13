@@ -554,7 +554,7 @@ impl<'a> Query<'a> {
 
     /// The tasks the query matches, read from the vault.
     pub fn tasks(&self, include: &Include) -> Result<Vec<Task>, String> {
-        let repo = MarkdownTaskRepository::new(self.config.clone());
+        let repo = MarkdownTaskRepository::new(self.config);
         let (context, strategy) = match &self.expr {
             Some(expr) => {
                 let context = QueryContext::resolve(self.config, expr);

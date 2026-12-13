@@ -110,8 +110,8 @@ holds the mechanical workflow and outranks this file for that.
   mechanism serves both: reads take overlaid files from the request; under `--no-write` a write
   lands in the overlay — so a later read in the same command sees it (**the sink feeds the
   source**) — and the answer lists `files` with `before`/`after`. The overlay is shared behind an
-  `Arc` because `MarkdownTaskRepository::new(config.clone())` clones the config mid-command; a
-  clone that wrote into its own copy would lose the write.
+  `Arc` so a cloned config writes into the same overlay; a clone that wrote into its own copy
+  would lose the write.
 - **Every walker of the vault reads through `scan.rs`** (2026-12-06), which asks `source.list_files()` and
   reads each file once, overlay and `Memory` included — so a new reader needs no overlay case of its
   own. The file set is `list_files`' (`.md`, no dotfiles, a symlinked folder once; `.gitignore` is not

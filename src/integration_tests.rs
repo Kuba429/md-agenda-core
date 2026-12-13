@@ -18,7 +18,7 @@ mod task_grep {
 
     /// The titles a strategy's grep reaches, through the same path the CLI uses.
     fn titles(scenario: &str, strategy: &GrepStrategy) -> Vec<String> {
-        MarkdownTaskRepository::new(AgendaConfig::new(vault_path(scenario)))
+        MarkdownTaskRepository::new(&AgendaConfig::new(vault_path(scenario)))
             .load_tasks_for_query(strategy, false)
             .unwrap()
             .into_iter()
@@ -77,7 +77,7 @@ mod task_grep_property {
         let strategy = GrepStrategy::Property {
             property: property.to_string(),
         };
-        MarkdownTaskRepository::new(AgendaConfig::new(vault_path("filter")))
+        MarkdownTaskRepository::new(&AgendaConfig::new(vault_path("filter")))
             .load_tasks_for_query(&strategy, false)
             .unwrap()
             .into_iter()
@@ -110,7 +110,7 @@ mod query_dsl {
 
     fn load_tasks() -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("query"));
-        let repo = MarkdownTaskRepository::new(config);
+        let repo = MarkdownTaskRepository::new(&config);
         repo.load_all_tasks(false).unwrap()
     }
 
@@ -304,7 +304,7 @@ mod query_file {
 
     fn titles(query: &str) -> Vec<String> {
         let config = AgendaConfig::new(vault_path("query-file"));
-        let tasks = MarkdownTaskRepository::new(config)
+        let tasks = MarkdownTaskRepository::new(&config)
             .load_all_tasks(false)
             .unwrap();
         let mut titles: Vec<String> = parse_and_filter(query, &tasks)
@@ -432,7 +432,7 @@ mod query_grep_strategy {
 
     fn load_via_strategy(strategy: &GrepStrategy) -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("query"));
-        let repo = MarkdownTaskRepository::new(config);
+        let repo = MarkdownTaskRepository::new(&config);
         repo.load_tasks_for_query(strategy, false).unwrap()
     }
 
@@ -695,7 +695,7 @@ mod include_children {
 
     fn load_all(scenario: &str) -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path(scenario));
-        let repo = MarkdownTaskRepository::new(config);
+        let repo = MarkdownTaskRepository::new(&config);
         repo.load_all_tasks(false).unwrap()
     }
 
@@ -905,7 +905,7 @@ mod include_body {
 
     fn load(include_body: bool) -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("include-body"));
-        let repo = MarkdownTaskRepository::new(config);
+        let repo = MarkdownTaskRepository::new(&config);
         repo.load_all_tasks(include_body).unwrap()
     }
 
@@ -939,7 +939,7 @@ mod body_blank_lines {
 
     fn load() -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("body-blank-lines"));
-        let repo = MarkdownTaskRepository::new(config);
+        let repo = MarkdownTaskRepository::new(&config);
         repo.load_all_tasks(true).unwrap()
     }
 
@@ -1874,7 +1874,7 @@ mod input_source {
     }
 
     fn tasks_as_json(config: &AgendaConfig) -> String {
-        let repo = MarkdownTaskRepository::new(config.clone());
+        let repo = MarkdownTaskRepository::new(config);
         let tasks = repo.load_all_tasks(true).unwrap();
         serde_json::to_string_pretty(&tasks).unwrap()
     }
@@ -1924,7 +1924,7 @@ mod input_source {
             .collect(),
         );
 
-        let repo = MarkdownTaskRepository::new(config.clone());
+        let repo = MarkdownTaskRepository::new(&config);
         let tasks = repo.load_all_tasks(false).unwrap();
         let matched = crate::query::parse_and_filter("tag:work AND state:TODO", &tasks).unwrap();
 
@@ -1942,7 +1942,7 @@ mod input_source {
                 .collect(),
         );
 
-        let repo = MarkdownTaskRepository::new(config.clone());
+        let repo = MarkdownTaskRepository::new(&config);
         let tasks = repo.load_all_tasks(false).unwrap();
 
         assert_eq!(tasks.len(), 1);
@@ -2426,7 +2426,7 @@ mod get_by_uid {
     }
 
     fn uid_of(config: &AgendaConfig, title: &str) -> String {
-        let repo = MarkdownTaskRepository::new(config.clone());
+        let repo = MarkdownTaskRepository::new(config);
         repo.load_all_tasks(false)
             .unwrap()
             .into_iter()
@@ -2441,7 +2441,7 @@ mod get_by_uid {
     fn a_task_is_found_after_its_address_changed() {
         let (dir, config) = indexed("- TODO alpha\n- TODO target\n");
         let uid = uid_of(&config, "target");
-        let before = MarkdownTaskRepository::new(config.clone())
+        let before = MarkdownTaskRepository::new(&config)
             .load_all_tasks(false)
             .unwrap()
             .into_iter()
@@ -2457,7 +2457,7 @@ mod get_by_uid {
         )
         .unwrap();
 
-        let found = MarkdownTaskRepository::new(config.clone())
+        let found = MarkdownTaskRepository::new(&config)
             .load_all_tasks(false)
             .unwrap()
             .into_iter()
@@ -2502,7 +2502,7 @@ mod capture_ids {
     }
 
     fn uid_of(config: &AgendaConfig, title: &str) -> Option<String> {
-        MarkdownTaskRepository::new(config.clone())
+        MarkdownTaskRepository::new(config)
             .load_all_tasks(false)
             .unwrap()
             .into_iter()
@@ -2628,7 +2628,7 @@ mod outline {
 
     /// Every task in the scenario, flat, with parents — what `get` answers.
     pub fn tasks(scenario: &str) -> Vec<Task> {
-        MarkdownTaskRepository::new(config(scenario))
+        MarkdownTaskRepository::new(&config(scenario))
             .load_all_tasks(false)
             .unwrap()
     }
@@ -3709,7 +3709,8 @@ mod hidden_templates {
 
     #[test]
     fn get_finds_only_the_task_outside_the_templates() {
-        let repo = MarkdownTaskRepository::new(config());
+        let config = config();
+        let repo = MarkdownTaskRepository::new(&config);
         let all: Vec<String> = repo
             .load_all_tasks(true)
             .unwrap()
@@ -5308,7 +5309,7 @@ mod one_outline_rule {
     }
 
     fn listed_parent(address: &str) -> Option<String> {
-        MarkdownTaskRepository::new(config())
+        MarkdownTaskRepository::new(&config())
             .load_all_tasks(false)
             .unwrap()
             .into_iter()
@@ -5395,7 +5396,7 @@ mod one_outline_rule {
             resolve_task_tree(&config(), &a).body,
             "```\n- TODO not a task\n```\n  - TODO B"
         );
-        let addresses: Vec<String> = MarkdownTaskRepository::new(config())
+        let addresses: Vec<String> = MarkdownTaskRepository::new(&config())
             .load_all_tasks(false)
             .unwrap()
             .into_iter()
@@ -6649,7 +6650,7 @@ mod query_contract {
     #[test]
     fn c1_parent_through_the_test_helper_matches_nothing() {
         let v = garden();
-        let tasks = MarkdownTaskRepository::new(v.config.clone())
+        let tasks = MarkdownTaskRepository::new(&v.config)
             .load_all_tasks(false)
             .unwrap();
         assert!(parse_and_filter("parent:1", &tasks).unwrap().is_empty());
