@@ -1049,8 +1049,14 @@ mod include_ancestors {
         } else {
             Some(terms.join(" AND "))
         };
-        let result =
-            handle_get_filtered_tasks(&config, &query, &None, include_children, true, false);
+        let result = crate::cli::answer(handle_get_filtered_tasks(
+            &config,
+            &query,
+            &None,
+            include_children,
+            true,
+            false,
+        ));
         serde_json::from_value(result).unwrap()
     }
 
@@ -1400,7 +1406,9 @@ mod include_ancestors {
         let sort = Some(vec!["scheduled".to_string()]);
 
         for _ in 0..5 {
-            let answer = handle_get_filtered_tasks(&config, &query, &sort, false, true, false);
+            let answer = crate::cli::answer(handle_get_filtered_tasks(
+                &config, &query, &sort, false, true, false,
+            ));
             let forest: Vec<Task> = serde_json::from_value(answer).unwrap();
             assert_eq!(titles(&forest), vec!["root b", "lone", "root a"]);
             assert_eq!(titles(&forest[0].children), vec!["mid b", "mid b2"]);
@@ -1412,7 +1420,9 @@ mod include_ancestors {
         let config = AgendaConfig::new(vault_path("include-ancestors-keep-subtree"));
         let query = Some("state:NEXT".to_string());
 
-        let answer = handle_get_filtered_tasks(&config, &query, &None, true, true, false);
+        let answer = crate::cli::answer(handle_get_filtered_tasks(
+            &config, &query, &None, true, true, false,
+        ));
         let forest: Vec<Task> = serde_json::from_value(answer).unwrap();
 
         assert_eq!(titles(&forest), vec!["root"]);
@@ -1663,11 +1673,21 @@ mod files_crud {
         let stale = content_sha256("- something else\n");
         let fresh = content_sha256("- one\n");
 
-        let refused = handle_file_set(&config, "a.md", Some("- two"), Expect::Sha256(&stale));
+        let refused = crate::cli::answer(handle_file_set(
+            &config,
+            "a.md",
+            Some("- two"),
+            Expect::Sha256(&stale),
+        ));
         assert_eq!(refused["code"], 409);
         assert_eq!(file_content_get(&config, "a.md").unwrap(), "- one\n");
 
-        let written = handle_file_set(&config, "a.md", Some("- two"), Expect::Sha256(&fresh));
+        let written = crate::cli::answer(handle_file_set(
+            &config,
+            "a.md",
+            Some("- two"),
+            Expect::Sha256(&fresh),
+        ));
         assert_eq!(written["code"], 200);
         assert_eq!(file_content_get(&config, "a.md").unwrap(), "- two\n");
     }
@@ -1680,7 +1700,12 @@ mod files_crud {
         let dir = tempfile::tempdir().unwrap();
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        let written = handle_file_set(&config, "a.md", Some("- two"), Expect::Anything);
+        let written = crate::cli::answer(handle_file_set(
+            &config,
+            "a.md",
+            Some("- two"),
+            Expect::Anything,
+        ));
 
         let on_disk = file_content_get(&config, "a.md").unwrap();
         assert_eq!(written["sha256"], content_sha256(&on_disk));
@@ -1693,8 +1718,18 @@ mod files_crud {
         let dir = tempfile::tempdir().unwrap();
         let config = AgendaConfig::new(dir.path().to_path_buf());
 
-        let created = handle_file_set(&config, "new/a.md", Some("- mine"), Expect::Absent);
-        let refused = handle_file_set(&config, "new/a.md", Some("- again"), Expect::Absent);
+        let created = crate::cli::answer(handle_file_set(
+            &config,
+            "new/a.md",
+            Some("- mine"),
+            Expect::Absent,
+        ));
+        let refused = crate::cli::answer(handle_file_set(
+            &config,
+            "new/a.md",
+            Some("- again"),
+            Expect::Absent,
+        ));
 
         assert_eq!(created["code"], 200);
         assert_eq!(created["sha256"], content_sha256("- mine\n"));
@@ -1813,7 +1848,7 @@ mod cli_set_response {
 
         let config = AgendaConfig::new(vault);
         let tags = vec!["urgent".to_string()];
-        let response = handle_set(
+        let response = crate::cli::answer(handle_set(
             &config,
             Some("tasks.md:1"),
             None,
@@ -1822,7 +1857,7 @@ mod cli_set_response {
                 tags: Some(&tags),
                 ..Default::default()
             },
-        );
+        ));
 
         std::fs::write(&tasks_file, original).unwrap();
 
@@ -3507,7 +3542,7 @@ mod stale_address {
         let original = read();
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let response = handle_set(
+        let response = crate::cli::answer(handle_set(
             &config,
             Some("tasks.md:2"),
             None,
@@ -3516,7 +3551,7 @@ mod stale_address {
                 body: Some("- the body of some other task"),
                 ..Default::default()
             },
-        );
+        ));
         let after = read();
         restore(&original);
 
@@ -3575,7 +3610,7 @@ mod stale_address {
         let original = read();
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let response = handle_set(
+        let response = crate::cli::answer(handle_set(
             &config,
             None,
             Some("s2"),
@@ -3584,7 +3619,7 @@ mod stale_address {
                 body: Some("- rewritten note"),
                 ..Default::default()
             },
-        );
+        ));
         let after = read();
         restore(&original);
 
@@ -3600,14 +3635,14 @@ mod stale_address {
         let config = AgendaConfig::new(vault_path("stale-address"));
 
         let property = vec!["priority".to_string(), "1".to_string()];
-        let response = handle_change(
+        let response = crate::cli::answer(handle_change(
             &config,
             None,
             Some("s2"),
             Some("DONE"),
             Some(&property),
             &TagChange::default(),
-        );
+        ));
         let after = read();
         restore(&original);
 
@@ -3626,14 +3661,14 @@ mod stale_address {
         let original = read();
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let response = handle_change(
+        let response = crate::cli::answer(handle_change(
             &config,
             None,
             Some("nope"),
             Some("DONE"),
             None,
             &TagChange::default(),
-        );
+        ));
         let after = read();
         restore(&original);
 
@@ -3647,14 +3682,14 @@ mod stale_address {
         let config = AgendaConfig::new(vault_path("stale-address"));
         let property = vec!["k".to_string(), "v".to_string()];
 
-        handle_change(
+        crate::cli::answer(handle_change(
             &config,
             None,
             Some("s2"),
             Some("NOT_A_STATE"),
             Some(&property),
             &TagChange::default(),
-        );
+        ));
         let after = read();
         restore(&original);
 
@@ -3670,14 +3705,14 @@ mod stale_address {
     fn change_refuses_both_an_address_and_a_uid() {
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let response = handle_change(
+        let response = crate::cli::answer(handle_change(
             &config,
             Some("tasks.md:3"),
             Some("s2"),
             Some("DONE"),
             None,
             &TagChange::default(),
-        );
+        ));
 
         assert_eq!(response["code"], 400, "response: {}", response);
     }
@@ -3687,7 +3722,7 @@ mod stale_address {
         let original = read();
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let response = handle_set(
+        let response = crate::cli::answer(handle_set(
             &config,
             None,
             Some("nope"),
@@ -3696,7 +3731,7 @@ mod stale_address {
                 body: Some("- lost"),
                 ..Default::default()
             },
-        );
+        ));
         let after = read();
         restore(&original);
 
@@ -3804,6 +3839,29 @@ mod search_bullets {
             .into_iter()
             .map(|m| m.address)
             .collect()
+    }
+
+    /// A word too long to build a search from is the input's fault: a 400, as
+    /// every other refusal of what was asked.
+    #[test]
+    fn a_word_too_long_to_search_for_is_a_400() {
+        use crate::cli::{Args, CliOutput, output_for};
+        use clap::Parser;
+        let vault = vault_path("search-bullets").to_string_lossy().to_string();
+        let word = "garden".repeat(60_000);
+        let answer = match output_for(&Args::parse_from([
+            "agenda-core",
+            "--vault-dir",
+            &vault,
+            "search-bullets",
+            "--text",
+            &word,
+        ])) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        };
+
+        assert_eq!(answer["code"], 400, "{}", answer["error"]);
     }
 
     #[test]
@@ -3947,7 +4005,7 @@ mod get_not_a_task {
 
     fn get(address: &str) -> Value {
         let config = AgendaConfig::new(vault_path("get-not-a-task"));
-        handle_get_by_id(&config, address)["task"].clone()
+        crate::cli::answer(handle_get_by_id(&config, address))["task"].clone()
     }
 
     #[test]
@@ -3975,7 +4033,7 @@ mod get_not_a_task {
     #[test]
     fn a_uid_nothing_wears_answers_null() {
         let config = AgendaConfig::new(vault_path("get-not-a-task"));
-        let answer = handle_task(&config, None, Some("zz"));
+        let answer = crate::cli::answer(handle_task(&config, None, Some("zz")));
         assert!(answer["task"].is_null(), "{}", answer);
         assert!(answer.get("code").is_none(), "{}", answer);
     }
@@ -3984,10 +4042,13 @@ mod get_not_a_task {
     fn a_task_named_two_ways_or_none_is_refused() {
         let config = AgendaConfig::new(vault_path("get-not-a-task"));
         assert_eq!(
-            handle_task(&config, Some("notes.md:1"), Some("zz"))["code"],
+            crate::cli::answer(handle_task(&config, Some("notes.md:1"), Some("zz")))["code"],
             400
         );
-        assert_eq!(handle_task(&config, None, None)["code"], 400);
+        assert_eq!(
+            crate::cli::answer(handle_task(&config, None, None))["code"],
+            400
+        );
     }
 }
 
@@ -4483,14 +4544,14 @@ mod overlay_scenario {
 
     #[test]
     fn a_query_reads_the_overlay_over_the_disk() {
-        let answer = handle_get_filtered_tasks(
+        let answer = crate::cli::answer(handle_get_filtered_tasks(
             &config(),
             &Some("state:TODO".to_string()),
             &Some(vec!["title".to_string()]),
             false,
             false,
             false,
-        );
+        ));
 
         assert_eq!(
             titles(&answer),
@@ -4915,7 +4976,7 @@ mod change_tags_scenario {
         let add: Vec<String> = add.iter().map(|tag| tag.to_string()).collect();
         let remove: Vec<String> = remove.iter().map(|tag| tag.to_string()).collect();
         let address = format!("tasks.md:{}", line);
-        handle_change(
+        crate::cli::answer(handle_change(
             config,
             Some(&address),
             None,
@@ -4925,7 +4986,7 @@ mod change_tags_scenario {
                 add: &add,
                 remove: &remove,
             },
-        )
+        ))
     }
 
     fn line(dir: &tempfile::TempDir, number: usize) -> String {
@@ -6601,14 +6662,14 @@ mod query_contract {
     use serde_json::Value;
 
     fn get(vault: &TempVault, query: &str, children: bool, ancestors: bool) -> Value {
-        handle_get_filtered_tasks(
+        crate::cli::answer(handle_get_filtered_tasks(
             &vault.config,
             &Some(query.to_string()),
             &None,
             children,
             ancestors,
             false,
-        )
+        ))
     }
 
     fn titles(answer: &Value) -> Vec<String> {
@@ -6841,14 +6902,14 @@ mod query_type {
     }
 
     fn through_get(v: &TempVault, text: &str, children: bool, ancestors: bool) -> Value {
-        handle_get_filtered_tasks(
+        crate::cli::answer(handle_get_filtered_tasks(
             &v.config,
             &Some(text.to_string()),
             &None,
             children,
             ancestors,
             false,
-        )
+        ))
     }
 
     fn titles(answer: &Value) -> Vec<String> {
@@ -7409,14 +7470,14 @@ mod change_unknown_state {
     use crate::test_support::TempVault;
 
     fn change(vault: &TempVault, state: &str) -> serde_json::Value {
-        handle_change(
+        crate::cli::answer(handle_change(
             &vault.config,
             Some("tasks.md:1"),
             None,
             Some(state),
             None,
             &TagChange::default(),
-        )
+        ))
     }
 
     #[test]
@@ -7529,14 +7590,14 @@ mod tree_body {
 
     fn get(query: &str, children: bool, ancestors: bool, body: bool) -> Value {
         let config = AgendaConfig::new(vault_path("tree-body"));
-        let answer = handle_get_filtered_tasks(
+        let answer = crate::cli::answer(handle_get_filtered_tasks(
             &config,
             &Some(query.to_string()),
             &None,
             children,
             ancestors,
             body,
-        );
+        ));
         answer[0].clone()
     }
 

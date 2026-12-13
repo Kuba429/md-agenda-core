@@ -414,15 +414,13 @@ fn build_overlay_config(args: &Args) -> Result<AgendaConfig, String> {
 }
 
 /// Under `--no-write`, the answer of a write that went through says what it
-/// would have written: every file it changed, as it was and as it is now.
-fn with_changed_files(config: &AgendaConfig, mut answer: Value) -> Value {
+/// would have written: every file it changed, as it was and as it is now. A
+/// refusal wrote nothing and says so.
+fn with_changed_files(config: &AgendaConfig, answer: Answer) -> Answer {
+    let mut answer = answer?;
     let VaultSource::Overlay(overlay) = &config.source else {
-        return answer;
+        return Ok(answer);
     };
-    let refused = answer["code"].as_u64().is_some_and(|code| code >= 400);
-    if refused {
-        return answer;
-    }
     let files: serde_json::Map<String, Value> = overlay
         .changes()
         .into_iter()
@@ -439,7 +437,7 @@ fn with_changed_files(config: &AgendaConfig, mut answer: Value) -> Value {
     if let Some(object) = answer.as_object_mut() {
         object.insert("files".to_string(), Value::Object(files));
     }
-    answer
+    Ok(answer)
 }
 
 fn get_vault_dir(args: &Args) -> PathBuf {
@@ -452,13 +450,49 @@ fn get_vault_dir(args: &Args) -> PathBuf {
     }
 }
 
-fn parse_property_args(property: &Option<Vec<String>>) -> Result<HashMap<String, String>, Value> {
+/// A command that did not do what it was asked: the `code` (400, or 404/409/500
+/// where `API.md` names one) and why. Every handler answers `Result<Value, Refusal>`,
+/// and `answer` is the one place a refusal becomes `{"code":…,"error":…}`.
+#[derive(Debug)]
+pub struct Refusal {
+    code: u16,
+    error: String,
+}
+
+impl Refusal {
+    fn new(code: u16, error: impl Into<String>) -> Self {
+        Refusal {
+            code,
+            error: error.into(),
+        }
+    }
+}
+
+/// A `String` error from below is a 400: the request was refused.
+impl From<String> for Refusal {
+    fn from(error: String) -> Self {
+        Refusal::new(400, error)
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(error: &str) -> Self {
+        Refusal::new(400, error)
+    }
+}
+
+type Answer = Result<Value, Refusal>;
+
+pub(crate) fn answer(result: Answer) -> Value {
+    result.unwrap_or_else(|refusal| json!({"code": refusal.code, "error": refusal.error}))
+}
+
+fn parse_property_args(property: &Option<Vec<String>>) -> Result<HashMap<String, String>, String> {
     property
         .iter()
         .flatten()
         .map(|arg| parse_property_arg(arg))
-        .collect::<Result<_, _>>()
-        .map_err(|error| json!({"code": 400, "error": error}))
+        .collect()
 }
 
 fn filter_by_query(
@@ -473,30 +507,24 @@ fn filter_by_query(
     Ok(query.filter(tasks))
 }
 
-/// The one place a `path:line` the caller wrote is read; everything below takes
-/// the `TaskAddress`.
-fn address(id: &str) -> Result<TaskAddress, Value> {
-    TaskAddress::parse(id).map_err(|error| json!({"code": 400, "error": error}))
+pub(crate) fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Answer {
+    // The one place a `path:line` the caller wrote is read; everything below
+    // takes the `TaskAddress`.
+    let id = TaskAddress::parse(id)?;
+    Ok(json!({ "task": task_at(config, &id) }))
 }
 
-pub(crate) fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
-    match address(id) {
-        Ok(id) => json!({ "task": task_at(config, &id) }),
-        Err(refusal) => refusal,
-    }
-}
-
-fn handle_states(config: &AgendaConfig) -> Value {
+fn handle_states(config: &AgendaConfig) -> Answer {
     let done: Vec<&String> = config
         .states
         .iter()
         .filter(|s| config.is_done_state(s))
         .collect();
-    json!({ "states": config.states, "done": done })
+    Ok(json!({ "states": config.states, "done": done }))
 }
 
-fn handle_config(config: &AgendaConfig) -> Value {
-    json!({
+fn handle_config(config: &AgendaConfig) -> Answer {
+    Ok(json!({
         "code": 200,
         "vaultDir": config.vault_dir_string(),
         "states": config.states,
@@ -507,33 +535,29 @@ fn handle_config(config: &AgendaConfig) -> Value {
         "tabWidth": config.tab_width,
         "subtaskIndent": config.subtask_indent,
         "search": { "minLength": config.search_min_length },
-    })
+    }))
 }
 
-fn handle_index(config: &AgendaConfig) -> Value {
-    match index_vault(config) {
-        Ok(report) => json!({
-            "code": 200,
-            "written": report.written,
-            "reassigned": report.reassigned,
-            "tasks": report.tasks,
-            "files": report.files,
-        }),
-        Err(error) => json!({ "code": 400, "error": error }),
-    }
+fn handle_index(config: &AgendaConfig) -> Answer {
+    let report = index_vault(config)?;
+    Ok(json!({
+        "code": 200,
+        "written": report.written,
+        "reassigned": report.reassigned,
+        "tasks": report.tasks,
+        "files": report.files,
+    }))
 }
 
-fn handle_index_target(config: &AgendaConfig, target: &IndexTarget) -> Value {
-    match index_task(config, target) {
-        Ok(report) => json!({
-            "code": 200,
-            "uid": report.uid,
-            "written": report.written,
-            "address": report.address,
-            "text": report.text,
-        }),
-        Err(error) => json!({ "code": 400, "error": error }),
-    }
+fn handle_index_target(config: &AgendaConfig, target: &IndexTarget) -> Answer {
+    let report = index_task(config, target)?;
+    Ok(json!({
+        "code": 200,
+        "uid": report.uid,
+        "written": report.written,
+        "address": report.address,
+        "text": report.text,
+    }))
 }
 
 fn index_target(
@@ -565,60 +589,62 @@ fn index_target(
     Ok(Some(IndexTarget { root, path }))
 }
 
-fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Value {
+fn handle_index_command(
+    config: &AgendaConfig,
+    task_id: &Option<String>,
+    uid: &Option<String>,
+    file: &Option<String>,
+    path: &Option<String>,
+) -> Answer {
+    match index_target(task_id, uid, file, path)? {
+        Some(target) => handle_index_target(config, &target),
+        None => handle_index(config),
+    }
+}
+
+fn handle_get_by_uid(config: &AgendaConfig, wanted: &str) -> Answer {
     let task = task_wearing(config, wanted).map(|address| resolve_task_tree(config, &address));
-    json!({ "task": task })
+    Ok(json!({ "task": task }))
 }
 
 pub(crate) fn handle_task(
     config: &AgendaConfig,
     task_id: Option<&str>,
     uid: Option<&str>,
-) -> Value {
+) -> Answer {
     match (task_id, uid) {
         (Some(address), None) => handle_get_by_id(config, address),
         (None, Some(wanted)) => handle_get_by_uid(config, wanted),
-        (Some(_), Some(_)) => {
-            json!({"code": 400, "error": "--task-id and --uid name one task two ways; give one"})
-        }
-        (None, None) => json!({"code": 400, "error": "--task-id or --uid is required"}),
+        (Some(_), Some(_)) => Err("--task-id and --uid name one task two ways; give one".into()),
+        (None, None) => Err("--task-id or --uid is required".into()),
     }
 }
 
 /// Refused as JSON, not by clap: clap's refusal is an exit 2 with empty stdout.
-fn required<'a>(flag: &str, value: &'a Option<String>) -> Result<&'a str, Value> {
+fn required<'a>(flag: &str, value: &'a Option<String>) -> Result<&'a str, Refusal> {
     value
         .as_deref()
-        .ok_or_else(|| json!({"code": 400, "error": format!("{} is required", flag)}))
+        .ok_or_else(|| Refusal::from(format!("{} is required", flag)))
 }
 
-fn handle_get_parent(config: &AgendaConfig, child_id: &str) -> Value {
-    match address(child_id) {
-        Ok(child) => json!({ "task": task_parent_get(config, &child) }),
-        Err(refusal) => refusal,
-    }
+fn handle_get_parent(config: &AgendaConfig, child_id: &str) -> Answer {
+    let child = TaskAddress::parse(child_id)?;
+    Ok(json!({ "task": task_parent_get(config, &child) }))
 }
 
 fn handle_get_parent_children(
     config: &AgendaConfig,
     parent_id: &str,
     query: &Option<String>,
-) -> Value {
-    let tasks = match address(parent_id) {
-        Ok(parent) => task_get_direct_children(config, &parent),
-        Err(refusal) => return refusal,
-    };
-    match filter_by_query(config, tasks, query) {
-        Ok(tasks) => json!(tasks),
-        Err(e) => json!({"code": 400, "error": e}),
-    }
+) -> Answer {
+    let parent = TaskAddress::parse(parent_id)?;
+    let tasks = task_get_direct_children(config, &parent);
+    Ok(json!(filter_by_query(config, tasks, query)?))
 }
 
-fn handle_query_debug(config: &AgendaConfig, query: &str) -> Value {
-    match Query::prepare(config, query) {
-        Ok(query) => query.explain(),
-        Err(e) => json!({"code": 400, "error": e.to_string()}),
-    }
+fn handle_query_debug(config: &AgendaConfig, query: &str) -> Answer {
+    let query = Query::prepare(config, query).map_err(|e| e.to_string())?;
+    Ok(query.explain())
 }
 
 pub(crate) fn handle_get_filtered_tasks(
@@ -628,12 +654,9 @@ pub(crate) fn handle_get_filtered_tasks(
     include_children: bool,
     include_ancestors: bool,
     include_body: bool,
-) -> Value {
+) -> Answer {
     let query = match query {
-        Some(text) => match Query::prepare(config, text) {
-            Ok(query) => query,
-            Err(e) => return json!({"code": 400, "error": e.to_string()}),
-        },
+        Some(text) => Query::prepare(config, text).map_err(|e| e.to_string())?,
         None => Query::everything(config),
     };
     let include = Include {
@@ -642,31 +665,26 @@ pub(crate) fn handle_get_filtered_tasks(
         body: include_body,
         sort: sort.clone().unwrap_or_default(),
     };
-    match query.tasks(&include) {
-        Ok(tasks) => json!(tasks),
-        Err(e) => json!({"code": 500, "error": e}),
-    }
+    let tasks = query
+        .tasks(&include)
+        .map_err(|error| Refusal::new(500, error))?;
+    Ok(json!(tasks))
 }
 
 fn target_address(
     config: &AgendaConfig,
     id: Option<&str>,
     uid: Option<&str>,
-) -> Result<TaskAddress, Value> {
+) -> Result<TaskAddress, Refusal> {
     match (id, uid) {
-        (Some(_), Some(_)) => {
-            Err(json!({"code": 400, "error": "An address and --uid both name a task; give one"}))
+        (Some(_), Some(_)) => Err("An address and --uid both name a task; give one".into()),
+        (Some(id), None) => Ok(TaskAddress::parse(id)?),
+        (None, Some(uid)) => task_wearing(config, uid).ok_or_else(|| {
+            Refusal::new(404, format!("No task with id {}; nothing was written", uid))
+        }),
+        (None, None) => {
+            Err("Missing required argument: an address (--id, --task-id) or --uid".into())
         }
-        (Some(id), None) => address(id),
-        (None, Some(uid)) => match task_wearing(config, uid) {
-            Some(address) => Ok(address),
-            None => Err(
-                json!({"code": 404, "error": format!("No task with id {}; nothing was written", uid)}),
-            ),
-        },
-        (None, None) => Err(
-            json!({"code": 400, "error": "Missing required argument: an address (--id, --task-id) or --uid"}),
-        ),
     }
 }
 
@@ -676,38 +694,28 @@ pub(crate) fn handle_set(
     uid: Option<&str>,
     line: Option<&str>,
     fields: &TaskFields,
-) -> Value {
+) -> Answer {
     let has_fields = fields.any_set();
 
     if line.is_some() && has_fields {
-        return json!({"code": 400, "error": "Cannot use --line with field arguments (--title, --state, --property, --tag, --body). They are mutually exclusive."});
+        return Err("Cannot use --line with field arguments (--title, --state, --property, --tag, --body). They are mutually exclusive.".into());
     }
 
-    let resolved = match target_address(config, id, uid) {
-        Ok(address) => address,
-        Err(refusal) => return refusal,
-    };
-    let id = &resolved;
+    let id = &target_address(config, id, uid)?;
 
     if let Some(line) = line {
-        return match task_line_set(config, id, line) {
-            Ok(res) => json!({"code": 200, "newLine": res}),
-            Err(e) => json!({"code": 400, "error": e}),
-        };
+        let written = task_line_set(config, id, line)?;
+        return Ok(json!({"code": 200, "newLine": written}));
     }
 
     if !has_fields {
-        return json!({"code": 400, "error": "Either --line or at least one field argument (--title, --state, --property, --tag, --body) is required."});
+        return Err("Either --line or at least one field argument (--title, --state, --property, --tag, --body) is required.".into());
     }
 
     // Re-read: `task_set_fields`'s task has no body or children, and a client
     // caching it would think the task has no subtasks.
-    match task_set_fields(config, id, fields) {
-        Ok(_) => {
-            json!({"code": 200, "message": "task updated", "task": resolve_task_tree(config, id)})
-        }
-        Err(e) => json!({"code": 400, "error": e}),
-    }
+    task_set_fields(config, id, fields)?;
+    Ok(json!({"code": 200, "message": "task updated", "task": resolve_task_tree(config, id)}))
 }
 
 pub(crate) fn handle_change(
@@ -717,23 +725,16 @@ pub(crate) fn handle_change(
     state: Option<&str>,
     property: Option<&Vec<String>>,
     tags: &TagChange,
-) -> Value {
-    if let Err(e) = tags.check(config) {
-        return json!({"code": 400, "error": e});
-    }
-    let resolved = match target_address(config, task_id, uid) {
-        Ok(address) => address,
-        Err(refusal) => return refusal,
-    };
+) -> Answer {
+    tags.check(config)?;
+    let resolved = target_address(config, task_id, uid)?;
     let change = LineChange {
         state,
         property: property.map(|prop| (prop[0].as_str(), prop.get(1).map(String::as_str))),
         tags: *tags,
     };
-    match task_change(config, &resolved, &change) {
-        Ok(()) => json!({"code": 200, "task": resolve_task_tree(config, &resolved)}),
-        Err(e) => json!({"code": 400, "error": e}),
-    }
+    task_change(config, &resolved, &change)?;
+    Ok(json!({"code": 200, "task": resolve_task_tree(config, &resolved)}))
 }
 
 fn handle_capture(
@@ -744,9 +745,9 @@ fn handle_capture(
     state: Option<&str>,
     property: &Option<Vec<String>>,
     tag: &Option<Vec<String>>,
-) -> Value {
+) -> Answer {
     if target.is_some() && target_uid.is_some() {
-        return json!({"code": 400, "error": "--target and --target-uid name two different places"});
+        return Err("--target and --target-uid name two different places".into());
     }
 
     // Resolved here rather than inside the capture: what an id names is a bullet's
@@ -755,7 +756,7 @@ fn handle_capture(
         None => None,
         Some(uid) => match crate::index::bullet_wearing(config, uid) {
             Some((filename, index)) => Some(format!("{}:{}", filename, index + 1)),
-            None => return json!({"code": 400, "error": format!("No bullet wears @id({})", uid)}),
+            None => return Err(format!("No bullet wears @id({})", uid).into()),
         },
     };
 
@@ -763,36 +764,29 @@ fn handle_capture(
         .as_deref()
         .unwrap_or_else(|| target.unwrap_or(&config.capture_file));
     let tags: Vec<String> = tag.as_ref().map(|t| t.to_vec()).unwrap_or_default();
-    let properties = match parse_property_args(property) {
-        Ok(properties) => properties,
-        Err(refusal) => return refusal,
-    };
+    let properties = parse_property_args(property)?;
 
-    match task_capture(config, title, target, state, &properties, &tags) {
-        Ok(task_id) => json!({
-            "code": 200,
-            "message": "task captured",
-            "taskId": task_id.to_string(),
-            "task": resolve_task_tree(config, &task_id),
-        }),
-        Err(e) => json!({"code": 400, "error": e}),
-    }
+    let task_id = task_capture(config, title, target, state, &properties, &tags)?;
+    Ok(json!({
+        "code": 200,
+        "message": "task captured",
+        "taskId": task_id.to_string(),
+        "task": resolve_task_tree(config, &task_id),
+    }))
 }
 
-fn handle_bullet(config: &AgendaConfig, uid: Option<&str>, address: Option<&str>) -> Value {
+fn handle_bullet(config: &AgendaConfig, uid: Option<&str>, address: Option<&str>) -> Answer {
     match (uid, address) {
-        (Some(_), Some(_)) => {
-            json!({"code": 400, "error": "--uid and --address name two different bullets"})
-        }
-        (Some(uid), None) => match bullet_by_uid_hashed(config, uid) {
+        (Some(_), Some(_)) => Err("--uid and --address name two different bullets".into()),
+        (Some(uid), None) => Ok(match bullet_by_uid_hashed(config, uid) {
             Some((bullet, sha256)) => json!({"code": 200, "bullet": bullet, "sha256": sha256}),
             None => json!({"code": 200, "bullet": null}),
-        },
-        (None, Some(address)) => match bullet_by_address(config, address) {
-            Ok(bullet) => json!({"code": 200, "bullet": bullet}),
-            Err(error) => json!({"code": 400, "error": error}),
-        },
-        (None, None) => json!({"code": 400, "error": "Either --uid or --address is required"}),
+        }),
+        (None, Some(address)) => {
+            let bullet = bullet_by_address(config, address)?;
+            Ok(json!({"code": 200, "bullet": bullet}))
+        }
+        (None, None) => Err("Either --uid or --address is required".into()),
     }
 }
 
@@ -802,14 +796,13 @@ fn handle_bullet_set(
     text: Option<&str>,
     body: Option<&str>,
     expect: Option<&str>,
-) -> Value {
+) -> Answer {
     if text.is_none() && body.is_none() {
-        return json!({"code": 400, "error": "Either --text or --body is required"});
+        return Err("Either --text or --body is required".into());
     }
-    match bullet_set_expecting(config, uid, text, body, expect) {
-        Ok(BulletSet::Written(bullet)) => json!({"code": 200, "bullet": bullet}),
-        Ok(BulletSet::MovedOn(why)) => json!({"code": 409, "error": why}),
-        Err(error) => json!({"code": 400, "error": error}),
+    match bullet_set_expecting(config, uid, text, body, expect)? {
+        BulletSet::Written(bullet) => Ok(json!({"code": 200, "bullet": bullet})),
+        BulletSet::MovedOn(why) => Err(Refusal::new(409, why)),
     }
 }
 
@@ -819,16 +812,13 @@ fn handle_bullet_add(
     file: Option<&str>,
     text: &str,
     position: Option<&str>,
-) -> Value {
+) -> Answer {
     let position = match position {
         None | Some("last") => ChildPosition::Last,
         Some("first") => ChildPosition::First,
-        Some(other) => {
-            let error = format!("--position is first or last, not {}", other);
-            return json!({"code": 400, "error": error});
-        }
+        Some(other) => return Err(format!("--position is first or last, not {}", other).into()),
     };
-    let added = match (uid, file, position) {
+    let bullet = match (uid, file, position) {
         (Some(uid), None, _) => bullet_add(config, uid, text, position),
         (None, Some(file), ChildPosition::Last) => bullet_append_to_file(config, file, text),
         (None, Some(_), ChildPosition::First) => {
@@ -836,55 +826,66 @@ fn handle_bullet_add(
         }
         (Some(_), Some(_), _) => Err("--uid and --file name two different places".to_string()),
         (None, None, _) => Err("Either --uid or --file is required".to_string()),
-    };
-    match added {
-        Ok(bullet) => json!({"code": 200, "bullet": bullet}),
-        Err(error) => json!({"code": 400, "error": error}),
-    }
+    }?;
+    Ok(json!({"code": 200, "bullet": bullet}))
 }
 
-fn handle_search_bullets(config: &AgendaConfig, text: &str, limit: Option<usize>) -> Value {
-    match search_bullets(config, text, limit.unwrap_or(50)) {
-        Ok(found) => json!({
-            "code": 200,
-            "query": found.query,
-            "tooShort": found.too_short,
-            "truncated": found.truncated,
-            "matches": found.matches,
-        }),
-        Err(error) => json!({"code": 500, "error": error}),
-    }
+/// The one failure is a word too long to build a search from: the input's.
+fn handle_search_bullets(config: &AgendaConfig, text: &str, limit: Option<usize>) -> Answer {
+    let found = search_bullets(config, text, limit.unwrap_or(50))?;
+    Ok(json!({
+        "code": 200,
+        "query": found.query,
+        "tooShort": found.too_short,
+        "truncated": found.truncated,
+        "matches": found.matches,
+    }))
 }
 
-fn handle_search(config: &AgendaConfig, text: &str) -> Value {
-    json!({"code": 200, "matches": search_text(config, text)})
+fn handle_search(config: &AgendaConfig, text: &str) -> Answer {
+    Ok(json!({"code": 200, "matches": search_text(config, text)}))
 }
 
-fn handle_files(config: &AgendaConfig) -> Value {
-    json!({"code": 200, "files": files_list(config)})
+fn handle_files(config: &AgendaConfig) -> Answer {
+    Ok(json!({"code": 200, "files": files_list(config)}))
 }
 
-fn handle_links(config: &AgendaConfig) -> Value {
+fn handle_links(config: &AgendaConfig) -> Answer {
     let found = vault_links(config);
-    json!({"code": 200, "notes": found.notes, "links": found.links})
+    Ok(json!({"code": 200, "notes": found.notes, "links": found.links}))
 }
 
-fn handle_file_get(config: &AgendaConfig, path: &str) -> Value {
-    match file_content_get(config, path) {
-        Ok(content) => file_content_answer(path, content),
-        Err(e) => json!({"code": 400, "error": e}),
+fn handle_backlinks(config: &AgendaConfig, path: Option<&str>, uid: Option<&str>) -> Answer {
+    match (path, uid) {
+        (Some(path), _) => {
+            Ok(json!({"code": 200, "path": path, "backlinks": backlinks(config, path)}))
+        }
+        (None, Some(uid)) => {
+            Ok(json!({"code": 200, "uid": uid, "backlinks": bullet_backlinks(config, uid)}))
+        }
+        (None, None) => Err("backlinks needs --path or --uid".into()),
     }
+}
+
+fn handle_resolve_link(config: &AgendaConfig, from: &str, link: &str) -> Answer {
+    let found = resolve_link(config, from, link)
+        .ok_or_else(|| Refusal::from(format!("Not a link to a file: {}", link)))?;
+    Ok(json!({"code": 200, "to": found.to, "resolved": found.resolved}))
+}
+
+fn handle_file_get(config: &AgendaConfig, path: &str) -> Answer {
+    Ok(file_content_answer(path, file_content_get(config, path)?))
 }
 
 fn file_content_answer(path: &str, content: String) -> Value {
     json!({"code": 200, "path": path, "sha256": content_sha256(&content), "content": content})
 }
 
-fn handle_file_ensure(config: &AgendaConfig, path: &str) -> Value {
-    match file_content_ensure(config, path) {
-        Ok(content) => file_content_answer(path, content),
-        Err(e) => json!({"code": 400, "error": e}),
-    }
+fn handle_file_ensure(config: &AgendaConfig, path: &str) -> Answer {
+    Ok(file_content_answer(
+        path,
+        file_content_ensure(config, path)?,
+    ))
 }
 
 /// What a `file-set` may write over.
@@ -901,50 +902,64 @@ pub(crate) fn handle_file_set(
     path: &str,
     content: Option<&str>,
     expect: Expect,
-) -> Value {
+) -> Answer {
     let content = content.unwrap_or("");
     let outcome = match expect {
         Expect::Anything => file_content_set(config, path, content).map(|()| Swap::Written),
         Expect::Sha256(expected) => file_content_swap(config, path, content, expected),
         Expect::Absent => file_content_create(config, path, content),
-    };
+    }?;
     match (outcome, expect) {
-        (Ok(Swap::Written), _) => json!({
+        (Swap::Written, _) => Ok(json!({
             "code": 200,
             "message": "file written",
             "path": path,
             "sha256": content_sha256(&content_as_written(content)),
-        }),
-        (Ok(Swap::MovedOn), Expect::Absent) => {
-            json!({"code": 409, "error": format!("{} already exists", path)})
+        })),
+        (Swap::MovedOn, Expect::Absent) => {
+            Err(Refusal::new(409, format!("{} already exists", path)))
         }
-        (Ok(Swap::MovedOn), _) => {
-            json!({"code": 409, "error": format!("{} changed since it was read", path)})
-        }
-        (Err(e), _) => json!({"code": 400, "error": e}),
+        (Swap::MovedOn, _) => Err(Refusal::new(
+            409,
+            format!("{} changed since it was read", path),
+        )),
     }
 }
 
-fn handle_file_delete(config: &AgendaConfig, path: &str) -> Value {
-    match file_content_delete(config, path) {
-        Ok(()) => json!({"code": 200, "message": "file deleted", "path": path}),
-        Err(e) => json!({"code": 400, "error": e}),
-    }
+fn handle_file_set_command(
+    config: &AgendaConfig,
+    path: &str,
+    content: Option<&str>,
+    expect_sha256: Option<&str>,
+    expect_absent: bool,
+) -> Answer {
+    let expect = match (expect_sha256, expect_absent) {
+        (Some(_), true) => {
+            return Err(
+                "--expect-sha256 and --expect-absent expect two different files; give one".into(),
+            );
+        }
+        (Some(expected), false) => Expect::Sha256(expected),
+        (None, true) => Expect::Absent,
+        (None, false) => Expect::Anything,
+    };
+    handle_file_set(config, path, content, expect)
 }
 
-fn handle_file_put(config: &AgendaConfig, path: &str) -> CliOutput {
+fn handle_file_delete(config: &AgendaConfig, path: &str) -> Answer {
+    file_content_delete(config, path)?;
+    Ok(json!({"code": 200, "message": "file deleted", "path": path}))
+}
+
+fn handle_file_put(config: &AgendaConfig, path: &str) -> Answer {
     use std::io::Read;
-    if let Err(e) = config.source.accepts_whole_file(path) {
-        return CliOutput::Json(json!({"code": 400, "error": e}));
-    }
+    config.source.accepts_whole_file(path)?;
     let mut bytes = Vec::new();
-    if let Err(e) = std::io::stdin().read_to_end(&mut bytes) {
-        return CliOutput::Json(json!({"code": 400, "error": format!("Cannot read stdin: {}", e)}));
-    }
-    match file_content_put_bytes(config, path, &bytes) {
-        Ok(()) => CliOutput::Json(json!({"code": 200, "message": "file written", "path": path})),
-        Err(e) => CliOutput::Json(json!({"code": 400, "error": e})),
-    }
+    std::io::stdin()
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Cannot read stdin: {}", e))?;
+    file_content_put_bytes(config, path, &bytes)?;
+    Ok(json!({"code": 200, "message": "file written", "path": path}))
 }
 
 fn handle_file_bytes(config: &AgendaConfig, path: &str) -> CliOutput {
@@ -954,10 +969,25 @@ fn handle_file_bytes(config: &AgendaConfig, path: &str) -> CliOutput {
     }
 }
 
+fn handle_move(
+    moved: Result<Vec<impl serde::Serialize>, String>,
+    from: &str,
+    to: &str,
+    dry_run: bool,
+) -> Answer {
+    let edits = moved?;
+    Ok(json!({"code": 200, "from": from, "to": to, "dryRun": dry_run, "edits": edits}))
+}
+
+fn handle_file_references(config: &AgendaConfig, path: &str) -> Answer {
+    let found = file_references(config, path);
+    Ok(json!({"code": 200, "path": found.path, "files": found.files, "portals": found.portals}))
+}
+
 /// An unresolved date is `"date": null`, not an error: the caller keeps what
 /// the user typed.
-fn handle_date(expr: &str) -> Value {
-    json!({"code": 200, "input": expr, "date": resolve_date(expr)})
+fn handle_date(expr: &str) -> Answer {
+    Ok(json!({"code": 200, "input": expr, "date": resolve_date(expr)}))
 }
 
 /// A binary read failure has no JSON envelope for a client to read, so it must
@@ -1049,15 +1079,21 @@ pub fn output_for(args: &Args) -> CliOutput {
         Err(message) => return CliOutput::Json(json!({"code": 400, "error": message})),
     };
 
-    // Binary I/O is handled apart from the JSON dispatch below: its output is
-    // not a `Value`, and its input (for `FilePut`) is stdin, not an argument.
-    match &args.command {
-        Commands::FilePut { path } => return handle_file_put(&config, path),
-        Commands::FileBytes { path } => return handle_file_bytes(&config, path),
-        _ => {}
+    // `file-bytes` answers bytes, not a `Value`.
+    if let Commands::FileBytes { path } = &args.command {
+        return handle_file_bytes(&config, path);
     }
 
-    let value = match &args.command {
+    let result = dispatch(&config, &args.command);
+    let result = match args.no_write && command_writes(&args.command) {
+        true => with_changed_files(&config, result),
+        false => result,
+    };
+    CliOutput::Json(answer(result))
+}
+
+fn dispatch(config: &AgendaConfig, command: &Commands) -> Answer {
+    match command {
         Commands::Get {
             sort,
             include_children,
@@ -1065,26 +1101,19 @@ pub fn output_for(args: &Args) -> CliOutput {
             query,
             include_body,
         } => handle_get_filtered_tasks(
-            &config,
+            config,
             query,
             sort,
             *include_children,
             *include_ancestors,
             *include_body,
         ),
-        Commands::Task { task_id, uid } => handle_task(&config, task_id.as_deref(), uid.as_deref()),
-        Commands::Children { task_id, query } => match required("--task-id", task_id) {
-            Ok(parent_id) => handle_get_parent_children(&config, parent_id, query),
-            Err(refusal) => refusal,
-        },
-        Commands::Parent { task_id } => match required("--task-id", task_id) {
-            Ok(child_id) => handle_get_parent(&config, child_id),
-            Err(refusal) => refusal,
-        },
-        Commands::QueryDebug { query } => match required("--query", query) {
-            Ok(query) => handle_query_debug(&config, query),
-            Err(refusal) => refusal,
-        },
+        Commands::Task { task_id, uid } => handle_task(config, task_id.as_deref(), uid.as_deref()),
+        Commands::Children { task_id, query } => {
+            handle_get_parent_children(config, required("--task-id", task_id)?, query)
+        }
+        Commands::Parent { task_id } => handle_get_parent(config, required("--task-id", task_id)?),
+        Commands::QueryDebug { query } => handle_query_debug(config, required("--query", query)?),
         Commands::Set {
             id,
             uid,
@@ -1097,10 +1126,7 @@ pub fn output_for(args: &Args) -> CliOutput {
             remove_properties,
             body,
         } => {
-            let properties = match parse_property_args(property) {
-                Ok(properties) => properties,
-                Err(refusal) => return CliOutput::Json(refusal),
-            };
+            let properties = parse_property_args(property)?;
             // `Some` exactly when the flag was given, empty map or not: whether a
             // field was *asked for* is what decides the `--line` conflict.
             let fields = TaskFields {
@@ -1113,7 +1139,7 @@ pub fn output_for(args: &Args) -> CliOutput {
                 body: body.as_deref(),
             };
             handle_set(
-                &config,
+                config,
                 id.as_deref(),
                 uid.as_deref(),
                 line.as_deref(),
@@ -1128,7 +1154,7 @@ pub fn output_for(args: &Args) -> CliOutput {
             add_tag,
             remove_tag,
         } => handle_change(
-            &config,
+            config,
             task_id.as_deref(),
             uid.as_deref(),
             state.as_deref(),
@@ -1146,7 +1172,7 @@ pub fn output_for(args: &Args) -> CliOutput {
             property,
             tag,
         } => handle_capture(
-            &config,
+            config,
             title,
             target.as_deref(),
             target_uid.as_deref(),
@@ -1155,7 +1181,7 @@ pub fn output_for(args: &Args) -> CliOutput {
             tag,
         ),
         Commands::Bullet { uid, address } => {
-            handle_bullet(&config, uid.as_deref(), address.as_deref())
+            handle_bullet(config, uid.as_deref(), address.as_deref())
         }
         Commands::BulletSet {
             uid,
@@ -1163,7 +1189,7 @@ pub fn output_for(args: &Args) -> CliOutput {
             body,
             expect_sha256,
         } => handle_bullet_set(
-            &config,
+            config,
             uid,
             text.as_deref(),
             body.as_deref(),
@@ -1175,88 +1201,55 @@ pub fn output_for(args: &Args) -> CliOutput {
             text,
             position,
         } => handle_bullet_add(
-            &config,
+            config,
             uid.as_deref(),
             file.as_deref(),
             text,
             position.as_deref(),
         ),
-        Commands::Search { text } => handle_search(&config, text),
-        Commands::SearchBullets { text, limit } => handle_search_bullets(&config, text, *limit),
-        Commands::Files {} => handle_files(&config),
-        Commands::Links {} => handle_links(&config),
-        Commands::Backlinks {
-            path: Some(path), ..
-        } => {
-            json!({"code": 200, "path": path, "backlinks": backlinks(&config, path)})
+        Commands::Search { text } => handle_search(config, text),
+        Commands::SearchBullets { text, limit } => handle_search_bullets(config, text, *limit),
+        Commands::Files {} => handle_files(config),
+        Commands::Links {} => handle_links(config),
+        Commands::Backlinks { path, uid } => {
+            handle_backlinks(config, path.as_deref(), uid.as_deref())
         }
-        Commands::Backlinks { uid: Some(uid), .. } => {
-            json!({"code": 200, "uid": uid, "backlinks": bullet_backlinks(&config, uid)})
-        }
-        Commands::Backlinks { .. } => {
-            json!({"code": 400, "error": "backlinks needs --path or --uid"})
-        }
-        Commands::ResolveLink { from, link } => match resolve_link(&config, from, link) {
-            Some(found) => json!({"code": 200, "to": found.to, "resolved": found.resolved}),
-            None => json!({"code": 400, "error": format!("Not a link to a file: {}", link)}),
-        },
-        Commands::FileGet { path } => handle_file_get(&config, path),
-        Commands::FileEnsure { path } => handle_file_ensure(&config, path),
+        Commands::ResolveLink { from, link } => handle_resolve_link(config, from, link),
+        Commands::FileGet { path } => handle_file_get(config, path),
+        Commands::FileEnsure { path } => handle_file_ensure(config, path),
         Commands::FileSet {
             path,
             content,
             expect_sha256,
             expect_absent,
-        } => match (expect_sha256.as_deref(), *expect_absent) {
-            (Some(_), true) => json!({
-                "code": 400,
-                "error": "--expect-sha256 and --expect-absent expect two different files; give one",
-            }),
-            (Some(expected), false) => {
-                handle_file_set(&config, path, content.as_deref(), Expect::Sha256(expected))
-            }
-            (None, true) => handle_file_set(&config, path, content.as_deref(), Expect::Absent),
-            (None, false) => handle_file_set(&config, path, content.as_deref(), Expect::Anything),
-        },
-        Commands::FileDelete { path } => handle_file_delete(&config, path),
-        Commands::FileMove { from, to, dry_run } => match file_move(&config, from, to, *dry_run) {
-            Ok(edits) => {
-                json!({"code": 200, "from": from, "to": to, "dryRun": dry_run, "edits": edits})
-            }
-            Err(e) => json!({"code": 400, "error": e}),
-        },
-        Commands::DirMove { from, to, dry_run } => match dir_move(&config, from, to, *dry_run) {
-            Ok(edits) => {
-                json!({"code": 200, "from": from, "to": to, "dryRun": dry_run, "edits": edits})
-            }
-            Err(e) => json!({"code": 400, "error": e}),
-        },
-        Commands::FileReferences { path } => {
-            let found = file_references(&config, path);
-            json!({"code": 200, "path": found.path, "files": found.files, "portals": found.portals})
+        } => handle_file_set_command(
+            config,
+            path,
+            content.as_deref(),
+            expect_sha256.as_deref(),
+            *expect_absent,
+        ),
+        Commands::FileDelete { path } => handle_file_delete(config, path),
+        Commands::FileMove { from, to, dry_run } => {
+            handle_move(file_move(config, from, to, *dry_run), from, to, *dry_run)
         }
-        // Handled above, before this JSON dispatch, because their output is not
-        // a `Value`.
-        Commands::FilePut { .. } | Commands::FileBytes { .. } => unreachable!(),
+        Commands::DirMove { from, to, dry_run } => {
+            handle_move(dir_move(config, from, to, *dry_run), from, to, *dry_run)
+        }
+        Commands::FileReferences { path } => handle_file_references(config, path),
+        Commands::FilePut { path } => handle_file_put(config, path),
+        // Answered before the dispatch: its output is bytes, not a `Value`.
+        Commands::FileBytes { .. } => unreachable!(),
         Commands::Date { expr } => handle_date(expr),
-        Commands::States {} => handle_states(&config),
-        Commands::Config {} => handle_config(&config),
+        Commands::States {} => handle_states(config),
+        Commands::Config {} => handle_config(config),
         Commands::Index {
             task_id,
             uid,
             file,
             path,
-        } => match index_target(task_id, uid, file, path) {
-            Ok(Some(target)) => handle_index_target(&config, &target),
-            Ok(None) => handle_index(&config),
-            Err(error) => json!({ "code": 400, "error": error }),
-        },
-    };
-
-    if args.no_write && command_writes(&args.command) {
-        return CliOutput::Json(with_changed_files(&config, value));
+        } => handle_index_command(config, task_id, uid, file, path),
     }
-    CliOutput::Json(value)
 }
 
 #[cfg(test)]
@@ -1315,7 +1308,9 @@ mod config_answer_tests {
 
     #[test]
     fn the_config_answer_names_no_default_file() {
-        let answer = handle_config(&AgendaConfig::new(std::path::PathBuf::from("test-vault")));
+        let answer = crate::cli::answer(handle_config(&AgendaConfig::new(
+            std::path::PathBuf::from("test-vault"),
+        )));
 
         assert_eq!(answer["code"], 200);
         assert!(answer.get("defaultFile").is_none(), "{answer}");

@@ -944,7 +944,9 @@ Every command returns exactly one JSON object (success or error). Clients should
 - `400` — refused (the `error` field describes the problem)
 - `404` — `change`/`set --uid` naming an id no task wears; nothing written
 - `409` — a compare-and-swap that lost (`--expect-sha256`, `--expect-absent`); read again
-- `500` — `get` or `search-bullets` could not read the vault
+- `500` — `get` could not read the vault
+
+`search-bullets` with a word too long to search for is a `400`, the input's fault like any other refusal (it was a `500` before 2026-12-13).
 
 A query that cannot be read says where: `query error at position 4: …`, the
 0-based character the parser stopped at (the input's length when it ran out).
