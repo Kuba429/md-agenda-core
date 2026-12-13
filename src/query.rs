@@ -63,87 +63,54 @@ const PREFIX_FILE: &str = "file";
 const PREFIX_UID: &str = "uid";
 const PREFIX_PARENT: &str = "parent";
 
-fn is_known_prefix(s: &str) -> bool {
-    s == PREFIX_TAG
-        || s == PREFIX_PROPERTY
-        || s == PREFIX_TITLE
-        || s == PREFIX_STATE
-        || s == PREFIX_FILE
-        || s == PREFIX_UID
-        || s == PREFIX_PARENT
-}
-
-fn prefix_token(prefix: &str) -> Token {
+fn prefix_token(prefix: &str) -> Option<Token> {
     match prefix {
-        PREFIX_TAG => Token::TagPrefix,
-        PREFIX_PROPERTY => Token::PropertyPrefix,
-        PREFIX_TITLE => Token::TitlePrefix,
-        PREFIX_STATE => Token::StatePrefix,
-        PREFIX_FILE => Token::FilePrefix,
-        PREFIX_UID => Token::UidPrefix,
-        PREFIX_PARENT => Token::ParentPrefix,
-        _ => unreachable!(),
+        PREFIX_TAG => Some(Token::TagPrefix),
+        PREFIX_PROPERTY => Some(Token::PropertyPrefix),
+        PREFIX_TITLE => Some(Token::TitlePrefix),
+        PREFIX_STATE => Some(Token::StatePrefix),
+        PREFIX_FILE => Some(Token::FilePrefix),
+        PREFIX_UID => Some(Token::UidPrefix),
+        PREFIX_PARENT => Some(Token::ParentPrefix),
+        _ => None,
     }
 }
 
-fn tokenize_word(word: &str) -> Result<Vec<Token>, QueryError> {
-    let mut result = Vec::new();
+/// A token and the character it starts at.
+type Placed = (Token, usize);
 
-    if let Some(rest) = word.strip_prefix('-') {
-        if rest.is_empty() {
-            result.push(Token::Ident("-".to_string()));
-            return Ok(result);
-        }
-        let colon_pos = rest.find(':');
-        if let Some(cp) = colon_pos {
-            let prefix = &rest[..cp];
-            if is_known_prefix(prefix) {
-                result.push(Token::Minus);
-                result.push(prefix_token(prefix));
-                let remainder = &rest[cp + 1..];
-                if !remainder.is_empty() {
-                    result.push(Token::Ident(remainder.to_string()));
-                }
-                return Ok(result);
-            }
-        }
-        result.push(Token::Ident(word.to_string()));
-        return Ok(result);
+/// `prefix:` or `prefix:value`, when `prefix` is a known one.
+fn prefixed(word: &str, start: usize) -> Option<Vec<Placed>> {
+    let (prefix, value) = word.split_once(':')?;
+    let mut tokens = vec![(prefix_token(prefix)?, start)];
+    if !value.is_empty() {
+        let value_start = start + prefix.chars().count() + 1;
+        tokens.push((Token::Ident(value.to_string()), value_start));
     }
+    Some(tokens)
+}
 
-    if word == "AND" {
-        result.push(Token::And);
-        return Ok(result);
-    }
-    if word == "OR" {
-        result.push(Token::Or);
-        return Ok(result);
-    }
-
-    if let Some(colon_pos) = word.find(':') {
-        let prefix = &word[..colon_pos];
-        if is_known_prefix(prefix) {
-            result.push(prefix_token(prefix));
-            let remainder = &word[colon_pos + 1..];
-            if !remainder.is_empty() {
-                result.push(Token::Ident(remainder.to_string()));
-            }
-            return Ok(result);
-        }
-    }
-
-    if let Some(prefix) = word.strip_suffix(':')
-        && is_known_prefix(prefix)
+/// One run of word characters, starting at character `start`: `-prefix:value`,
+/// `prefix:value`, `AND`, `OR`, or an identifier.
+fn tokenize_word(word: &str, start: usize) -> Vec<Placed> {
+    if let Some(rest) = word.strip_prefix('-')
+        && let Some(mut tokens) = prefixed(rest, start + 1)
     {
-        result.push(prefix_token(prefix));
-        return Ok(result);
+        tokens.insert(0, (Token::Minus, start));
+        return tokens;
     }
-
-    result.push(Token::Ident(word.to_string()));
-    Ok(result)
+    let token = match word {
+        "AND" => Token::And,
+        "OR" => Token::Or,
+        _ => match prefixed(word, start) {
+            Some(tokens) => return tokens,
+            None => Token::Ident(word.to_string()),
+        },
+    };
+    vec![(token, start)]
 }
 
-fn tokenize(input: &str) -> Result<Vec<Token>, QueryError> {
+fn tokenize(input: &str) -> Result<Vec<Placed>, QueryError> {
     let mut tokens = Vec::new();
     let chars: Vec<char> = input.chars().collect();
     let mut pos = 0;
@@ -158,15 +125,15 @@ fn tokenize(input: &str) -> Result<Vec<Token>, QueryError> {
 
         match ch {
             '(' => {
-                tokens.push(Token::Lparen);
+                tokens.push((Token::Lparen, pos));
                 pos += 1;
             }
             ')' => {
-                tokens.push(Token::Rparen);
+                tokens.push((Token::Rparen, pos));
                 pos += 1;
             }
             '=' => {
-                tokens.push(Token::Equals);
+                tokens.push((Token::Equals, pos));
                 pos += 1;
             }
             '"' => {
@@ -182,12 +149,12 @@ fn tokenize(input: &str) -> Result<Vec<Token>, QueryError> {
                     });
                 }
                 let s: String = chars[start..pos].iter().collect();
-                tokens.push(Token::QuotedString(s));
+                tokens.push((Token::QuotedString(s), start - 1));
                 pos += 1;
             }
             _ if ch == '-' || ch.is_alphabetic() || ch == '_' || ch.is_ascii_digit() => {
                 if ch == '-' && pos + 1 < chars.len() && chars[pos + 1] == '(' {
-                    tokens.push(Token::Minus);
+                    tokens.push((Token::Minus, pos));
                     pos += 1;
                     continue;
                 }
@@ -204,9 +171,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, QueryError> {
                     }
                 }
                 let word: String = chars[start..pos].iter().collect();
-                for t in tokenize_word(&word)? {
-                    tokens.push(t);
-                }
+                tokens.extend(tokenize_word(&word, start));
             }
             _ => {
                 return Err(QueryError {
@@ -221,13 +186,20 @@ fn tokenize(input: &str) -> Result<Vec<Token>, QueryError> {
 }
 
 struct ParserState<'a> {
-    tokens: &'a [Token],
+    tokens: &'a [Placed],
     pos: usize,
+    /// The input's length in characters: where "end of input" is.
+    end: usize,
 }
 
 impl<'a> ParserState<'a> {
     fn peek(&self) -> Option<&Token> {
-        self.tokens.get(self.pos)
+        self.tokens.get(self.pos).map(|(token, _)| token)
+    }
+
+    /// The character the next token starts at, or the end of the input.
+    fn at(&self) -> usize {
+        self.tokens.get(self.pos).map_or(self.end, |(_, at)| *at)
     }
 
     fn advance(&mut self) {
@@ -252,11 +224,11 @@ impl<'a> ParserState<'a> {
                     context,
                     token_name(&tok)
                 ),
-                pos: self.pos,
+                pos: self.at(),
             }),
             None => Err(QueryError {
                 message: format!("expected value for {} but reached end of input", context),
-                pos: self.pos,
+                pos: self.at(),
             }),
         }
     }
@@ -269,7 +241,7 @@ impl<'a> ParserState<'a> {
                     "unexpected token {:?} after expression",
                     token_name(self.peek().unwrap())
                 ),
-                pos: self.pos,
+                pos: self.at(),
             });
         }
         Ok(expr)
@@ -317,11 +289,11 @@ impl<'a> ParserState<'a> {
                     }
                     Some(tok) => Err(QueryError {
                         message: format!("expected ')' but got {:?}", token_name(tok)),
-                        pos: self.pos,
+                        pos: self.at(),
                     }),
                     None => Err(QueryError {
                         message: "expected ')' but reached end of input".to_string(),
-                        pos: self.pos,
+                        pos: self.at(),
                     }),
                 }
             }
@@ -368,11 +340,11 @@ impl<'a> ParserState<'a> {
             }
             Some(tok) => Err(QueryError {
                 message: format!("unexpected token {:?}", token_name(&tok)),
-                pos: self.pos,
+                pos: self.at(),
             }),
             None => Err(QueryError {
                 message: "unexpected end of input".to_string(),
-                pos: self.pos,
+                pos: self.at(),
             }),
         }
     }
@@ -409,6 +381,7 @@ pub fn parse_query(input: &str) -> Result<FilterExpr, QueryError> {
     let mut parser = ParserState {
         tokens: &tokens,
         pos: 0,
+        end: input.chars().count(),
     };
     parser.parse_expr()
 }
@@ -920,9 +893,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_error_names_the_character_it_is_at_not_the_token() {
+        let at = |query: &str| super::parse_query(query).unwrap_err().pos;
+
+        assert_eq!(at("state:TODO OR"), 13);
+        assert_eq!(at("tag:x AND )"), 10);
+        assert_eq!(at("(tag:x tag:y"), 7);
+        assert_eq!(at("tag:ü AND -tag:"), 15);
+        assert_eq!(at("tag:x $"), 6);
+    }
+
     use super::*;
     use regex::Regex;
     use std::collections::HashSet;
+
+    /// The tokens without where each starts.
+    fn tokenize(input: &str) -> Result<Vec<Token>, QueryError> {
+        super::tokenize(input).map(|placed| placed.into_iter().map(|(token, _)| token).collect())
+    }
 
     use crate::task::Task;
     use indexmap::IndexMap;

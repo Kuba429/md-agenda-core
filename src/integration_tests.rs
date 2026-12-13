@@ -6763,9 +6763,9 @@ mod query_contract {
         assert_eq!(
             answers,
             vec![
-                r#"{"code":400,"error":"query error at position 1: expected value for tag but reached end of input"}"#,
-                r#"{"code":400,"error":"query error at position 3: expected ')' but reached end of input"}"#,
-                r#"{"code":400,"error":"query error at position 3: unexpected end of input"}"#,
+                r#"{"code":400,"error":"query error at position 4: expected value for tag but reached end of input"}"#,
+                r#"{"code":400,"error":"query error at position 6: expected ')' but reached end of input"}"#,
+                r#"{"code":400,"error":"query error at position 9: unexpected end of input"}"#,
                 r#"{"code":400,"error":"query error at position 0: unexpected token \"ident\""}"#,
                 r#"{"code":400,"error":"query error at position 0: empty query"}"#,
             ]
@@ -6920,7 +6920,7 @@ mod query_type {
         let error = Query::prepare(&v.config, "tag:").err().unwrap();
         assert_eq!(
             error.to_string(),
-            "query error at position 1: expected value for tag but reached end of input"
+            "query error at position 4: expected value for tag but reached end of input"
         );
     }
 }
