@@ -75,32 +75,22 @@ scan, `Query`) — LOG has the rules and the benchmarks. Left from what they tou
 Walkthrough: `reports/core-review-walkthrough-2026-11-29.md`. **2026-12-13 maintenance review**
 (`reports/maintenance-2026-12-13.md`) did every item that changes nothing a client sees — the
 link speed-ups, dead code, query positions, `file-get`'s reason, the small copies — and moved
-the ones that refuse or change an answer to *Needs Decision*. What is left here is structural.
+the ones that refuse or change an answer to *Needs Decision* (answered and done 2026-12-13,
+C11–C17, with `TaskAddress` and `Refusal`). What is left here is structural.
 
 Three read-only reviews (task/grep/repository/search · cli/query/config/date · source/index/
 bullet*/links/file*/fs_utils/code_block), merged and de-duplicated. Timings are release builds on
 generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust ratios over absolutes.
 **Measured fine, leave alone:** start-up and config load 2 ms, a literal `date` 4 ms.
 
-- TODO `path:line` is parsed apart below `TaskAddress`; a `:` in a filename breaks everything @effort(medium) @priority(B)
-    - Re-confirmed 2026-12-13: `get` answers `[]`, `task` `null` for `2026-10-17 10:00.md`.
-    - `task_filename_get`/`task_line_get` (`task.rs:516`) split on the **first** `:` — a file
-      named `2026-10-17 10:00.md` gives `get` `[]` and `task` `null`. `repository.rs:67` formats an
-      id that `compute_parent`/`parse_task_body` parse again; `query.rs:479` `file:`, `links.rs`
-      prefix-matches, `task_capture` guesses address-or-file by `contains(':')`; `index.rs:301`,
-      `bullet.rs:117` split addresses their own way.
-    - `TaskAddress::parse` (`rsplit_once` + a numeric line) once at the CLI edge; internals take
-      `&TaskAddress`; `Task.id` formed on output. Path cleaning is written five ways too
-      (`overlay_key`, `inside_vault`, `file_move::clean`, `links::normalize`,
-      `resolve_vault_path`; `Overlay::new` refuses `./a.md`, `file_move` cleans it) — a validated
-      `VaultPath` beside it.
-- TODO Handlers build their own refusal JSON @effort(medium) @priority(C)
-    - ~25 copies of `Ok → {"code":200}` / `Err → {"code":400}` (`cli.rs:551-1273`);
-      `with_changed_files` reads `answer["code"]` back out of JSON; `search-bullets` says 500 where
-      the rest say 400. `Refusal { code, error }`, handlers return `Result<Value, Refusal>`, `?`.
+- TODO Path cleaning is written five ways — a validated `VaultPath` @effort(medium) @priority(C)
+    - `overlay_key`, `inside_vault`, `file_move::clean`, `links::normalize`, `resolve_vault_path`;
+      `Overlay::new` refuses `./a.md`, `file_move` cleans it. The `TaskAddress` half shipped
+      2026-12-13 (parsed once at the CLI edge, split on the last `:`); `VaultPath` did not fall out
+      of it — a type for a vault-relative path, cleaned and refused once, beside it.
 - TODO A command's flags, handler and "does it write" live in four places @effort(medium) @priority(C)
-    - `output_for` (`cli.rs:1110`, ~190 lines of destructuring), `command_writes`,
-      `command_writes_lines`, the `FilePut` check, the binary early-return + `unreachable!`.
+    - `dispatch` (`cli.rs`, ~170 lines of destructuring), `command_writes`, the `--args-stdin`
+      `FilePut` check, the `file-bytes` early-return + `unreachable!`.
       `Commands::Set(SetArgs)`-style `clap::Args` structs and a `Command` trait (`writes()`,
       `run()`). Keep every attribute (`allow_hyphen_values`, LOG's deliberate absences);
       `cli_hyphen_values` pins them; smoke the release binary (duplicate short flags only panic
@@ -109,7 +99,7 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
     - ~1,450 lines, four jobs (outline, trees, sort, write commands); reads spread over
       `task_at`, `task_parent_get`, `task_get_direct_children`, `resolve_task_tree`.
       `MarkdownTaskRepository<'a>` (it borrows the config since 2026-12-13) gains `task`,
-      `task_by_uid`, `children`, `parent` over the outline. After the outline, in-process search and `TaskAddress` items.
+      `task_by_uid`, `children`, `parent` over the outline; reads already take `&TaskAddress`.
 
 ## Decisions — answered
 

@@ -15,6 +15,14 @@ holds the mechanical workflow and outranks this file for that.
   `#[cfg(test)]`, one nothing calls is deleted. `TaskRepository` exists so a non-Markdown backend
   is possible (`#[allow(dead_code)]` for that reason) — never reach into `MarkdownTaskRepository`
   from outside `repository.rs`.
+- **An address is parsed once, at the CLI edge** (`TaskAddress::parse`, 2026-12-13): split on
+  the **last** `:`, the line a number from 1, anything else a 400. Below `cli.rs` everything takes
+  `&TaskAddress`; splitting on the first `:` made a file named `2026-10-17 10:00.md` answer `[]`
+  and `null`. Ids core hands out stay `String` in `Task.id`/`parent`; `TaskAddress::file_of` reads
+  one back without allocating. A capture `--target` is an address only when it ends `:<digits>`.
+- **A handler answers `Result<Value, Refusal>`** (2026-12-13); `?` on a `String` error is a 400,
+  `Refusal::new(code, …)` names 404/409/500, and `cli::answer` is the one place a refusal becomes
+  JSON. `with_changed_files` takes the `Result`, so a refusal can never carry `files`.
 - **A new CLI flag should need nothing in `cli.rs` but plumbing.** `grep.rs` search, `query.rs`
   DSL + strategy, `line.rs` what one line says, `task.rs` parse/mutate/group, `repository.rs` wiring, `cli.rs` argv → output.
 - **MVP, but never at the cost of correctness in vault-touching parsing or mutation.** Test-vault
@@ -32,6 +40,9 @@ holds the mechanical workflow and outranks this file for that.
 - **A flag with a closed set of values is a `String` checked in the handler, not a clap
   `ValueEnum`** (`bullet-add --position`). clap refuses a value it does not know the same way it
   refuses a hyphen: exit 2, empty stdout, before the subcommand runs.
+- **A scenario's `## Test Case` goes above its tasks when a body matters.** Under C10 every
+  non-bullet line after the last bullet — the heading, the prose — is that bullet's body, so a
+  Test Case written below the tasks turns up in `body` (and moves the dedent to 0).
 - **These bugs live in the declaration, so a scenario test calling `task_set_fields` cannot catch
   them.** Testing a CLI contract means parsing argv (`Args::parse_from`).
 - **clap's duplicate-short-flag check is a debug-build panic, not a compile error.** After touching
