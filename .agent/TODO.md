@@ -17,44 +17,7 @@ learning goes to `LOG.md`.
 Everything waiting on the user, from all three vaults, is gathered under **Waiting on you** in
 `web/frontend/.agent/TODO.md`. Add a question here and list it there too.
 
-Re-confirmed 2026-12-13 (maintenance review) on a scratch vault with a release build; each
-refuses or changes something clients see today, so none was done unasked.
-
-- TODO `change --state BOGUS` writes `- BOGUS a`, answers 200, and the task vanishes @effort(low) @priority(A)
-    - `task_change` never checks the state; `set` and `capture` do.
-    - (a) **refuse with 400** at the top of `task_change` (`config.is_valid_state`, beside
-      `tags.check`), a scenario under `test-vault/` — recommended: no client sends a state outside
-      `agenda-core states`, and the answer today destroys the task's state; (b) leave it.
-- TODO A missing vault answers an empty agenda @effort(low) @priority(A)
-    - `--vault-dir /nonexistent get` answers `[]`. `AgendaConfig::load` never checks the
-      directory; `Query::tasks` retries a failed read with `load_all_tasks` and `get` then
-      `unwrap_or_default()`s.
-    - (a) **refuse a `Dir` vault that is not a directory at config load** (every command answers
-      `{"code":400,…}`), drop the retry and the default — recommended; web reads `code`, check
-      nvim's `Fetch.api` handles an object where it expects a list; (b) only `get` answers 500.
-- TODO `set --property bogus` answers 200 "task updated" and changes nothing @effort(low) @priority(C)
-    - `cli.rs` `PROP_ARG_RE` is a second property grammar and skips what it cannot read.
-    - (a) **refuse with 400** (`parse_property_arg` in `task.rs`) — recommended; (b) leave it.
-- TODO Tree nodes carry `body` without `--include-body` @effort(low) @priority(C)
-    - `--include-children`/`--include-ancestors` nodes carry it; `API.md` says `""` without the flag.
-    - (a) **honour the flag in trees** after a grep of both clients for a child's `body` —
-      recommended; (b) document that trees carry bodies.
-- TODO `tabWidth` is the body indent step, not a tab's width @effort(low) @priority(C)
-    - A tab counts 2 columns (`line.rs` `TAB_WIDTH`); `config.tab_width` (4) indents a written body.
-    - (a) rename to `bodyIndent`, reading `tabWidth` as an alias (C3 refuses unknown keys);
-      (b) make it the tab width (changes indentation where set); (c) **document it in `API.md`**
-      — recommended by the walkthrough, nothing visible changes. The web's list recommends (a);
-      pick one.
-- TODO `defaultFile` is read by nothing since `add` went (C8) @effort(low) @priority(D)
-    - `config` still answers it; dropping the key breaks configs that name it.
-    - (a) **stop answering it, read it tolerated-and-ignored** — recommended; (b) leave it.
-- TODO Serialise `get`'s tasks straight to the writer? @effort(low) @priority(D)
-    - Measured 2026-12-13: a whole-vault `get` (5.6 MB) is ~250 ms, ~175 ms with an empty answer,
-      so building the `Value` is a part of ~75 ms. Writing the structs directly **changes the key
-      order**: `serde_json`'s `Value` sorts keys, and `properties` would come in line order instead
-      — visible to any client iterating them.
-    - (a) **drop the item** — recommended, the gain is small and the order is a contract nobody
-      wrote down; (b) do it and pin `properties` order in `API.md`.
+- _(none)_
 
 ## Needs Review
 
@@ -162,3 +125,10 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
 | **C8** | **`add` is removed**; `capture` covers it and no client calls it (2026-10-30). |
 | **C9** | ~~**One outline rule**: a non-blank non-code line pops ancestors at its indent or deeper~~ closing part superseded by C10; **One outline rule**: a non-blank non-code line pops ancestors at its indent or deeper; any heading ends the outline; a `#tag` line is no heading (2026-10-30). |
 | **C10** | A line with no bullet marker under a bullet — prose, a heading at any indent, code — is that bullet's text whatever its indent; only a later bullet at the same or a smaller indent ends it. A file with such a line at column 0 is an invalid outline to the clients (D122), still read this way (2026-10-31). |
+| **C11** | **`change --state` outside the vocabulary is a 400**, nothing written (2026-12-13, (a)): written, the line is no task any more and vanishes from every view. |
+| **C12** | **A `Dir` vault that is not a directory is refused at config load** — every command answers `{"code":400,…}` — and `get` no longer retries a failed read or answers `[]` for it; a read that fails answers 500 (2026-12-13, (a)). Both clients already treat an object with `code >= 400` as a refusal. |
+| **C13** | **`set`/`capture --property` in neither `key=value` nor `key(value)` is a 400**, one grammar (`task::parse_property_arg`) (2026-12-13, (a)). |
+| **C14** | **Tree nodes honour `--include-body`**: without it every node of an `--include-children`/`--include-ancestors` tree answers `body: ""` (2026-12-13, (a)). No client read a tree node's body without asking for it. |
+| **C15** | **`tabWidth` stays, documented in `API.md` as the body indent step** — a tab is always 2 columns (2026-12-13, (c)). Nothing visible changed. |
+| **C16** | **`defaultFile` is read and ignored**, no longer answered by `config` (2026-12-13, (a)). |
+| **C17** | **`get` keeps building a `Value`** — serialising its structs straight to the writer would save ~75 ms of 250 on a 5.6 MB vault and reorder `properties` (2026-12-13, (a): item dropped). |
