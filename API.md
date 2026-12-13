@@ -954,7 +954,8 @@ Notes on the fields, each of which has caught a client out:
 - **`title`** is the text with the state, tags and properties lifted out;
   **`raw`** is the line exactly as it sits in the file.
 - **`body`** is the text below the task line, dedented so a direct child sits at
-  0. It is filled by `--task-id` or `--include-body`, and is `""` otherwise.
+  0. It is filled by `--task-id` or `--include-body`, and is `""` otherwise —
+  at every node of an `--include-children`/`--include-ancestors` tree too.
 - **`parent`** is set in list output too: the nearest task among the bullet's
   ancestors, plain bullets in between stepped over.
 - **One outline rule** decides parent, children, body, a bullet's `path`, `text`

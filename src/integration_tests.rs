@@ -7474,3 +7474,48 @@ mod set_property_bogus {
         assert!(first.contains("@size(L)"), "{first}");
     }
 }
+
+/// A tree's nodes carry a body only when `--include-body` asks for one.
+#[cfg(test)]
+mod tree_body {
+    use super::scenarios::*;
+    use crate::cli::handle_get_filtered_tasks;
+    use crate::config::AgendaConfig;
+    use serde_json::Value;
+
+    fn get(query: &str, children: bool, ancestors: bool, body: bool) -> Value {
+        let config = AgendaConfig::new(vault_path("tree-body"));
+        let answer = handle_get_filtered_tasks(
+            &config,
+            &Some(query.to_string()),
+            &None,
+            children,
+            ancestors,
+            body,
+        );
+        answer[0].clone()
+    }
+
+    #[test]
+    fn without_the_flag_no_node_carries_a_body() {
+        let up = get("tag:pick", false, true, false);
+        assert_eq!(up["title"], "parent");
+        assert_eq!(up["body"], "");
+        assert_eq!(up["children"][0]["body"], "");
+
+        let down = get("state:TODO", true, false, false);
+        assert_eq!(down["body"], "");
+        assert_eq!(down["children"][0]["body"], "");
+    }
+
+    #[test]
+    fn with_the_flag_every_node_carries_its_body() {
+        let up = get("tag:pick", false, true, true);
+        assert!(up["body"].as_str().unwrap().starts_with("parent prose"));
+        assert_eq!(up["children"][0]["body"], "child prose");
+
+        let down = get("state:TODO", true, false, true);
+        assert!(down["body"].as_str().unwrap().starts_with("parent prose"));
+        assert_eq!(down["children"][0]["body"], "child prose");
+    }
+}

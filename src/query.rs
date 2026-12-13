@@ -437,6 +437,14 @@ impl QueryContext {
     }
 }
 
+/// A tree is built with every node's body; without `--include-body` none is answered.
+fn without_bodies(tasks: &mut [Task]) {
+    for task in tasks {
+        task.body.clear();
+        without_bodies(&mut task.children);
+    }
+}
+
 #[cfg(test)]
 /// Evaluates with no vault behind it: a `parent:` term matches nothing.
 pub fn evaluate(expr: &FilterExpr, task: &Task) -> bool {
@@ -542,6 +550,9 @@ impl<'a> Query<'a> {
         }
         if include.ancestors {
             tasks = tasks_attach_ancestors(self.config, tasks);
+        }
+        if !include.body {
+            without_bodies(&mut tasks);
         }
         Ok(tasks)
     }
