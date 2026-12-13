@@ -17,6 +17,45 @@ learning goes to `LOG.md`.
 Everything waiting on the user, from all three vaults, is gathered under **Waiting on you** in
 `web/frontend/.agent/TODO.md`. Add a question here and list it there too.
 
+Re-confirmed 2026-12-13 (maintenance review) on a scratch vault with a release build; each
+refuses or changes something clients see today, so none was done unasked.
+
+- TODO `change --state BOGUS` writes `- BOGUS a`, answers 200, and the task vanishes @effort(low) @priority(A)
+    - `task_change` never checks the state; `set` and `capture` do.
+    - (a) **refuse with 400** at the top of `task_change` (`config.is_valid_state`, beside
+      `tags.check`), a scenario under `test-vault/` — recommended: no client sends a state outside
+      `agenda-core states`, and the answer today destroys the task's state; (b) leave it.
+- TODO A missing vault answers an empty agenda @effort(low) @priority(A)
+    - `--vault-dir /nonexistent get` answers `[]`. `AgendaConfig::load` never checks the
+      directory; `Query::tasks` retries a failed read with `load_all_tasks` and `get` then
+      `unwrap_or_default()`s.
+    - (a) **refuse a `Dir` vault that is not a directory at config load** (every command answers
+      `{"code":400,…}`), drop the retry and the default — recommended; web reads `code`, check
+      nvim's `Fetch.api` handles an object where it expects a list; (b) only `get` answers 500.
+- TODO `set --property bogus` answers 200 "task updated" and changes nothing @effort(low) @priority(C)
+    - `cli.rs` `PROP_ARG_RE` is a second property grammar and skips what it cannot read.
+    - (a) **refuse with 400** (`parse_property_arg` in `task.rs`) — recommended; (b) leave it.
+- TODO Tree nodes carry `body` without `--include-body` @effort(low) @priority(C)
+    - `--include-children`/`--include-ancestors` nodes carry it; `API.md` says `""` without the flag.
+    - (a) **honour the flag in trees** after a grep of both clients for a child's `body` —
+      recommended; (b) document that trees carry bodies.
+- TODO `tabWidth` is the body indent step, not a tab's width @effort(low) @priority(C)
+    - A tab counts 2 columns (`line.rs` `TAB_WIDTH`); `config.tab_width` (4) indents a written body.
+    - (a) rename to `bodyIndent`, reading `tabWidth` as an alias (C3 refuses unknown keys);
+      (b) make it the tab width (changes indentation where set); (c) **document it in `API.md`**
+      — recommended by the walkthrough, nothing visible changes. The web's list recommends (a);
+      pick one.
+- TODO `defaultFile` is read by nothing since `add` went (C8) @effort(low) @priority(D)
+    - `config` still answers it; dropping the key breaks configs that name it.
+    - (a) **stop answering it, read it tolerated-and-ignored** — recommended; (b) leave it.
+- TODO Serialise `get`'s tasks straight to the writer? @effort(low) @priority(D)
+    - Measured 2026-12-13: a whole-vault `get` (5.6 MB) is ~250 ms, ~175 ms with an empty answer,
+      so building the `Value` is a part of ~75 ms. Writing the structs directly **changes the key
+      order**: `serde_json`'s `Value` sorts keys, and `properties` would come in line order instead
+      — visible to any client iterating them.
+    - (a) **drop the item** — recommended, the gain is small and the order is a contract nobody
+      wrote down; (b) do it and pin `properties` order in `API.md`.
+
 ## Needs Review
 
 - _(none)_
@@ -28,15 +67,14 @@ deepening candidates shipped (2026-12-05 `VaultSource` effects; 2026-12-06 `Outl
 scan, `Query`) — LOG has the rules and the benchmarks. Left from what they touched: *Split
 `task.rs`* (#26) below, which `OutlinedFile` prepares.
 
-
 - TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
     - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
       `task_filename_get`/`task_line_get`. It is an *address*, not an identity: inserting a line
       changes the address of everything below it, so an id handed out by one call can be stale by
       the next and no two versions of a file can be compared by it.
-    - `get --uid` (`handle_get_by_uid`) already resolves one, by loading every task and scanning —
-      fine for one click, not for a hot path, since the CLI is spawned per HTTP request. Anything
-      resolving uids in bulk needs an index, not this in a loop.
+    - `task --uid` (`handle_get_by_uid` → `index::first_wearer`) already resolves one, reading every
+      file with a substring prefilter (~44 ms on 3,000 files) — fine for one click, not for a hot
+      path. Anything resolving uids in bulk needs an index, not this in a loop.
     - Replacing it is a cross-repo change: core would resolve a `uid` at every entry point and both
       clients would move off addresses. **Decide first what happens to a task with no uid** — an
       unindexed vault, or one typed by hand between index runs — since under this scheme it becomes
@@ -71,102 +109,18 @@ scan, `Query`) — LOG has the rules and the benchmarks. Left from what they tou
 
 ### Refactor and performance review — 2026-10-17
 
-**Not agreed yet** (the user, 2026-10-30): walk it through with context first, in groups.
-C9 and the batch A items landed (2026-10-30, merged in batch C); **C10 landed** (2026-11-22, web item 39); the rest waits on that walkthrough.
-**Walkthrough written** (2026-12-02): `reports/core-review-walkthrough-2026-11-29.md` — all 27
-left still stand, grouped (hidden tasks · speed · hygiene) with a recommendation and an order.
-
+Walkthrough: `reports/core-review-walkthrough-2026-11-29.md`. **2026-12-13 maintenance review**
+(`reports/maintenance-2026-12-13.md`) did every item that changes nothing a client sees — the
+link speed-ups, dead code, query positions, `file-get`'s reason, the small copies — and moved
+the ones that refuse or change an answer to *Needs Decision*. What is left here is structural.
 
 Three read-only reviews (task/grep/repository/search · cli/query/config/date · source/index/
 bullet*/links/file*/fs_utils/code_block), merged and de-duplicated. Timings are release builds on
 generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust ratios over absolutes.
-**Measured fine, leave alone:** start-up and config load 2 ms, a literal `date` 4 ms. Bugs marked
-✓ were reproduced again in the main session; the rest come from a reviewer's reproduction.
-
-#### A · low effort
-
-- TODO `change --state` takes a state that is not one, and the task disappears ✓ @effort(low) @priority(A)
-    - `task_change` (`task.rs`, one load and one write since batch A) never checks; `set` and
-      `capture` do. `change --state BOGUS` writes `#BOGUS`, answers 200, and `get` stops listing
-      the task.
-    - Refuse with `config.is_valid_state` at the top of `task_change`, beside `tags.check`.
-      Scenario under `test-vault/`. Left out of batch A on purpose: it refuses what is accepted
-      today, and this group waits on the walkthrough.
-- TODO A missing vault, or a failing grep, answers an empty agenda ✓ @effort(low) @priority(A)
-    - `AGENDA_VAULT_DIR=/nonexistent get` answers `[]`, exit 0. `config.rs:85` never checks the
-      vault exists; `cli.rs:688` retries through the same grep and `unwrap_or_default()`s;
-      LOG: "a config that cannot be read is an error, not a silent fallback". (`rg` is gone since
-      2026-12-06; the scan reads through the source.)
-    - Refuse a `Dir` vault that is not a directory; a read failure → `Err`; drop the fallback;
-      answer `{"code":500,…}`. **API:** `get` answers an object on
-      failure — both clients must accept it (web reads `code`; check nvim's `Fetch.api`, which
-      already does).
-- TODO `links`, `backlinks --path`, `file-references`, `file-move`/`dir-move` are quadratic @effort(low) @priority(A)
-    - `links.rs:114` `Lookup::exists` and `:563` `resolve_wikilink` scan the whole file list per
-      link (up to four scans per wikilink); `file_move.rs:189,196` resolves each link twice.
-      3,000 files: `links` 8.1 s (0.66 s at 750), `backlinks --path` 14.5 s, `file-references`
-      19.8 s, `file-move --dry-run` 11.3 s. The floor (read every file + fences) is 85 ms.
-    - `Lookup` builds once: a `HashSet` of files, a name → paths map pre-sorted by `(len, str)`
-      (keeps the shortest-match tie-break), moves as a map + set. Expected ~0.2 s each.
-- TODO `backlinks` resolves every bullet in the vault before asking whether it links @effort(low) @priority(A)
-    - `links.rs:203` `referring_bullets` calls `bullet::resolve` (its text, body, and for a task
-      a tree that re-reads the file) on every bullet, then `refers`. `backlinks --uid` with no hits:
-      6.7 s on 3,000 files, 17.5 s on 23k tasks — the worst number any reviewer measured, and
-      the nvim/web references panes call it.
-    - Split `bullet_own_text(lines, code, index)` out of `split_text_and_body`, test `refers` on
-      it, resolve and `trail_of` only the hits; skip a file early for `--path`. Expected ~0.1 s.
-- TODO Serialise `get`'s tasks straight to the writer instead of `json!(tasks)` first @effort(low) @priority(C)
-    - The buffered writer shipped in batch A (bytes identical). The `Value` built first is
-      ~110 ms of 334 on a 4 MB answer (a reviewer's estimate, not measured separately).
-- TODO Do tree nodes carry `body` without `--include-body`? @effort(low) @priority(C) @blocks(decision)
-    - `--include-children` and `--include-ancestors` nodes carry it (the tree is built with
-      bodies); `API.md` says `body` is `""` without the flag. Left from the include-ancestors
-      item (batch A fixed its order and the subtree it dropped).
-- TODO `file-references` walks the vault three times and builds the whole graph @effort(low) @priority(B)
-    - `links.rs:276` runs `backlinks`, `vault_links` (all ~135k links, 10.7 MB, filtered to one
-      `to`) and `search_bullet_links`. One pass per file after the two link items above.
-- TODO `get` sorts before it filters, and allocates per comparison @effort(low) @priority(C)
-    - `cli.rs:693` sorts the grep superset; `sortable_value` (`task.rs:764`) formats on every
-      compare — 25–60 ms on 10–20k tasks with an empty answer. Filter first (stable sort, same
-      order); `sort_by_cached_key`.
-- TODO Modules are all `pub`, so the compiler cannot report dead code @effort(low) @priority(C)
-    - `lib.rs`: only `main.rs` uses the library. `pub(crate)` everything but `cli` and
-      `#[cfg(test)] mod integration_tests` → 15 dead items, among them `state_next/prev/step`,
-      `evaluate`/`filter_tasks`/`parse_and_filter` (tests only), `tasks_get`, `tasks_ids_get`,
-      `tasks_group_by_filename`, `flatten_and_collect`, `TaskAddress::id`,
-      `index.rs` `changed`/`address`, `task_get_by_id` (an alias of `resolve_task_tree` that
-      answers a fake empty `Task` for a bad address), `files_list` (pass-through), and the unused
-      `grep = "0.3.2"` crate.
-    - **Keep `TaskRepository`** — LOG (Deep modules) keeps it for a non-Markdown backend; mark it
-      `#[allow(dead_code)]` with a pointer to that line.
-- TODO Query error positions are token indices, not characters @effort(low) @priority(C)
-    - `query.rs:251…370`: `state:TODO OR` says "position 3". Tokens carry their char start; fold
-      `is_known_prefix`/`prefix_token` and the duplicated `-prefix:` branches.
-- TODO An unreadable `--property` is dropped without a word @effort(low) @priority(C)
-    - `cli.rs:488` `PROP_ARG_RE` is a second property grammar; `set --property bogus` answers 200
-      "task updated" having changed nothing. `parse_property_arg` in `task.rs`, refusing with 400.
-      **API:** something accepted today is refused.
-- TODO `file_move` re-reads every changed file to describe its edits @effort(low) @priority(C)
-    - `file_move.rs:230` `described`; record the `LinkEdit` in `plan`, and skip lines with neither
-      `[[` nor `](` before the regexes.
-- TODO `tabWidth` is not the width of a tab @effort(low) @priority(C) @blocks(decision: name or meaning)
-    - `config.tab_width` (4) is the body indent step (`task.rs:734`); a tab counts as 2 columns
-      (`line.rs:18` `TAB_WIDTH`, documented as a different thing). nvim was aligned to 2. Rename
-      the key, make it the tab width, or document it — a config change the user should pick
-      (options in `reports/core-review-walkthrough-2026-11-29.md`).
-- TODO Small copies and pass-throughs @effort(low) @priority(D)
-    - `Date` builds the full config (`cli.rs:1097`) though it touches no vault — run it first;
-      `to_gnu_expression` returns an `Option` never `None`; `cli.rs:842` tag `Vec` clone;
-      `is_overlaid`/`held` clone whole files to test membership (`contains_key`); `overlay_key`
-      allocates per read; `IdSequence::resuming`/`high_water` compute one max twice;
-      `MarkdownTaskRepository::new(config.clone())` deep-copies an `--input` vault.
-- TODO `code_lines` is quadratic on unclosed fences @effort(low) @priority(D)
-    - `code_block.rs:24` scans to EOF from every opening fence nobody closes. Remember "nothing
-      closes this marker after i". Pathological files only.
-
-#### B · medium effort and up
+**Measured fine, leave alone:** start-up and config load 2 ms, a literal `date` 4 ms.
 
 - TODO `path:line` is parsed apart below `TaskAddress`; a `:` in a filename breaks everything @effort(medium) @priority(B)
+    - Re-confirmed 2026-12-13: `get` answers `[]`, `task` `null` for `2026-10-17 10:00.md`.
     - `task_filename_get`/`task_line_get` (`task.rs:516`) split on the **first** `:` — a file
       named `2026-10-17 10:00.md` gives `get` `[]` and `task` `null`. `repository.rs:67` formats an
       id that `compute_parent`/`parse_task_body` parse again; `query.rs:479` `file:`, `links.rs`
@@ -188,19 +142,11 @@ generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust rat
       `run()`). Keep every attribute (`allow_hyphen_values`, LOG's deliberate absences);
       `cli_hyphen_values` pins them; smoke the release binary (duplicate short flags only panic
       in debug).
-- TODO `file-get` swallows why a file cannot be read @effort(low) @priority(C)
-    - `read_string` answers `None` for a missing file and a permission error alike ("Cannot read
-      l.md"). Carry the reason. (Non-UTF-8 now reads lossily, C7.)
 - TODO Split `task.rs`; make `repository.rs` the deep read module @effort(high) @priority(C)
-    - 1,690 lines, four jobs (outline, trees, sort, write commands; the line grammar left for
-      `line.rs`, 2026-10-29); reads spread
-      over `cli.rs:667`, `task_at`, `task_parent_get`, `task_get_direct_children`.
-      `MarkdownTaskRepository<'a>` borrowing the config with `tasks(strategy, Include)`, `task`,
+    - ~1,450 lines, four jobs (outline, trees, sort, write commands); reads spread over
+      `task_at`, `task_parent_get`, `task_get_direct_children`, `resolve_task_tree`.
+      `MarkdownTaskRepository<'a>` (it borrows the config since 2026-12-13) gains `task`,
       `task_by_uid`, `children`, `parent` over the outline. After the outline, in-process search and `TaskAddress` items.
-- TODO `defaultFile` is read by nothing since `add` went (C8) @effort(low) @priority(D)
-    - `config` still answers it and a vault config may set it; core refuses an unknown key
-      (C3), so dropping it breaks configs that name it. Drop it with a tolerated-and-ignored
-      read, or leave it.
 
 ## Decisions — answered
 
