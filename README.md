@@ -39,35 +39,23 @@ cargo run -- --vault-dir /abs/path/to/vault get --query "tag:bug AND -state:DONE
 cargo install --path .        # puts `agenda-core` on PATH, which is what the clients run
 ```
 
-## The library
+## The code
 
-The crate is not published; it is used by its own CLI (`main.rs` → `cli.rs`) and
-by the tests. If you are calling it directly, these are the entry points that are
-meant to be stable — everything else is internal and moves:
+The crate's one public module is `cli` (`main.rs` → `cli::get_output`); every other
+module is `pub(crate)`, so the compiler reports what nothing calls. Where things live:
 
 | module | what it owns |
 |---|---|
-| `config` | `AgendaConfig` — the vault dir, the state vocabulary, the default files. **Every entry point takes one**; nothing reads a global. |
-| `grep` | Searching the vault (`tasks_grep*`), and the regex strategy behind it. |
-| `query` | The filter DSL: `parse_query` → `FilterExpr` → `evaluate`, plus `analyze_query` for the pre-filter plan. |
-| `line` | What one bullet line says, as plain text with no config and no I/O: indent, bullet marker, inline code, tags, properties, `@id`, links, and the edits that put a token on or take it off. |
-| `task` | Parsing a line into a `Task`, and every mutation of one (`task_add`, `task_capture`, `task_change_state`, `task_change_property`, `task_set_fields`). |
-| `repository` | `TaskRepository` / `MarkdownTaskRepository` — the seam a caller goes through instead of composing the three above by hand. |
+| `cli` | argv → one JSON answer; plumbing only. |
+| `config` | `AgendaConfig` — the vault, its source and `.agenda/config.json`. **Every entry point takes one**; nothing reads a global. |
+| `source`, `scan`, `fs_utils`, `files` | The one loader (`VaultSource`: a directory, handed-in content, or an overlay), the one vault walk, lossy line reading, whole-file commands. |
+| `line` | What one line says, as text in and text out: indent, marker, inline code, tags, properties, `@id`, links. |
+| `code_block`, `outline`, `outlined_file` | Which lines are code; the one outline rule (parent, end, children, path); load → edit → commit of a file. |
+| `grep`, `query`, `repository` | The pre-filter, the DSL (`parse_query` → `FilterExpr`, `Query::prepare(..).tasks(..)`), reading tasks at addresses. |
+| `task` | A line as a `Task`, trees, sorting, and the task writes (`task_change`, `task_set_fields`, `task_capture`). |
+| `bullet`, `bullet_search`, `search` | Any bullet by path or `@id`, and text search. |
 | `index` | Durable ids: `index_vault` for the whole vault, `mint_id` for one new task. |
-| `files`, `source`, `fs_utils` | Whole-file access, and the one loader (`VaultSource`) that answers for both a directory and handed-in content. |
-
-```rust
-use agenda_core::config::AgendaConfig;
-use agenda_core::repository::MarkdownTaskRepository;
-
-let config = AgendaConfig::new("/abs/path/to/vault".into());
-let tasks = MarkdownTaskRepository::new(config).load_all_tasks(false)?;
-```
-
-A function-by-function reference used to live here and drifted from the code —
-it documented fields the struct no longer had and left the `&AgendaConfig` off
-every signature. `cargo doc --open` cannot go stale; this table cannot either,
-because it names modules rather than signatures.
+| `links`, `file_move` | Where links land, backlinks, and moving files with their links. |
 
 ## Two design rules worth knowing before changing anything
 
