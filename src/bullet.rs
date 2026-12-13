@@ -10,7 +10,7 @@
 //!
 //! The tree is `outline.rs`'s (C10). The web client's parser
 //! (`web/frontend/src/utils/markdown.ts::parseMarkdownIntoTree`) must read the
-//! same one; where it does not yet is listed in `.agent/LOG.md`.
+//! same one (`.agent/LOG.md`, *The web's outline reader and core's*).
 
 use serde::Serialize;
 

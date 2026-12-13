@@ -53,6 +53,8 @@ holds the mechanical workflow and outranks this file for that.
   portal to it drew "removed". `split_lines_lossy` leaves it out for every reader;
   `OutlinedFile::read` remembers it and `commit` writes it back, so a write keeps it.
   `read_string` (`file-get`, the hashes) still answers the bytes with it.
+  **Every whole-file writer must put it back**: index minting (`write_whole`) once dropped it
+  when it added an `@id` (60dcb05c); a new one needs the same test.
 - **`Outline::end` is the single definition of where a body stops**, shared by reader and writer.
   When only the reader knew about interior blank lines, a `--body` write drained the wrong range
   and orphaned lines. A blank line inside a body is content; a blank ends a body only if no
@@ -165,43 +167,16 @@ holds the mechanical workflow and outranks this file for that.
   blank lines and its own indent width, so a `path:line` from it is a guess. `bullet.rs`'s walk
   mirrors `markdown.ts::parseMarkdownIntoTree` and the answer carries the line's `text` so the
   caller verifies before trusting the id. C10 made them agree on prose and headings (below,
-  *Batch C*); they can still disagree on odd indents (the web floors to levels of two).
+  *The web's outline reader*); they can still disagree on odd indents.
 
-## Batch C — where the web's `parseMarkdownIntoTree` disagrees with C9 (2026-10-30)
+## The web's outline reader and core's
 
-Read from `web/frontend/src/utils/markdown.ts` at batch A; nothing in web was changed. Each is
-a case for batch C to align (then re-run `make-bullet-fixtures.ts`).
-
-1. **Flush-left prose does not close anything in web.** `- A` / `prose` / `  - B`: web nests B
-   under A (`0.0`); core makes B a root (`1`). A `#tag` line at column 0 is the same case.
-2. **Headings are ignored by web.** `- A #TODO` / `## B` / `  - B #TODO`: web nests B under A;
-   core ends the outline at `## B`, B is a root. An *indented* heading (`  ## sub` under `- A`)
-   is appended to A's text in web; in core it ends A's subtree and belongs to nobody.
-3. **Indented prose after a child goes to the wrong bullet in web.** `- C` / `  - C1` /
-   `  between` / `    - C2`: web appends `between` to C1's text (the last node) and nests C2
-   under C1; core closes C1 at `between`, which is in C's body (not its text), and C2 is C's
-   second child (`x.1`, not `x.0.0`).
-4. **Indented prose after a closed outline is continuation in web.** `- A` / `flush` / `  more`:
-   web appends `more` to A's text; in core `more` is nobody's.
-5. **A flush-left opening fence.** The opening fence is not code, so ```` ``` ```` at column 0
-   under `- A` closes A in core; web ignores the unindented line, then appends the code lines to
-   A's text and keeps A open for the bullets after the fence.
-6. **Blank lines inside a bullet's text.** `bullet` answers `note\nfirst line\n\nlater prose`;
-   web's text skips the blank (`note\nfirst line\nlater prose`). Not the tree, but the text a
-   portal compares as `drawn`.
-
-**Settled by C10 (2026-11-22):** the user's answers (web D120–D123) made every case above the
-bullet's text — core moved to the web's reading, not the reverse; the web then kept blank lines
-(6) and the flush fence (5) and stopped closing on a flush line. The history below is how it
-stood under C9.
-
-Batch C (2026-10-30) aligned the web where no page draws differently: a flush-left line —
-cases 1, 2's flush heading, 5's fence — closes every open bullet in `parseMarkdownIntoTree`,
-and the web's `bullet-text.ts` ends a body at a heading (the C9 cases are in
-`make-bullet-fixtures.ts`). Case 2's indented heading, 3, 4 and 6 change what the outline
-editor draws or writes, and are the user's questions 8–11 in `web/frontend/.agent/TODO.md`.
-nvim's `bullet.lua` pops on prose as C9 does but not on an indented heading; nothing it
-tests broke.
+`web/frontend/src/utils/markdown.ts::parseMarkdownIntoTree` and `outline.rs` read one tree
+(C10, 2026-11-22: prose, a heading or a fence at any indent is the open bullet's text; blank
+lines kept). Where they disagreed under C9 — flush prose, headings, indented prose after a
+child, a flush fence, blank lines in a text — is in `git log` (batch C, 2026-10-30). **When
+`outline.rs` changes, re-run the web's `make-bullet-fixtures.ts`** (below, *What the clients
+share*). They can still disagree on odd indents: the web floors to levels of two.
 
 ## Query, grep and the state vocabulary
 
@@ -390,5 +365,3 @@ tests broke.
 - Benchmark (3,000-file vault, release, best of 5, ms; before = S0 baseline): get 179 -> 145,
   get tag:x 53 -> 40, get parent:5 139 -> 25, get file: --include-children 130 -> 14, search 41 ->
   34, search-bullets 65 -> 40, backlinks 346 -> 346, links 114 -> 104, index 147 -> 137.
-- **A leading BOM is stripped on read, so every whole-file write must put it back** (2026-12-12). `split_lines_lossy` drops it so a first-line bullet resolves by `--uid`. `OutlinedFile::commit` restored it but index minting (`write_whole(lines_content(..))`) did not, and silently dropped the BOM when it added an `@id`. Fixed (60dcb05c); a new whole-file writer needs the same test.
-- **`bullet-set --expect-sha256` is `file-set`'s guard for one bullet** (2026-12-12). The hash is the whole file's as `bullet --uid` read it (its `sha256` field, the same reader `file-get` hashes). A mismatch, or an id nothing wears any more, answers 409 and writes nothing.
