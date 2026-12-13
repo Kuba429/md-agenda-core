@@ -9,6 +9,7 @@
 
 use crate::bullet::{BulletRef, own_text, resolve as bullet_at};
 use crate::bullet_search::{TrailStep, trail_of, without_id};
+use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::index::bullet_wearing;
 use crate::line::{self, Target, WrittenLink, prose};
@@ -195,12 +196,7 @@ pub fn backlinks(config: &AgendaConfig, target: &str) -> Vec<Backlink> {
     referring_bullets(
         config,
         |file| file != target,
-        |file, _, prose| {
-            line::targets(prose)
-                .into_iter()
-                .filter_map(|each| resolve(&lookup, file, each))
-                .any(|link| link.to == target)
-        },
+        |file, _, prose| lands_on(&lookup, file, prose, target),
     )
 }
 
@@ -231,43 +227,68 @@ pub fn bullet_backlinks(config: &AgendaConfig, uid: &str) -> Vec<Backlink> {
 
 /// The bullets in `files` that `refers` answers yes for, asked with the file,
 /// the line and the bullet's own text outside inline code.
-///
-/// A bullet under one already answered is not answered again: it is in that
-/// bullet's body, and drawing it twice would show one line as two references.
 fn referring_bullets(
     config: &AgendaConfig,
     wanted: impl Fn(&str) -> bool,
     refers: impl Fn(&str, usize, &str) -> bool,
 ) -> Vec<Backlink> {
+    scan_every(&config.source)
+        .into_iter()
+        .filter(|scanned| wanted(&scanned.file))
+        .flat_map(|scanned| referring_bullets_in(config, &scanned.file, &scanned.lines, &refers))
+        .collect()
+}
+
+/// `referring_bullets` for one file's lines.
+///
+/// A bullet under one already answered is not answered again: it is in that
+/// bullet's body, and drawing it twice would show one line as two references.
+fn referring_bullets_in(
+    config: &AgendaConfig,
+    file: &str,
+    lines: &[String],
+    refers: impl Fn(&str, usize, &str) -> bool,
+) -> Vec<Backlink> {
     let mut found = Vec::new();
-    for scanned in scan_every(&config.source) {
-        let file = &scanned.file;
-        if !wanted(file) {
+    let outline = Outline::of(lines);
+    let mut index = 0;
+    while index < lines.len() {
+        if !outline.is_bullet(index) {
+            index += 1;
             continue;
         }
-        let lines = scanned.lines;
-        let outline = Outline::of(&lines);
-        let mut index = 0;
-        while index < lines.len() {
-            if !outline.is_bullet(index) {
-                index += 1;
-                continue;
-            }
-            let prose = prose(&own_text(&outline, &lines, index));
-            if !refers(file, index, &prose) {
-                index += 1;
-                continue;
-            }
-            found.push(Backlink {
-                file: file.to_string(),
-                trail: trail_of(&outline, &lines, index),
-                bullet: bullet_at(config, file, &lines, &outline, index),
-                portal: false,
-            });
-            index = outline.end(index);
+        let prose = prose(&own_text(&outline, lines, index));
+        if !refers(file, index, &prose) {
+            index += 1;
+            continue;
         }
+        found.push(Backlink {
+            file: file.to_string(),
+            trail: trail_of(&outline, lines, index),
+            bullet: bullet_at(config, file, lines, &outline, index),
+            portal: false,
+        });
+        index = outline.end(index);
     }
     found
+}
+
+/// Whether any line of `file` outside code links to `target` — what `links`
+/// would list as a pair.
+fn links_to(lookup: &Lookup, file: &str, lines: &[String], target: &str) -> bool {
+    lines
+        .iter()
+        .zip(code_lines(lines))
+        .filter(|(_, is_code)| !is_code)
+        .any(|(line, _)| lands_on(lookup, file, &prose(line), target))
+}
+
+/// Whether a link in `prose`, written in `file`, lands on `target`.
+fn lands_on(lookup: &Lookup, file: &str, prose: &str, target: &str) -> bool {
+    line::targets(prose)
+        .into_iter()
+        .filter_map(|each| resolve(lookup, file, each))
+        .any(|link| link.to == target)
 }
 
 /// One file linking to the file asked about, and the bullets in it that do —
@@ -297,14 +318,15 @@ pub struct FileReferences {
 }
 
 pub fn file_references(config: &AgendaConfig, path: &str) -> FileReferences {
-    let mut bullets = backlinks(config, path);
-    let files = vault_links(config)
-        .links
+    let lookup = Lookup::of(config);
+    let refers = |file: &str, _: usize, prose: &str| lands_on(&lookup, file, prose, path);
+    let files = scan_every(&config.source)
         .into_iter()
-        .filter(|link| link.to == path)
-        .map(|link| LinkingFile {
-            bullets: bullets.extract_if(.., |b| b.file == link.from).collect(),
-            file: link.from,
+        .filter(|scanned| scanned.file != path)
+        .filter(|scanned| links_to(&lookup, &scanned.file, &scanned.lines, path))
+        .map(|scanned| LinkingFile {
+            bullets: referring_bullets_in(config, &scanned.file, &scanned.lines, refers),
+            file: scanned.file,
         })
         .collect();
 
