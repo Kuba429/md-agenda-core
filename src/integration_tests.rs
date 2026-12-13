@@ -1468,7 +1468,7 @@ mod parent_of {
 /// task's line and body on every save, which is how this surfaced.
 #[cfg(test)]
 mod cli_hyphen_values {
-    use crate::cli::{Args, Commands};
+    use crate::cli::{Args, BulletAddArgs, CaptureArgs, Commands, SearchBulletsArgs, SetArgs};
     use clap::Parser;
 
     #[test]
@@ -1476,7 +1476,7 @@ mod cli_hyphen_values {
         let args = Args::parse_from(["agenda-core", "set", "--id", "f.md:1", "--line", "- TODO t"]);
 
         match args.command {
-            Commands::Set { line, .. } => assert_eq!(line.as_deref(), Some("- TODO t")),
+            Commands::Set(SetArgs { line, .. }) => assert_eq!(line.as_deref(), Some("- TODO t")),
             other => panic!("expected Set, got {:?}", other),
         }
     }
@@ -1493,7 +1493,9 @@ mod cli_hyphen_values {
         ]);
 
         match args.command {
-            Commands::Set { body, .. } => assert_eq!(body.as_deref(), Some("- one\n- two")),
+            Commands::Set(SetArgs { body, .. }) => {
+                assert_eq!(body.as_deref(), Some("- one\n- two"))
+            }
             other => panic!("expected Set, got {:?}", other),
         }
     }
@@ -1503,7 +1505,9 @@ mod cli_hyphen_values {
         let args = Args::parse_from(["agenda-core", "search-bullets", "--text", "-5 degrees"]);
 
         match args.command {
-            Commands::SearchBullets { text, .. } => assert_eq!(text, "-5 degrees"),
+            Commands::SearchBullets(SearchBulletsArgs { text, .. }) => {
+                assert_eq!(text, "-5 degrees")
+            }
             other => panic!("expected SearchBullets, got {:?}", other),
         }
     }
@@ -1520,7 +1524,7 @@ mod cli_hyphen_values {
         ]);
 
         match args.command {
-            Commands::BulletAdd { text, .. } => assert_eq!(text, "-5 degrees"),
+            Commands::BulletAdd(BulletAddArgs { text, .. }) => assert_eq!(text, "-5 degrees"),
             other => panic!("expected BulletAdd, got {:?}", other),
         }
     }
@@ -1530,7 +1534,7 @@ mod cli_hyphen_values {
         let args = Args::parse_from(["agenda-core", "capture", "--title", "-5 degrees"]);
 
         match args.command {
-            Commands::Capture { title, .. } => assert_eq!(title, "-5 degrees"),
+            Commands::Capture(CaptureArgs { title, .. }) => assert_eq!(title, "-5 degrees"),
             other => panic!("expected Capture, got {:?}", other),
         }
     }
@@ -1549,7 +1553,7 @@ mod cli_hyphen_values {
         ]);
 
         match args.command {
-            Commands::Set { body, state, .. } => {
+            Commands::Set(SetArgs { body, state, .. }) => {
                 assert_eq!(body.as_deref(), Some("- one"));
                 assert_eq!(state.as_deref(), Some("DONE"));
             }
