@@ -7,7 +7,7 @@ holds the mechanical workflow and outranks this file for that.
 
 - **Readability over cleverness.** Explicit `match`/`if let` over combinator chains that hide
   control flow.
-- **No `unwrap()`/`expect()` in library code** (`grep.rs`, `task.rs`, `query.rs`, `repository.rs`)
+- **No `unwrap()`/`expect()` in library code** (`grep.rs`, `task.rs`, `task_edit.rs`, `query.rs`, `repository.rs`)
   — a panic kills the whole CLI invocation. Propagate `Result`. Fine in `#[cfg(test)]` and
   `main.rs`.
 - **Deep modules.** The crate's only public module is `cli` (`lib.rs`; every other module is
@@ -24,7 +24,7 @@ holds the mechanical workflow and outranks this file for that.
   `Refusal::new(code, …)` names 404/409/500, and `cli::answer` is the one place a refusal becomes
   JSON. `with_changed_files` takes the `Result`, so a refusal can never carry `files`.
 - **A new CLI flag should need nothing in `cli.rs` but plumbing.** `grep.rs` search, `query.rs`
-  DSL + strategy, `line.rs` what one line says, `task.rs` parse/mutate/group, `repository.rs` wiring, `cli.rs` argv → output.
+  DSL + strategy, `line.rs` what one line says, `task.rs` parse, `task_edit.rs` mutate, `sort.rs` order, `repository.rs` every read, `cli.rs` argv → output.
 - **MVP, but never at the cost of correctness in vault-touching parsing or mutation.** Test-vault
   mistakes are cheap; vault-corrupting ones are not.
 
@@ -46,7 +46,13 @@ holds the mechanical workflow and outranks this file for that.
 - **These bugs live in the declaration, so a scenario test calling `task_set_fields` cannot catch
   them.** Testing a CLI contract means parsing argv (`Args::parse_from`).
 - **clap's duplicate-short-flag check is a debug-build panic, not a compile error.** After touching
-  `Commands`, smoke-test the binary.
+  `Commands`, smoke-test the binary (`<subcommand> --help` on the debug build, each one).
+- **A subcommand is one struct and one impl** (2026-12-13). Its flags, its handler and whether it
+  writes were in four places — `dispatch`'s destructuring, `command_writes`, the `--args-stdin`
+  `file-put` check, `file-bytes`' early return — so a new writer forgotten in `command_writes`
+  would have answered without `files`. Now `Commands::X(XArgs)` with `impl JsonCommand for XArgs`
+  (`const WRITES`, `const READS_STDIN`, `run`), and `Commands::command()` is the one match. The
+  clap attributes moved verbatim; a variant's doc comment is still its `--help` text.
 
 ## Parsing and files
 
@@ -99,7 +105,7 @@ holds the mechanical workflow and outranks this file for that.
   as text in and text out (no config, no vault), and a reader and its writer are written
   together. `Task::from_string` is one consumer. What stays out on purpose: fences
   (`code_block.rs`, a rule over many lines), state (`AgendaConfig` owns the vocabulary, so
-  `state_tag` and `line_with_state` stay in `task.rs`), and resolving a link against the vault
+  `state_of` stays in `task.rs` and `line_with_state` in `task_edit.rs`), and resolving a link against the vault
   (`links.rs`). A tab counts two columns when measured and `tab_width` (four) when a body is
   written; they are different things on purpose, and the web's `lineIndent`/`stripIndent`
   count and cut the same two. A link inside inline code is text too: `resolve-link` answers
@@ -154,6 +160,19 @@ holds the mechanical workflow and outranks this file for that.
   it elsewhere than it landed before, which catches the moved file's own relative links and a
   `[[name]]` whose shortest match the new name takes over with one comparison — and only when
   some way of writing it lands where it did.
+
+- **A vault-relative path is checked once, by `VaultPath`** (2026-12-13). Six copies — `inside_vault`,
+  `overlay_key`, `file_move::clean`, `resolve_vault_path`, the config's `relative_path` — agreed
+  only by luck. The refactor kept every answer, so two things stayed as they were on purpose: a
+  disk path is still joined from the path *as written* (`a.md/` names no file; its cleaned name
+  would), and `links::normalize` is not a copy — it walks a link's `..` from its file, which is
+  resolving, not checking.
+- **A refactor is pinned by `scripts/pin-outputs.py`** (PROCEDURES *Pinning a refactor*): the
+  binary before and after, ~60k cases over `test-vault`, byte for byte. Running it with one binary
+  on both sides found the two nondeterminisms a pin must step around: the id-sequence hint lives
+  in `$TMPDIR` (parallel runs shared it), and `query-debug` prints `IncludeState`'s states from a
+  `HashSet`, in a different order run to run — an answer no client reads (they read `ast`), left
+  as it is. `--help` prints argv[0], so both binaries run under one name.
 
 ## Identity
 
@@ -360,9 +379,9 @@ share*). They can still disagree on odd indents: the web floors to levels of two
   used to keep two hand-written allowlists of writing commands and five domain functions asked
   `is_writable()`; a new writing command had to be added by hand or it wrote through `--input`.
   Now `VaultSource` answers every effect per adapter (`Dir` disk, `Memory` refuses, `Overlay`
-  holds line edits and refuses whole-file effects), so the first write refuses. `command_writes`
-  in `cli.rs` stays for one reason: `--overlay` needs `--no-write` for a write, and only writing
-  commands answer `files`. A function that must do work before its first write (reading stdin in
+  holds line edits and refuses whole-file effects), so the first write refuses. A command's `WRITES`
+  (`cli.rs`, `JsonCommand`) stays for one reason: `--overlay` needs `--no-write` for a write, and
+  only writing commands answer `files`. A function that must do work before its first write (reading stdin in
   `file-put`, a vault-wide `index`) asks `accepts_whole_file` first.
 
 ## The query owns the read pipeline (2026-12-06)

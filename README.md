@@ -46,13 +46,13 @@ module is `pub(crate)`, so the compiler reports what nothing calls. Where things
 
 | module | what it owns |
 |---|---|
-| `cli` | argv → one JSON answer; plumbing only. |
+| `cli` | argv → one JSON answer; plumbing only. One struct per subcommand: its flags, `run`, and whether it writes (`Command` / `JsonCommand`). |
 | `config` | `AgendaConfig` — the vault, its source and `.agenda/config.json`. **Every entry point takes one**; nothing reads a global. |
-| `source`, `scan`, `fs_utils`, `files` | The one loader (`VaultSource`: a directory, handed-in content, or an overlay), the one vault walk, lossy line reading, whole-file commands. |
+| `source`, `scan`, `fs_utils`, `files`, `vault_path` | The one loader (`VaultSource`: a directory, handed-in content, or an overlay), the one vault walk, lossy line reading, whole-file commands, the one check of a vault-relative path (`VaultPath`). |
 | `line` | What one line says, as text in and text out: indent, marker, inline code, tags, properties, `@id`, links. |
 | `code_block`, `outline`, `outlined_file` | Which lines are code; the one outline rule (parent, end, children, path); load → edit → commit of a file. |
-| `grep`, `query`, `repository` | The pre-filter, the DSL (`parse_query` → `FilterExpr`, `Query::prepare(..).tasks(..)`), reading tasks at addresses. |
-| `task` | A line as a `Task`, trees, sorting, and the task writes (`task_change`, `task_set_fields`, `task_capture`). |
+| `grep`, `query`, `repository` | The pre-filter, the DSL (`parse_query` → `FilterExpr`, `Query::prepare(..).tasks(..)`), and every read of tasks: `MarkdownTaskRepository`'s `task`, `task_by_uid`, `tree`, `children`, `parent`, `trees`, `with_ancestors`. |
+| `task`, `task_edit`, `sort` | A line as a `Task`; the task writes (`task_change`, `task_set_fields`, `task_capture`); the one sort. |
 | `bullet`, `bullet_search`, `search` | Any bullet by path or `@id`, and text search. |
 | `index` | Durable ids: `index_vault` for the whole vault, `mint_id` for one new task. |
 | `links`, `file_move` | Where links land, backlinks, and moving files with their links. |

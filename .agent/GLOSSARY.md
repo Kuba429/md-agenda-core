@@ -88,7 +88,9 @@ through it.
 ## TaskRepository
 
 `repository.rs` — the storage trait (`load_tasks`). `MarkdownTaskRepository` is the only
-implementation and carries the richer reads as inherent methods. It exists so callers go through
+implementation and carries every read of tasks as inherent methods — the listing a query loads,
+and `task`, `task_by_uid`, `tree`, `children`, `parent`, `trees`, `with_ancestors` over the
+file's `Outline` (2026-12-13; they were free functions in `task.rs`). It exists so callers go through
 one seam, and as the extension point for a non-file backend.
 
 ## VaultSource
@@ -102,17 +104,30 @@ directory with some files' content handed in over it; a line write lands in the 
 remembers each file's content before the first write so `--no-write` can answer `files`; a
 whole-file effect (put, set, ensure, delete, move, a vault-wide index) is refused there.
 
+## VaultPath
+
+`vault_path.rs` — a vault-relative path checked once (relative, no `..`) and held by the name the
+vault lists it under (`./a//b.md` is `a/b.md`). `parse` refuses in the commands' words;
+`check` answers `Outside` for a caller with its own (the config). `name_of` is the name alone,
+for a lookup that need not refuse.
+
+## Command
+
+`cli.rs` — one subcommand: a `clap::Args` struct holding its flags, and an impl saying what it
+answers and whether it writes. `JsonCommand` (`WRITES`, `READS_STDIN`, `run`) for every command
+answering JSON, `Command` itself only for `file-bytes`, whose answer is bytes.
+
 ## OutlinedFile
 
 `outlined_file.rs` — one file's lines with their `Outline`, for the length of one command: read
 once, asked many times (`line`, `outline`, `child_indent`), edited by verbs that keep the outline
 valid (`replace_line`, `set_body_at_tab_width`, `set_body_like_children`, `insert_child`,
-`insert_after_subtree`, `append_line`) and written once by `commit`. Every mutation in task.rs,
+`insert_after_subtree`, `append_line`) and written once by `commit`. Every mutation in task_edit.rs,
 bullet.rs and index.rs is load, verbs, commit; tests build one with `from_lines`.
 
 ## TaskFields
 
-`task.rs` — what `task_set_fields` writes, one struct with `Default` instead of seven positional
+`task_edit.rs` — what `task_set_fields` writes, one struct with `Default` instead of seven positional
 `Option`s. A field is `Some` exactly when the **flag was given**.
 
 ## Outline

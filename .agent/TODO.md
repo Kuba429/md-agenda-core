@@ -27,11 +27,11 @@ Everything waiting on the user, from all three vaults, is gathered under **Waiti
 
 **Architecture review 2026-12-05** (`reports/architecture-review-2026-12-05.html`): all four strong
 deepening candidates shipped (2026-12-05 `VaultSource` effects; 2026-12-06 `OutlinedFile`, vault
-scan, `Query`) — LOG has the rules and the benchmarks. Left from what they touched: *Split
-`task.rs`* (#26) below, which `OutlinedFile` prepares.
+scan, `Query`) — LOG has the rules and the benchmarks. The last of what they touched — the
+`task.rs` split, the `Command` trait and `VaultPath` — shipped 2026-12-13.
 
 - TODO address a task by its `uid`, not by `path:line` @effort(high) @priority(C)
-    - Every id in the API is `path:line` — built in `repository.rs` and `task.rs`, split apart by
+    - Every id in the API is `path:line` — built in `repository.rs` and `task_edit.rs`, split apart by
       `task_filename_get`/`task_line_get`. It is an *address*, not an identity: inserting a line
       changes the address of everything below it, so an id handed out by one call can be stale by
       the next and no two versions of a file can be compared by it.
@@ -69,37 +69,6 @@ scan, `Query`) — LOG has the rules and the benchmarks. Left from what they tou
     - **Left alone deliberately** — it reorders every view that sorts by state in both clients
       (nvim's bundled views all do, `sort = { "priority", "state", "scheduled" }`), so it is a
       visible change to make on purpose rather than as a side effect of making the default config.
-
-### Refactor and performance review — 2026-10-17
-
-Walkthrough: `reports/core-review-walkthrough-2026-11-29.md`. **2026-12-13 maintenance review**
-(`reports/maintenance-2026-12-13.md`) did every item that changes nothing a client sees — the
-link speed-ups, dead code, query positions, `file-get`'s reason, the small copies — and moved
-the ones that refuse or change an answer to *Needs Decision* (answered and done 2026-12-13,
-C11–C17, with `TaskAddress` and `Refusal`). What is left here is structural.
-
-Three read-only reviews (task/grep/repository/search · cli/query/config/date · source/index/
-bullet*/links/file*/fs_utils/code_block), merged and de-duplicated. Timings are release builds on
-generated vaults (3,000 files / 23k tasks), a noisy 4-core machine — trust ratios over absolutes.
-**Measured fine, leave alone:** start-up and config load 2 ms, a literal `date` 4 ms.
-
-- TODO Path cleaning is written five ways — a validated `VaultPath` @effort(medium) @priority(C)
-    - `overlay_key`, `inside_vault`, `file_move::clean`, `links::normalize`, `resolve_vault_path`;
-      `Overlay::new` refuses `./a.md`, `file_move` cleans it. The `TaskAddress` half shipped
-      2026-12-13 (parsed once at the CLI edge, split on the last `:`); `VaultPath` did not fall out
-      of it — a type for a vault-relative path, cleaned and refused once, beside it.
-- TODO A command's flags, handler and "does it write" live in four places @effort(medium) @priority(C)
-    - `dispatch` (`cli.rs`, ~170 lines of destructuring), `command_writes`, the `--args-stdin`
-      `FilePut` check, the `file-bytes` early-return + `unreachable!`.
-      `Commands::Set(SetArgs)`-style `clap::Args` structs and a `Command` trait (`writes()`,
-      `run()`). Keep every attribute (`allow_hyphen_values`, LOG's deliberate absences);
-      `cli_hyphen_values` pins them; smoke the release binary (duplicate short flags only panic
-      in debug).
-- TODO Split `task.rs`; make `repository.rs` the deep read module @effort(high) @priority(C)
-    - ~1,450 lines, four jobs (outline, trees, sort, write commands); reads spread over
-      `task_at`, `task_parent_get`, `task_get_direct_children`, `resolve_task_tree`.
-      `MarkdownTaskRepository<'a>` (it borrows the config since 2026-12-13) gains `task`,
-      `task_by_uid`, `children`, `parent` over the outline; reads already take `&TaskAddress`.
 
 ## Decisions — answered
 
