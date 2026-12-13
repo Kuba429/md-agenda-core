@@ -6,6 +6,8 @@ use crate::task::{Task, body_in, parent_task_line, task_get_from_lines};
 use indexmap::IndexMap;
 use rayon::prelude::*;
 
+/// Unused today, kept on purpose: LOG.md, *Deep modules* (a non-Markdown backend).
+#[allow(dead_code)]
 pub trait TaskRepository: Send + Sync {
     fn load_tasks(&self) -> Result<Vec<Task>, String>;
 }
@@ -17,10 +19,6 @@ pub struct MarkdownTaskRepository {
 impl MarkdownTaskRepository {
     pub fn new(config: AgendaConfig) -> Self {
         MarkdownTaskRepository { config }
-    }
-
-    pub fn config(&self) -> &AgendaConfig {
-        &self.config
     }
 
     pub fn load_all_tasks(&self, include_body: bool) -> Result<Vec<Task>, String> {

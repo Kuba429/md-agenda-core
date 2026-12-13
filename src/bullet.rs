@@ -120,6 +120,7 @@ pub fn bullet_by_address(config: &AgendaConfig, address: &str) -> Result<BulletR
     ))
 }
 
+#[cfg(test)]
 /// The bullet wearing `uid`, wherever it has moved to — or `None`. A source
 /// that no longer exists is an *answer*: a portal draws it as removed.
 pub fn bullet_by_uid(config: &AgendaConfig, uid: &str) -> Option<BulletRef> {
@@ -158,6 +159,7 @@ pub fn parse_path(path: &str) -> Result<Vec<usize>, String> {
         .collect()
 }
 
+#[cfg(test)]
 /// Rewrites the bullet wearing `uid`: its text, its subtree, or both — the
 /// write behind a portal, which is why it is addressed by id and not by line.
 ///

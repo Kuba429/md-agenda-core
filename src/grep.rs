@@ -31,6 +31,7 @@ pub struct TaskAddress {
 }
 
 impl TaskAddress {
+    #[cfg(test)]
     /// The `path:line` id this address is handed out as.
     pub fn id(&self) -> String {
         format!("{}:{}", self.file, self.line)
@@ -140,37 +141,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn test_task_state_next() {
-        let config = AgendaConfig::new(PathBuf::from("."));
-        assert_eq!(config.state_next("TODO"), "IN_PROGRESS");
-        assert_eq!(config.state_next("IN_PROGRESS"), "DONE");
-        assert_eq!(config.state_next("DONE"), "NEXT");
-        assert_eq!(config.state_next("NEXT"), "WAIT");
-        assert_eq!(config.state_next("WAIT"), "DELEGATED");
-        assert_eq!(config.state_next("DELEGATED"), "LATER");
-        assert_eq!(config.state_next("LATER"), "CANCELLED");
-        assert_eq!(config.state_next("CANCELLED"), "ARCHIVED");
-        assert_eq!(config.state_next("ARCHIVED"), "TODO");
-        assert_eq!(config.state_next("UNKNOWN"), "TODO");
-    }
-
-    #[test]
-    fn test_task_state_prev() {
-        let config = AgendaConfig::new(PathBuf::from("."));
-        assert_eq!(config.state_prev("TODO"), "ARCHIVED");
-        assert_eq!(config.state_prev("ARCHIVED"), "CANCELLED");
-        assert_eq!(config.state_prev("CANCELLED"), "LATER");
-        assert_eq!(config.state_prev("LATER"), "DELEGATED");
-        assert_eq!(config.state_prev("DELEGATED"), "WAIT");
-        assert_eq!(config.state_prev("WAIT"), "NEXT");
-        assert_eq!(config.state_prev("NEXT"), "DONE");
-        assert_eq!(config.state_prev("DONE"), "IN_PROGRESS");
-        assert_eq!(config.state_prev("IN_PROGRESS"), "TODO");
-        assert_eq!(config.state_prev("UNKNOWN"), "TODO");
-    }
-
-    #[test]
-    fn test_state_done_and_custom_cycle() {
+    fn test_done_and_valid_states() {
         let config = AgendaConfig::new(PathBuf::from("."));
         assert!(config.is_done_state("DONE"));
         assert!(config.is_done_state("ARCHIVED"));
@@ -179,11 +150,5 @@ mod tests {
         assert!(!config.is_done_state("TODO"));
         assert!(config.is_valid_state("NEXT"));
         assert!(!config.is_valid_state("BOGUS"));
-
-        // A config with its own workflow states cycles through those, not the defaults.
-        let mut custom = AgendaConfig::new(PathBuf::from("."));
-        custom.states = vec!["OPEN".to_string(), "SHIPPED".to_string()];
-        assert_eq!(custom.state_next("OPEN"), "SHIPPED");
-        assert_eq!(custom.state_next("SHIPPED"), "OPEN");
     }
 }

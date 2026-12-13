@@ -181,15 +181,7 @@ impl VaultSource {
         }
     }
 
-    /// The paths whose content was handed in over a directory, sorted. Empty
-    /// for any other source.
-    pub fn overlaid_files(&self) -> Vec<String> {
-        match self {
-            VaultSource::Overlay(overlay) => read_lock(&overlay.files).keys().cloned().collect(),
-            _ => Vec::new(),
-        }
-    }
-
+    #[cfg(test)]
     /// Whether this path's content was handed in rather than read from disk.
     pub fn is_overlaid(&self, relative: &str) -> bool {
         match self {

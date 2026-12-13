@@ -159,29 +159,6 @@ impl AgendaConfig {
         Ok(())
     }
 
-    /// An unrecognised state resets to the first.
-    pub fn state_next(&self, current: &str) -> String {
-        self.state_step(current, 1)
-    }
-
-    pub fn state_prev(&self, current: &str) -> String {
-        self.state_step(current, -1)
-    }
-
-    fn state_step(&self, current: &str, delta: isize) -> String {
-        if self.states.is_empty() {
-            return current.to_string();
-        }
-        match self.states.iter().position(|s| s == current) {
-            Some(index) => {
-                let len = self.states.len() as isize;
-                let next = ((index as isize + delta) % len + len) % len;
-                self.states[next as usize].clone()
-            }
-            None => self.states[0].clone(),
-        }
-    }
-
     pub fn is_valid_state(&self, state: &str) -> bool {
         self.states.iter().any(|s| s == state)
     }
@@ -192,15 +169,6 @@ impl AgendaConfig {
 
     pub fn default_file_string(&self) -> String {
         self.default_file.to_string_lossy().to_string()
-    }
-
-    /// The default file as the vault names it, for reading and writing through
-    /// the source.
-    pub fn default_file_relative(&self) -> String {
-        match self.default_file.strip_prefix(&self.vault_dir) {
-            Ok(relative) => relative.to_string_lossy().replace('\\', "/"),
-            Err(_) => self.default_file_string(),
-        }
     }
 
     pub fn vault_dir_string(&self) -> String {
@@ -306,7 +274,6 @@ mod tests {
         assert_eq!(config.states, vec!["OPEN", "DOING", "SHIPPED"]);
         assert!(config.is_done_state("SHIPPED"));
         assert!(!config.is_valid_state("TODO"));
-        assert_eq!(config.state_next("SHIPPED"), "OPEN");
     }
 
     #[test]
@@ -341,17 +308,6 @@ mod tests {
     #[test]
     fn a_file_that_is_not_json_is_refused() {
         assert!(error("{not json").contains(CONFIG_PATH));
-    }
-
-    #[test]
-    fn the_default_file_is_named_relative_to_the_vault() {
-        let (_dir, loaded) = vault(Some(r#"{ "defaultFile": "inbox/agenda.md" }"#));
-
-        assert_eq!(loaded.unwrap().default_file_relative(), "inbox/agenda.md");
-        assert_eq!(
-            AgendaConfig::new(PathBuf::from("/v")).default_file_relative(),
-            "agenda.md"
-        );
     }
 
     #[test]

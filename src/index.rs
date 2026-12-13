@@ -25,6 +25,7 @@ pub struct IndexReport {
 }
 
 impl IndexReport {
+    #[cfg(test)]
     /// The caller commits on this alone, so a no-op index makes no empty commit.
     pub fn changed(&self) -> bool {
         self.written > 0 || self.reassigned > 0
@@ -271,6 +272,7 @@ pub struct IndexTarget {
 }
 
 impl IndexTarget {
+    #[cfg(test)]
     pub fn address(address: &str) -> Self {
         IndexTarget {
             root: IndexRoot::Address(address.to_string()),

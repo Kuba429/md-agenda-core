@@ -467,6 +467,7 @@ impl QueryContext {
     }
 }
 
+#[cfg(test)]
 /// Evaluates with no vault behind it: a `parent:` term matches nothing.
 pub fn evaluate(expr: &FilterExpr, task: &Task) -> bool {
     evaluate_in(expr, task, &QueryContext::default())
@@ -495,10 +496,12 @@ pub fn evaluate_in(expr: &FilterExpr, task: &Task, context: &QueryContext) -> bo
     }
 }
 
+#[cfg(test)]
 pub fn filter_tasks(expr: &FilterExpr, tasks: &[Task]) -> Vec<Task> {
     filter_tasks_in(expr, tasks, &QueryContext::default())
 }
 
+#[cfg(test)]
 pub fn filter_tasks_in(expr: &FilterExpr, tasks: &[Task], context: &QueryContext) -> Vec<Task> {
     tasks
         .iter()
@@ -507,6 +510,7 @@ pub fn filter_tasks_in(expr: &FilterExpr, tasks: &[Task], context: &QueryContext
         .collect()
 }
 
+#[cfg(test)]
 pub fn parse_and_filter(query: &str, tasks: &[Task]) -> Result<Vec<Task>, QueryError> {
     let expr = parse_query(query)?;
     Ok(filter_tasks(&expr, tasks))

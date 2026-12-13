@@ -1,10 +1,7 @@
 use crate::config::AgendaConfig;
-use crate::grep::{TaskAddress, tasks_grep};
 use crate::line;
 use crate::outline::Outline;
 use crate::outlined_file::OutlinedFile;
-use crate::query::GrepStrategy;
-use crate::repository::TaskRepository;
 use indexmap::{IndexMap, IndexSet};
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -382,22 +379,6 @@ fn attach_children(task: &mut Task, children_of: &mut HashMap<String, Vec<Task>>
     task.children.extend(children);
 }
 
-pub fn flatten_and_collect(tasks: &[Task]) -> (Vec<&Task>, HashSet<&str>) {
-    let mut flat: Vec<&Task> = Vec::with_capacity(tasks.len());
-    let mut child_ids: HashSet<&str> = HashSet::new();
-    let mut stack: Vec<&Task> = tasks.iter().collect();
-
-    while let Some(task) = stack.pop() {
-        flat.push(task);
-        for child in &task.children {
-            child_ids.insert(&child.id);
-            stack.push(child);
-        }
-    }
-
-    (flat, child_ids)
-}
-
 pub fn task_filename_get(task_id: &str) -> String {
     task_id.split(':').next().unwrap_or("").to_string()
 }
@@ -488,18 +469,6 @@ fn child_task_lines(
         .collect()
 }
 
-pub fn tasks_group_by_filename(task_ids: &HashSet<String>) -> IndexMap<String, Vec<&str>> {
-    let mut acc: IndexMap<String, Vec<&str>> = IndexMap::new();
-
-    for task_id in task_ids {
-        acc.entry(task_filename_get(task_id))
-            .or_default()
-            .push(task_id);
-    }
-
-    acc
-}
-
 pub fn task_get_from_lines(
     config: &AgendaConfig,
     task_id: &str,
@@ -510,11 +479,6 @@ pub fn task_get_from_lines(
         return None;
     }
     Some(Task::from_string(config, &file_lines[line_nr - 1], task_id))
-}
-
-pub fn tasks_get(config: &AgendaConfig) -> Vec<Task> {
-    let repo = crate::repository::MarkdownTaskRepository::new(config.clone());
-    repo.load_tasks().unwrap_or_default()
 }
 
 /// `state`, `tag:<name>` (carriers first), or a property name compared as text.
@@ -564,14 +528,6 @@ pub fn tasks_sort(config: &AgendaConfig, tasks: &mut [Task], criteria: &[String]
         }
         std::cmp::Ordering::Equal
     });
-}
-
-pub fn tasks_ids_get(config: &AgendaConfig) -> HashSet<String> {
-    tasks_grep(config, &GrepStrategy::All.lines(&config.states))
-        .unwrap_or_default()
-        .iter()
-        .map(TaskAddress::id)
-        .collect()
 }
 
 pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> Result<String, String> {
@@ -708,10 +664,6 @@ pub struct TagChange<'a> {
 }
 
 impl TagChange<'_> {
-    pub fn is_empty(&self) -> bool {
-        self.add.is_empty() && self.remove.is_empty()
-    }
-
     /// Refused before anything is written: a state is not a tag (`--state`
     /// sets it), and a name `#` would not read back as itself is not one.
     pub fn check(&self, config: &AgendaConfig) -> Result<(), String> {

@@ -10,11 +10,11 @@ holds the mechanical workflow and outranks this file for that.
 - **No `unwrap()`/`expect()` in library code** (`grep.rs`, `task.rs`, `query.rs`, `repository.rs`)
   — a panic kills the whole CLI invocation. Propagate `Result`. Fine in `#[cfg(test)]` and
   `main.rs`.
-- **Deep modules.** The public surface is what `web/backend` and `cli.rs` call (`tasks_grep`,
-  `tasks_get`, `task_add`, `task_change_state`, `task_change_property`,
-  `parse_query`/`filter_tasks`); everything else pushes down. `TaskRepository` exists so a
-  non-Markdown backend is possible — never reach into `MarkdownTaskRepository` from outside
-  `repository.rs`.
+- **Deep modules.** The crate's only public module is `cli` (`lib.rs`; every other module is
+  `pub(crate)`, 2026-12-13), so the compiler reports dead code: a helper only tests call is
+  `#[cfg(test)]`, one nothing calls is deleted. `TaskRepository` exists so a non-Markdown backend
+  is possible (`#[allow(dead_code)]` for that reason) — never reach into `MarkdownTaskRepository`
+  from outside `repository.rs`.
 - **A new CLI flag should need nothing in `cli.rs` but plumbing.** `grep.rs` search, `query.rs`
   DSL + strategy, `line.rs` what one line says, `task.rs` parse/mutate/group, `repository.rs` wiring, `cli.rs` argv → output.
 - **MVP, but never at the cost of correctness in vault-touching parsing or mutation.** Test-vault
