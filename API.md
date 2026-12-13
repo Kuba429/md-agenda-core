@@ -80,7 +80,6 @@ default for everything it does not mention.
   "states": ["OPEN", "DOING", "SHIPPED"],
   "doneStates": ["SHIPPED"],
   "defaultState": "OPEN",
-  "defaultFile": "agenda.md",
   "captureFile": "inbox.md",
   "sort": ["scheduled", "priority"],
   "tabWidth": 4,
@@ -94,7 +93,7 @@ default for everything it does not mention.
 | `states` | the nine below | Every state the vault recognises, **in cycle order**. This is what makes a line a task at all. |
 | `doneStates` | `DONE`, `DELEGATED`, `CANCELLED`, `ARCHIVED` | Which of `states` mean finished — a delegated task is off your plate. Naming `states` and not this drops any default that the new vocabulary does not contain. |
 | `defaultState` | `TODO` | The state a new task is given. |
-| `defaultFile` | `agenda.md` | Unused since `add` was removed; still accepted. |
+| `defaultFile` | — | Read by nothing since `add` was removed: accepted, whatever its value, and ignored; `config` does not answer it. |
 | `captureFile` | `capture.md` | Vault-relative file `capture` targets with no `--target`. |
 | `tabWidth` | `4` | The step a body written by `set --body` is indented by under its task — **not** the width of a tab, which core always reads as 2 columns. |
 | `sort` | `["scheduled", "priority"]` | What `get` sorts by with no `--sort` — see [Sort criteria](#sort-criteria). |
@@ -701,7 +700,7 @@ Core carries no clock dependency, which is why even the offsets go out to `date`
 
 ```bash
 agenda-core config
-# {"captureFile":"capture.md","code":200,"defaultFile":"/vault/agenda.md",
+# {"captureFile":"capture.md","code":200,
 #  "defaultState":"TODO","doneStates":[...],"states":[...],
 #  "subtaskIndent":2,"tabWidth":4,"vaultDir":"/vault"}
 ```

@@ -492,7 +492,6 @@ fn handle_config(config: &AgendaConfig) -> Value {
         "states": config.states,
         "doneStates": config.done_states,
         "defaultState": config.default_state,
-        "defaultFile": config.default_file_string(),
         "captureFile": config.capture_file,
         "sort": config.sort,
         "tabWidth": config.tab_width,
@@ -1290,6 +1289,20 @@ mod args_stdin_tests {
     fn test_args_from_json_rejects_malformed_json() {
         let err = args_from_json("[\"get\"").unwrap_err();
         assert!(err.contains("not valid JSON"), "{}", err);
+    }
+}
+
+#[cfg(test)]
+mod config_answer_tests {
+    use super::handle_config;
+    use crate::config::AgendaConfig;
+
+    #[test]
+    fn the_config_answer_names_no_default_file() {
+        let answer = handle_config(&AgendaConfig::new(std::path::PathBuf::from("test-vault")));
+
+        assert_eq!(answer["code"], 200);
+        assert!(answer.get("defaultFile").is_none(), "{answer}");
     }
 }
 

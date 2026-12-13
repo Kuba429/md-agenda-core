@@ -15,7 +15,9 @@ struct ConfigFile {
     states: Option<Vec<String>>,
     done_states: Option<Vec<String>>,
     default_state: Option<String>,
-    default_file: Option<String>,
+    /// Read by nothing since `add` was removed; accepted so configs naming it load.
+    #[allow(dead_code)]
+    default_file: Option<serde::de::IgnoredAny>,
     capture_file: Option<String>,
     sort: Option<Vec<String>>,
     tab_width: Option<u8>,
@@ -33,7 +35,6 @@ struct SearchFile {
 pub struct AgendaConfig {
     pub vault_dir: PathBuf,
     pub source: VaultSource,
-    pub default_file: PathBuf,
     pub capture_file: String,
     pub default_state: String,
     pub states: Vec<String>,
@@ -57,11 +58,9 @@ impl AgendaConfig {
     }
 
     fn with_source(vault_dir: PathBuf, source: VaultSource) -> Self {
-        let default_file = vault_dir.join("agenda.md");
         AgendaConfig {
             vault_dir,
             source,
-            default_file,
             capture_file: "capture.md".to_string(),
             default_state: "TODO".to_string(),
             states: crate::grep::TASK_STATES
@@ -145,9 +144,6 @@ impl AgendaConfig {
             self.default_state = state;
         }
 
-        if let Some(file_name) = file.default_file {
-            self.default_file = self.vault_dir.join(relative_path(&file_name)?);
-        }
         if let Some(capture) = file.capture_file {
             self.capture_file = relative_path(&capture)?.to_string();
         }
@@ -173,10 +169,6 @@ impl AgendaConfig {
 
     pub fn is_done_state(&self, state: &str) -> bool {
         self.done_states.iter().any(|s| s == state)
-    }
-
-    pub fn default_file_string(&self) -> String {
-        self.default_file.to_string_lossy().to_string()
     }
 
     pub fn vault_dir_string(&self) -> String {
@@ -302,7 +294,14 @@ mod tests {
     #[test]
     fn a_path_leaving_the_vault_is_refused() {
         assert!(error(r#"{ "captureFile": "../escape.md" }"#).contains("may not leave the vault"));
-        assert!(error(r#"{ "defaultFile": "/etc/passwd" }"#).contains("must be vault-relative"));
+        assert!(error(r#"{ "captureFile": "/etc/passwd" }"#).contains("must be vault-relative"));
+    }
+
+    #[test]
+    fn default_file_is_read_and_ignored() {
+        let (_dir, loaded) = vault(Some(r#"{ "defaultFile": "/etc/passwd" }"#));
+
+        assert!(loaded.is_ok());
     }
 
     #[test]
