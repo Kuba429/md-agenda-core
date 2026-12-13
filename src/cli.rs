@@ -16,15 +16,13 @@ use crate::index::task_wearing;
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
 use crate::query::{Include, Query};
+use crate::repository::MarkdownTaskRepository;
 use crate::search::search_text;
 use crate::source::VaultSource;
-use crate::task::task_parent_get;
-use crate::task::{LineChange, TagChange, task_change};
-use crate::task::{
-    TaskFields, resolve_task_tree, task_at, task_get_direct_children, task_line_set,
-    task_set_fields,
+use crate::task_edit::{
+    LineChange, TagChange, TaskFields, parse_property_arg, task_capture, task_change,
+    task_line_set, task_set_fields,
 };
-use crate::task::{parse_property_arg, task_capture};
 use clap::Parser;
 use clap::Subcommand;
 use serde_json::{Value, json};
@@ -305,8 +303,7 @@ pub(crate) fn handle_task(
     match (task_id, uid) {
         (Some(address), None) => handle_get_by_id(config, address),
         (None, Some(wanted)) => {
-            let task =
-                task_wearing(config, wanted).map(|address| resolve_task_tree(config, &address));
+            let task = MarkdownTaskRepository::new(config).task_by_uid(wanted);
             Ok(json!({ "task": task }))
         }
         (Some(_), Some(_)) => Err("--task-id and --uid name one task two ways; give one".into()),
@@ -318,7 +315,7 @@ pub(crate) fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Answer {
     // The one place a `path:line` the caller wrote is read; everything below
     // takes the `TaskAddress`.
     let id = TaskAddress::parse(id)?;
-    Ok(json!({ "task": task_at(config, &id) }))
+    Ok(json!({ "task": MarkdownTaskRepository::new(config).task(&id) }))
 }
 
 #[derive(clap::Args, Debug)]
@@ -332,7 +329,7 @@ pub struct ChildrenArgs {
 impl JsonCommand for ChildrenArgs {
     fn run(&self, config: &AgendaConfig) -> Answer {
         let parent = TaskAddress::parse(required("--task-id", &self.task_id)?)?;
-        let tasks = task_get_direct_children(config, &parent);
+        let tasks = MarkdownTaskRepository::new(config).children(&parent);
         let Some(query) = &self.query else {
             return Ok(json!(tasks));
         };
@@ -350,7 +347,7 @@ pub struct ParentArgs {
 impl JsonCommand for ParentArgs {
     fn run(&self, config: &AgendaConfig) -> Answer {
         let child = TaskAddress::parse(required("--task-id", &self.task_id)?)?;
-        Ok(json!({ "task": task_parent_get(config, &child) }))
+        Ok(json!({ "task": MarkdownTaskRepository::new(config).parent(&child) }))
     }
 }
 
@@ -450,7 +447,8 @@ pub(crate) fn handle_set(
     // Re-read: `task_set_fields`'s task has no body or children, and a client
     // caching it would think the task has no subtasks.
     task_set_fields(config, id, fields)?;
-    Ok(json!({"code": 200, "message": "task updated", "task": resolve_task_tree(config, id)}))
+    let task = MarkdownTaskRepository::new(config).tree(id);
+    Ok(json!({"code": 200, "message": "task updated", "task": task}))
 }
 
 #[derive(clap::Args, Debug)]
@@ -508,7 +506,7 @@ pub(crate) fn handle_change(
         tags: *tags,
     };
     task_change(config, &resolved, &change)?;
-    Ok(json!({"code": 200, "task": resolve_task_tree(config, &resolved)}))
+    Ok(json!({"code": 200, "task": MarkdownTaskRepository::new(config).tree(&resolved)}))
 }
 
 #[derive(clap::Args, Debug)]
@@ -565,7 +563,7 @@ impl JsonCommand for CaptureArgs {
             "code": 200,
             "message": "task captured",
             "taskId": task_id.to_string(),
-            "task": resolve_task_tree(config, &task_id),
+            "task": MarkdownTaskRepository::new(config).tree(&task_id),
         }))
     }
 }

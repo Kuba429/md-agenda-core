@@ -22,7 +22,8 @@ use crate::line;
 use crate::outline::Outline;
 pub use crate::outlined_file::ChildPosition;
 use crate::outlined_file::OutlinedFile;
-use crate::task::{Task, dedent_lines, has_state, resolve_task_tree};
+use crate::repository::{MarkdownTaskRepository, dedent_lines};
+use crate::task::{Task, has_state};
 use crate::vault_path::VaultPath;
 
 /// One bullet, resolved: where it is, what it says, and what hangs under it.
@@ -89,7 +90,7 @@ pub(crate) fn resolve(
     let text = own_text(outline, lines, index);
     let body = subtree_text(outline, lines, index);
     let task = if has_state(config, line) {
-        Some(resolve_task_tree(config, &address))
+        Some(MarkdownTaskRepository::new(config).tree(&address))
     } else {
         None
     };

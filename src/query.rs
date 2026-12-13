@@ -4,9 +4,8 @@ use crate::config::AgendaConfig;
 use crate::grep::{LineCheck, TaskAddress, TaskLines};
 use crate::index::task_wearing;
 use crate::repository::MarkdownTaskRepository;
-use crate::task::{
-    Task, task_get_direct_children, tasks_attach_ancestors, tasks_resolve_trees, tasks_sort,
-};
+use crate::sort::tasks_sort;
+use crate::task::Task;
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -404,7 +403,7 @@ impl QueryContext {
                     return;
                 }
                 let addresses = task_wearing(config, uid)
-                    .map(|address| task_get_direct_children(config, &address))
+                    .map(|address| MarkdownTaskRepository::new(config).children(&address))
                     .unwrap_or_default()
                     .into_iter()
                     .map(|child| child.id)
@@ -548,10 +547,10 @@ impl<'a> Query<'a> {
         let mut tasks = self.filter_in(tasks, &context);
         tasks_sort(self.config, &mut tasks, &include.sort);
         if include.children {
-            tasks = tasks_resolve_trees(self.config, tasks);
+            tasks = repo.trees(tasks);
         }
         if include.ancestors {
-            tasks = tasks_attach_ancestors(self.config, tasks);
+            tasks = repo.with_ancestors(tasks);
         }
         if !include.body {
             without_bodies(&mut tasks);

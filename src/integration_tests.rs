@@ -588,12 +588,12 @@ mod query_week_view {
 mod parent_children {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::task::task_get_direct_children;
 
     #[test]
     fn returns_direct_children() {
         let config = AgendaConfig::new(vault_path("parent-basic"));
-        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
+        let children = crate::repository::MarkdownTaskRepository::new(&config)
+            .children(&crate::test_support::at("file.md:1"));
         assert_eq!(children.len(), 2, "should return 2 direct children");
         assert!(children.iter().any(|c| c.title == "child1"));
         assert!(children.iter().any(|c| c.title == "child2"));
@@ -607,7 +607,8 @@ mod parent_children {
     #[test]
     fn does_not_include_parent_or_siblings() {
         let config = AgendaConfig::new(vault_path("parent-basic"));
-        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
+        let children = crate::repository::MarkdownTaskRepository::new(&config)
+            .children(&crate::test_support::at("file.md:1"));
         assert!(children.iter().all(|c| c.title != "parent_task"));
         assert!(children.iter().all(|c| c.title != "other_task"));
     }
@@ -615,7 +616,8 @@ mod parent_children {
     #[test]
     fn parent_filter_state_done() {
         let config = AgendaConfig::new(vault_path("parent-basic"));
-        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
+        let children = crate::repository::MarkdownTaskRepository::new(&config)
+            .children(&crate::test_support::at("file.md:1"));
         let done: Vec<_> = children.into_iter().filter(|c| c.state == "DONE").collect();
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].title, "child2");
@@ -624,14 +626,16 @@ mod parent_children {
     #[test]
     fn returns_all_children_with_tags() {
         let config = AgendaConfig::new(vault_path("parent-filtered"));
-        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
+        let children = crate::repository::MarkdownTaskRepository::new(&config)
+            .children(&crate::test_support::at("file.md:1"));
         assert_eq!(children.len(), 4, "should return 4 children");
     }
 
     #[test]
     fn parent_filter_tag() {
         let config = AgendaConfig::new(vault_path("parent-filtered"));
-        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
+        let children = crate::repository::MarkdownTaskRepository::new(&config)
+            .children(&crate::test_support::at("file.md:1"));
         let bug: Vec<_> = children
             .into_iter()
             .filter(|c| c.tags.contains(&"bug".to_string()))
@@ -643,7 +647,8 @@ mod parent_children {
     #[test]
     fn parent_nested_returns_only_direct_children() {
         let config = AgendaConfig::new(vault_path("parent-nested"));
-        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:2"));
+        let children = crate::repository::MarkdownTaskRepository::new(&config)
+            .children(&crate::test_support::at("file.md:2"));
         assert_eq!(children.len(), 2, "should return 2 direct children");
         assert!(
             children
@@ -655,7 +660,8 @@ mod parent_children {
     #[test]
     fn parent_nested_does_not_include_siblings() {
         let config = AgendaConfig::new(vault_path("parent-nested"));
-        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:2"));
+        let children = crate::repository::MarkdownTaskRepository::new(&config)
+            .children(&crate::test_support::at("file.md:2"));
         assert!(children.iter().all(|c| c.title != "parent_sibling"));
         assert!(children.iter().all(|c| c.title != "grandparent"));
     }
@@ -663,14 +669,16 @@ mod parent_children {
     #[test]
     fn parent_no_children_returns_empty() {
         let config = AgendaConfig::new(vault_path("parent-no-children"));
-        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
+        let children = crate::repository::MarkdownTaskRepository::new(&config)
+            .children(&crate::test_support::at("file.md:1"));
         assert!(children.is_empty());
     }
 
     #[test]
     fn parent_mixed_ignores_non_task_lines() {
         let config = AgendaConfig::new(vault_path("parent-mixed"));
-        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
+        let children = crate::repository::MarkdownTaskRepository::new(&config)
+            .children(&crate::test_support::at("file.md:1"));
         assert_eq!(
             children.len(),
             2,
@@ -691,7 +699,6 @@ mod include_children {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::resolve_task_tree;
 
     fn load_all(scenario: &str) -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path(scenario));
@@ -704,10 +711,10 @@ mod include_children {
         let tasks = load_all("include-children-basic");
         let mut matched: Vec<_> = tasks.into_iter().filter(|t| t.title == "parent").collect();
         for task in &mut matched {
-            *task = resolve_task_tree(
-                &AgendaConfig::new(vault_path("include-children-basic")),
-                &crate::test_support::at(&task.id),
-            );
+            *task = crate::repository::MarkdownTaskRepository::new(&AgendaConfig::new(vault_path(
+                "include-children-basic",
+            )))
+            .tree(&crate::test_support::at(&task.id));
         }
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].children.len(), 2);
@@ -720,10 +727,10 @@ mod include_children {
         let tasks = load_all("include-children-basic");
         let mut matched: Vec<_> = tasks.into_iter().filter(|t| t.title == "parent").collect();
         for task in &mut matched {
-            *task = resolve_task_tree(
-                &AgendaConfig::new(vault_path("include-children-basic")),
-                &crate::test_support::at(&task.id),
-            );
+            *task = crate::repository::MarkdownTaskRepository::new(&AgendaConfig::new(vault_path(
+                "include-children-basic",
+            )))
+            .tree(&crate::test_support::at(&task.id));
         }
         assert!(matched[0].children.iter().any(|c| c.state == "DONE"));
     }
@@ -732,10 +739,10 @@ mod include_children {
     fn nested_preserves_hierarchy() {
         let mut matched = load_all("include-children-nested");
         for task in &mut matched {
-            *task = resolve_task_tree(
-                &AgendaConfig::new(vault_path("include-children-nested")),
-                &crate::test_support::at(&task.id),
-            );
+            *task = crate::repository::MarkdownTaskRepository::new(&AgendaConfig::new(vault_path(
+                "include-children-nested",
+            )))
+            .tree(&crate::test_support::at(&task.id));
         }
         let gp = matched.iter().find(|t| t.title == "grandparent").unwrap();
         assert_eq!(gp.children.len(), 1);
@@ -750,10 +757,10 @@ mod include_children {
         // simulate filtering — no filter, all tasks matched
         let mut matched: Vec<_> = tasks;
         for task in &mut matched {
-            *task = resolve_task_tree(
-                &AgendaConfig::new(vault_path("include-children-nested")),
-                &crate::test_support::at(&task.id),
-            );
+            *task = crate::repository::MarkdownTaskRepository::new(&AgendaConfig::new(vault_path(
+                "include-children-nested",
+            )))
+            .tree(&crate::test_support::at(&task.id));
         }
 
         // collect child IDs
@@ -784,7 +791,8 @@ mod include_children {
             .filter(|t| t.tags.iter().any(|tag| tag == "bug"))
             .collect();
         for task in &mut matched {
-            *task = resolve_task_tree(&config, &crate::test_support::at(&task.id));
+            *task = crate::repository::MarkdownTaskRepository::new(&config)
+                .tree(&crate::test_support::at(&task.id));
         }
         // only tasks with #bug get children
         assert!(
@@ -809,7 +817,8 @@ mod include_children {
             .filter(|t| t.tags.iter().any(|tag| tag == "bug"))
             .collect();
         for task in &mut matched {
-            *task = resolve_task_tree(&config, &crate::test_support::at(&task.id));
+            *task = crate::repository::MarkdownTaskRepository::new(&config)
+                .tree(&crate::test_support::at(&task.id));
         }
         let parent = matched.iter().find(|t| t.title == "parent").unwrap();
         // children include DONE tasks even though filter affected parent matching
@@ -821,7 +830,7 @@ mod include_children {
 mod task_set_body {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::task::{TaskFields, task_set_fields};
+    use crate::task_edit::{TaskFields, task_set_fields};
 
     #[test]
     fn test_set_body_replaces_existing_body() {
@@ -935,7 +944,7 @@ mod body_blank_lines {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::{TaskFields, task_set_fields};
+    use crate::task_edit::{TaskFields, task_set_fields};
 
     fn load() -> Vec<crate::task::Task> {
         let config = AgendaConfig::new(vault_path("body-blank-lines"));
@@ -1434,13 +1443,13 @@ mod include_ancestors {
 mod parent_of {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
-    use crate::task::task_parent_get;
 
     #[test]
     fn child_resolves_to_its_parent_task() {
         let config = AgendaConfig::new(vault_path("parent-of-basic"));
 
-        let parent = task_parent_get(&config, &crate::test_support::at("file.md:2"))
+        let parent = crate::repository::MarkdownTaskRepository::new(&config)
+            .parent(&crate::test_support::at("file.md:2"))
             .expect("child should have a parent");
         assert_eq!(parent.id, "file.md:1");
         assert_eq!(parent.title, "parent");
@@ -1450,14 +1459,22 @@ mod parent_of {
     fn top_level_task_has_no_parent() {
         let config = AgendaConfig::new(vault_path("parent-of-basic"));
 
-        assert!(task_parent_get(&config, &crate::test_support::at("file.md:3")).is_none());
+        assert!(
+            crate::repository::MarkdownTaskRepository::new(&config)
+                .parent(&crate::test_support::at("file.md:3"))
+                .is_none()
+        );
     }
 
     #[test]
     fn non_task_bullet_does_not_count_as_parent() {
         let config = AgendaConfig::new(vault_path("parent-of-basic"));
 
-        assert!(task_parent_get(&config, &crate::test_support::at("file.md:5")).is_none());
+        assert!(
+            crate::repository::MarkdownTaskRepository::new(&config)
+                .parent(&crate::test_support::at("file.md:5"))
+                .is_none()
+        );
     }
 }
 
@@ -1842,7 +1859,7 @@ mod cli_set_response {
     use super::scenarios::*;
     use crate::cli::handle_set;
     use crate::config::AgendaConfig;
-    use crate::task::TaskFields;
+    use crate::task_edit::TaskFields;
 
     #[test]
     fn set_answers_with_the_body_and_children_resolved() {
@@ -1995,7 +2012,11 @@ mod input_source {
 
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].id, "a.md:1");
-        assert!(crate::task::task_at(&config, &crate::test_support::at("b.md:1")).is_none());
+        assert!(
+            crate::repository::MarkdownTaskRepository::new(&config)
+                .task(&crate::test_support::at("b.md:1"))
+                .is_none()
+        );
     }
 }
 
@@ -2315,7 +2336,7 @@ mod index_vault {
     /// take it with them.
     #[test]
     fn removing_every_property_keeps_the_identity() {
-        use crate::task::{TaskFields, task_set_fields};
+        use crate::task_edit::{TaskFields, task_set_fields};
 
         let dir = vault(&[("notes.md", "- TODO Buy milk @priority(A) @id(keep01)\n")]);
         let config = AgendaConfig::new(dir.path().to_path_buf());
@@ -2536,7 +2557,7 @@ mod capture_ids {
     use crate::config::AgendaConfig;
     use crate::index::index_vault;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::task_capture;
+    use crate::task_edit::task_capture;
     use std::collections::HashMap;
     use tempfile::TempDir;
 
@@ -2669,7 +2690,7 @@ mod outline {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::{Task, resolve_task_tree, tasks_resolve_trees};
+    use crate::task::Task;
 
     pub fn config(scenario: &str) -> AgendaConfig {
         AgendaConfig::new(vault_path(scenario))
@@ -2697,10 +2718,8 @@ mod outline {
     /// One task with its subtree and body — what `get --task-id` answers, and
     /// what the kanban's hover preview counts subtasks from.
     pub fn tree(scenario: &str, title: &str) -> Task {
-        resolve_task_tree(
-            &config(scenario),
-            &crate::test_support::at(id_of(scenario, title)),
-        )
+        crate::repository::MarkdownTaskRepository::new(&config(scenario))
+            .tree(&crate::test_support::at(id_of(scenario, title)))
     }
 
     pub fn child_titles(scenario: &str, title: &str) -> Vec<String> {
@@ -2726,7 +2745,7 @@ mod outline {
 
     /// The forest `get --include-children` answers.
     pub fn forest(scenario: &str) -> Vec<Task> {
-        tasks_resolve_trees(&config(scenario), tasks(scenario))
+        crate::repository::MarkdownTaskRepository::new(&config(scenario)).trees(tasks(scenario))
     }
 }
 
@@ -2767,7 +2786,6 @@ mod children_blank_lines {
 #[cfg(test)]
 mod children_code_block_peer {
     use super::outline::*;
-    use crate::task::task_get_direct_children;
 
     const SCENARIO: &str = "children-code-block-peer";
 
@@ -2782,8 +2800,8 @@ mod children_code_block_peer {
             ]
         );
 
-        let direct =
-            task_get_direct_children(&config(SCENARIO), &crate::test_support::at("file.md:1"));
+        let direct = crate::repository::MarkdownTaskRepository::new(&config(SCENARIO))
+            .children(&crate::test_support::at("file.md:1"));
         assert_eq!(
             titles(&direct),
             vec![
@@ -2883,7 +2901,6 @@ mod children_code_block_in_subtask {
 #[cfg(test)]
 mod children_code_block_deep {
     use super::outline::*;
-    use crate::task::tasks_attach_ancestors;
 
     const SCENARIO: &str = "children-code-block-deep";
 
@@ -2947,7 +2964,8 @@ mod children_code_block_deep {
             .into_iter()
             .filter(|task| task.title == "install lights")
             .collect();
-        let roots = tasks_attach_ancestors(&config(SCENARIO), matched);
+        let roots = crate::repository::MarkdownTaskRepository::new(&config(SCENARIO))
+            .with_ancestors(matched);
         assert_eq!(titles(&roots), vec!["rebuild the kitchen"]);
         assert_eq!(titles(&roots[0].children), vec!["install lights"]);
     }
@@ -3066,7 +3084,7 @@ mod code_block_mutations {
     use super::scenarios::*;
     use crate::config::AgendaConfig;
     use crate::index::{IndexTarget, index_task, index_vault};
-    use crate::task::{TaskFields, resolve_task_tree, task_capture, task_set_fields};
+    use crate::task_edit::{TaskFields, task_capture, task_set_fields};
     use std::collections::HashMap;
     use tempfile::TempDir;
 
@@ -3112,7 +3130,8 @@ mod code_block_mutations {
         assert_eq!(after[7], "  * TODO new child");
         assert_eq!(after[8..], before[7..]);
 
-        let parent = resolve_task_tree(&config, &crate::test_support::at("file.md:1"));
+        let parent = crate::repository::MarkdownTaskRepository::new(&config)
+            .tree(&crate::test_support::at("file.md:1"));
         let children: Vec<&str> = parent.children.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(children, vec!["existing child", "new child"]);
     }
@@ -3134,7 +3153,8 @@ mod code_block_mutations {
         assert_eq!(id.to_string(), "file.md:13");
         assert_eq!(lines(&dir)[12], "    * TODO captured child");
 
-        let parent = resolve_task_tree(&config, &crate::test_support::at("file.md:8"));
+        let parent = crate::repository::MarkdownTaskRepository::new(&config)
+            .tree(&crate::test_support::at("file.md:8"));
         let children: Vec<&str> = parent.children.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(children, vec!["real child", "captured child"]);
     }
@@ -3530,8 +3550,8 @@ mod stale_address {
     use super::scenarios::*;
     use crate::cli::{handle_change, handle_set};
     use crate::config::AgendaConfig;
-    use crate::task::TagChange;
-    use crate::task::{LineChange, TaskFields, task_change, task_line_set};
+    use crate::task_edit::TagChange;
+    use crate::task_edit::{LineChange, TaskFields, task_change, task_line_set};
 
     fn restore(original: &str) {
         std::fs::write(vault_path("stale-address").join("tasks.md"), original).unwrap();
@@ -4965,7 +4985,7 @@ mod overlay_scenario {
 mod change_tags_scenario {
     use crate::cli::handle_change;
     use crate::config::AgendaConfig;
-    use crate::task::TagChange;
+    use crate::task_edit::TagChange;
 
     fn copy() -> (tempfile::TempDir, AgendaConfig) {
         crate::test_support::TempVault::from_scenario("change-tags", &["tasks.md"]).into_parts()
@@ -5382,7 +5402,7 @@ mod one_outline_rule {
     use crate::bullet_search::search_bullets;
     use crate::config::AgendaConfig;
     use crate::repository::MarkdownTaskRepository;
-    use crate::task::{TaskFields, resolve_task_tree, task_capture, task_set_fields};
+    use crate::task_edit::{TaskFields, task_capture, task_set_fields};
     use std::collections::HashMap;
 
     const SCENARIO: &str = "one-outline-rule";
@@ -5402,7 +5422,8 @@ mod one_outline_rule {
     }
 
     fn child_ids(address: &str) -> Vec<String> {
-        resolve_task_tree(&config(), &crate::test_support::at(address))
+        crate::repository::MarkdownTaskRepository::new(&config())
+            .tree(&crate::test_support::at(address))
             .children
             .into_iter()
             .map(|child| child.id)
@@ -5450,7 +5471,9 @@ mod one_outline_rule {
 
         assert_eq!(child_ids(&a), vec![b.clone()]);
         assert_eq!(
-            resolve_task_tree(&config(), &crate::test_support::at(&a)).body,
+            crate::repository::MarkdownTaskRepository::new(&config())
+                .tree(&crate::test_support::at(&a))
+                .body,
             "## B\n  - TODO B"
         );
         assert_eq!(listed_parent(&b), Some(a));
@@ -5466,7 +5489,9 @@ mod one_outline_rule {
 
         assert_eq!(child_ids(&a), vec![step.clone()]);
         assert_eq!(
-            resolve_task_tree(&config(), &crate::test_support::at(&a)).body,
+            crate::repository::MarkdownTaskRepository::new(&config())
+                .tree(&crate::test_support::at(&a))
+                .body,
             "## Plan\n- TODO step"
         );
         assert_eq!(bullet_by_address(&config(), &step).unwrap().path, "0.0");
@@ -5485,7 +5510,9 @@ mod one_outline_rule {
         assert_eq!(child_ids(&a), vec![b.clone()]);
         assert_eq!(bullet_by_address(&config(), &b).unwrap().path, "0.0");
         assert_eq!(
-            resolve_task_tree(&config(), &crate::test_support::at(&a)).body,
+            crate::repository::MarkdownTaskRepository::new(&config())
+                .tree(&crate::test_support::at(&a))
+                .body,
             "```\n- TODO not a task\n```\n  - TODO B"
         );
         let addresses: Vec<String> = MarkdownTaskRepository::new(&config())
@@ -5504,7 +5531,9 @@ mod one_outline_rule {
         let a = format!("{}:6", file);
 
         assert_eq!(
-            resolve_task_tree(&config(), &crate::test_support::at(&a)).body,
+            crate::repository::MarkdownTaskRepository::new(&config())
+                .tree(&crate::test_support::at(&a))
+                .body,
             "#later follow up\n- TODO A1"
         );
         assert_eq!(child_ids(&a), vec![format!("{}:8", file)]);
@@ -5534,7 +5563,9 @@ mod one_outline_rule {
         let file = "blank-line-kept.md";
 
         assert_eq!(
-            resolve_task_tree(&config(), &crate::test_support::at(format!("{}:6", file))).body,
+            crate::repository::MarkdownTaskRepository::new(&config())
+                .tree(&crate::test_support::at(format!("{}:6", file)))
+                .body,
             "first line\n\nlater prose"
         );
         let written = set_body(file, 6, "one\n\ntwo");
@@ -5557,7 +5588,9 @@ mod one_outline_rule {
         assert_eq!(child_ids(&at(9)), vec![at(10)]);
         assert_eq!(bullet_by_address(&config(), &at(12)).unwrap().path, "1.0.0");
         assert_eq!(
-            resolve_task_tree(&config(), &crate::test_support::at(at(10))).body,
+            crate::repository::MarkdownTaskRepository::new(&config())
+                .tree(&crate::test_support::at(at(10)))
+                .body,
             "between the children\n  - TODO C2"
         );
     }
@@ -5567,7 +5600,9 @@ mod one_outline_rule {
         let file = "indented-heading-in-body.md";
 
         assert_eq!(
-            resolve_task_tree(&config(), &crate::test_support::at(format!("{}:6", file))).body,
+            crate::repository::MarkdownTaskRepository::new(&config())
+                .tree(&crate::test_support::at(format!("{}:6", file)))
+                .body,
             "body\n## sub\nmore"
         );
         let written = set_body(file, 6, "new");
@@ -6019,7 +6054,7 @@ mod file_effects_scenario {
 mod writers_contract {
     use crate::bullet::{ChildPosition, bullet_add, bullet_append_to_file, bullet_set};
     use crate::index::{IndexRoot, IndexTarget, index_task};
-    use crate::task::{
+    use crate::task_edit::{
         LineChange, TagChange, TaskFields, task_capture, task_change, task_line_set,
         task_set_fields,
     };
@@ -7024,10 +7059,8 @@ mod query_type {
     fn a_task_set_is_filtered_by_the_same_query() {
         let v = vault();
         let query = Query::prepare(&v.config, "parent:1 AND state:DONE").unwrap();
-        let children = crate::task::task_get_direct_children(
-            &v.config,
-            &crate::test_support::at("tasks.md:1"),
-        );
+        let children = crate::repository::MarkdownTaskRepository::new(&v.config)
+            .children(&crate::test_support::at("tasks.md:1"));
         assert_eq!(titles(&json!(query.filter(children))), vec!["plant"]);
     }
 
@@ -7470,7 +7503,7 @@ mod bullet_set_expect_scenario {
 #[cfg(test)]
 mod change_unknown_state {
     use crate::cli::handle_change;
-    use crate::task::TagChange;
+    use crate::task_edit::TagChange;
     use crate::test_support::TempVault;
 
     fn change(vault: &TempVault, state: &str) -> serde_json::Value {

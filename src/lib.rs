@@ -18,8 +18,10 @@ pub(crate) mod query;
 pub(crate) mod repository;
 pub(crate) mod scan;
 pub(crate) mod search;
+pub(crate) mod sort;
 pub(crate) mod source;
 pub(crate) mod task;
+pub(crate) mod task_edit;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod vault_path;
