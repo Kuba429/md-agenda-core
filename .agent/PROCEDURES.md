@@ -51,3 +51,16 @@ build `after`, then `scripts/bench.sh <vault> <binary>` for each. Also `cmp` bot
 answers on the commands touched — a speed-up that changes a byte is a behaviour change. Never
 `cargo install` to measure: clients and other agents' suites run the installed binary. Numbers
 go to LOG *What has been measured*.
+
+## Pinning a refactor
+
+A change meant to change no answer is proven, not argued. Build the commit before it into a
+scratch target (`git archive HEAD | tar -x -C <dir>`, then `cargo build --release
+--target-dir <scratch>` there), copy that binary aside, build the change, and run
+`scripts/pin-outputs.py <before> <after>`: every subcommand in `API.md` over every scenario and
+the whole `test-vault` — every line as an address, every `@id`, every file, refusals, `--help`,
+`--overlay`/`--no-write`/`--input`/`--args-stdin` — disk writes on a fresh copy each, comparing
+exit code, stdout, stderr and the vault after. ~60k cases, about four minutes. It must say
+`0 differ`; run it with the same binary on both sides first when you change the script, since
+anything nondeterministic shows up as a difference (the id hint in `$TMPDIR` and
+`query-debug`'s state set are already handled). A new subcommand is a new case there.
