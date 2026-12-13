@@ -921,7 +921,7 @@ no file — a web address, a portal, text that is not a link — is a 400.
 
 ## Error handling
 
-All errors are returned as JSON to stdout — nothing is written to stderr and the process never exits with a non-zero code or panic. A command line the CLI cannot read — an unknown subcommand or flag, a missing value — is a `400` too; only `--help` and `--version` print text.
+All errors are returned as JSON to stdout — nothing is written to stderr and the process never exits with a non-zero code or panic, except `file-bytes` (below). A command line the CLI cannot read — an unknown subcommand or flag, a missing value — is a `400` too; only `--help` and `--version` print text.
 
 Error response format:
 
@@ -931,9 +931,15 @@ Error response format:
 
 Every command returns exactly one JSON object (success or error). Clients should check the `code` field:
 - `200` — success (additional fields vary by command)
-- `400` — error (the `error` field describes the problem)
+- `400` — refused (the `error` field describes the problem)
+- `404` — `change`/`set --uid` naming an id no task wears; nothing written
+- `409` — a compare-and-swap that lost (`--expect-sha256`, `--expect-absent`); read again
+- `500` — `search-bullets` could not search
 
-This applies to every command. The two binary ones are the exception that proves it: `file-put` answers JSON, and `file-bytes` writes the file's bytes and nothing else.
+A query that cannot be read says where: `query error at position 4: …`, the
+0-based character the parser stopped at (the input's length when it ran out).
+
+This applies to every command. The two binary ones are the exception that proves it: `file-put` answers JSON, and `file-bytes` writes the file's bytes and nothing else — when it cannot read the file it writes the reason to stderr and exits 1, the one non-zero exit.
 
 ## Output format
 
