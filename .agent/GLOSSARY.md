@@ -56,8 +56,8 @@ sorts and has no `--group`.
 ## Query DSL / FilterExpr
 
 The language `parse_query` accepts — `tag:`, `property:key[=value]`, `state:`, `title:"…"`,
-`AND`/`OR`, `-` negation, parens — parsed into `FilterExpr` (`Tag`, `Property`, `Title`, `State`,
-`And`, `Or`, `Not`), evaluated per task by `evaluate()`. Documented for consumers in `API.md`;
+`file:`, `uid:`, `parent:`, `AND`/`OR`, `-` negation, parens — parsed into `FilterExpr`, evaluated
+per task by `evaluate_in` (with the `QueryContext` `parent:` needs). Documented for consumers in `API.md`;
 `query.rs` is the source of truth.
 
 ## Grep strategy
@@ -69,7 +69,7 @@ Lives in `query.rs`, behind `Query` (`prepare` then `tasks`, which owns `get`'s 
 pattern expresses) or `Files` (`file:` and, once `QueryContext` has resolved it, `parent:` — only
 those files are read; beside any other alternative, and under `Not`, it is `All`, so it never
 under-returns). `GrepStrategy::lines` makes the pattern and its line check together. Two phases — cheap
-prefilter, then precise `evaluate()` — which is why a query bug hides in the *strategy* layer
+prefilter, then precise `evaluate_in` — which is why a query bug hides in the *strategy* layer
 while parsing and filtering each look right. Test end to end.
 
 ## Vault scan
@@ -77,7 +77,8 @@ while parsing and filtering each look right. Test end to end.
 `scan.rs` — the one reader of the vault's files: `scan(source, prefilter)` lists `source.list_files()`,
 reads each file once in parallel (rayon) and keeps those the prefilter matches; `scan_every` keeps all.
 A `ScannedFile` holds the lines and gives `matching_lines`, `code_mask` and `outline`. `get`,
-`search-bullets`, `search`, `index`, `links` and `backlinks` read through it; no `rg`.
+`search-bullets`, `search`, `index`, `links`, `backlinks`, `file-references` and `file-move` read
+through it.
 
 ## LineCheck
 
@@ -107,8 +108,7 @@ whole-file effect (put, set, ensure, delete, move, a vault-wide index) is refuse
 once, asked many times (`line`, `outline`, `child_indent`), edited by verbs that keep the outline
 valid (`replace_line`, `set_body_at_tab_width`, `set_body_like_children`, `insert_child`,
 `insert_after_subtree`, `append_line`) and written once by `commit`. Every mutation in task.rs,
-bullet.rs and index.rs is load, verbs, commit; tests build one with `from_lines`. Replaced
-`TaskFileRef`.
+bullet.rs and index.rs is load, verbs, commit; tests build one with `from_lines`.
 
 ## TaskFields
 
