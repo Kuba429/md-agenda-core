@@ -32,6 +32,9 @@ best "search alpha"                "$VAULT" search --text alpha
 best "search-bullets alpha"        "$VAULT" search-bullets --text alpha
 best "backlinks --path"            "$VAULT" backlinks --path "$FILE"
 best "links"                       "$VAULT" links
+best "backlinks --uid (no hits)"   "$VAULT" backlinks --uid zzzzzz
+best "file-references"             "$VAULT" file-references --path "$FILE"
+best "file-move --dry-run"         "$VAULT" file-move --from "$FILE" --to "moved/$(basename "$FILE")" --dry-run
 b=999999
 for _ in 1 2 3 4 5; do
   rm -rf "$COPY"; mkdir "$COPY"; cp -r "$VAULT/." "$COPY"
