@@ -1580,6 +1580,14 @@ mod files_crud {
     }
 
     #[test]
+    fn file_get_says_why_it_cannot_read() {
+        let config = AgendaConfig::new(vault_path("files-crud"));
+        let error = file_content_get(&config, "sub").unwrap_err();
+
+        assert!(error.starts_with("Cannot read sub: "), "{}", error);
+    }
+
+    #[test]
     fn file_set_writes_and_reads_back() {
         let dir = tempfile::tempdir().unwrap();
         let config = AgendaConfig::new(dir.path().to_path_buf());

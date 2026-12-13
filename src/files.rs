@@ -21,10 +21,8 @@ pub fn file_content_get(config: &AgendaConfig, path: &str) -> Result<String, Str
     // and dropping it for one source would make the same request legal in one
     // mode and refused in the other.
     resolve_vault_path(config, path)?;
-    config
-        .source
-        .read_string(path)
-        .ok_or_else(|| format!("Cannot read {}", path))
+    let bytes = config.source.read_bytes(path)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Ensures the file exists, creating it empty (with parent directories) when
