@@ -1,12 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::config::AgendaConfig;
-use crate::grep::{LineCheck, TaskLines};
+use crate::grep::{LineCheck, TaskAddress, TaskLines};
 use crate::index::task_wearing;
 use crate::repository::MarkdownTaskRepository;
 use crate::task::{
-    Task, task_filename_get, task_get_direct_children, tasks_attach_ancestors, tasks_resolve_trees,
-    tasks_sort,
+    Task, task_get_direct_children, tasks_attach_ancestors, tasks_resolve_trees, tasks_sort,
 };
 use serde::Serialize;
 
@@ -424,7 +423,10 @@ impl QueryContext {
     /// The files holding the children of `uid`, once the context has resolved it.
     fn children_files(&self, uid: &str) -> Option<Vec<String>> {
         let ids = self.children.get(uid)?;
-        let mut files: Vec<String> = ids.iter().map(|id| task_filename_get(id)).collect();
+        let mut files: Vec<String> = ids
+            .iter()
+            .map(|id| TaskAddress::file_of(id).to_string())
+            .collect();
         files.sort();
         files.dedup();
         Some(files)
@@ -461,7 +463,7 @@ pub fn evaluate_in(expr: &FilterExpr, task: &Task, context: &QueryContext) -> bo
         FilterExpr::Property(key, None) => task.properties.contains_key(key),
         FilterExpr::Title(query) => task.title.to_lowercase().contains(&query.to_lowercase()),
         FilterExpr::State(state) => task.state == *state,
-        FilterExpr::File(path) => task_filename_get(&task.id) == *path,
+        FilterExpr::File(path) => TaskAddress::file_of(&task.id) == path,
         FilterExpr::Uid(uid) => task.uid.as_deref() == Some(uid.as_str()),
         FilterExpr::Parent(uid) => context.is_child_of(uid, task),
         FilterExpr::And(left, right) => {
@@ -1759,7 +1761,7 @@ mod tests {
 #[cfg(test)]
 mod strategy_reads {
     use super::*;
-    use crate::grep::{TASK_STATES, TaskAddress, tasks_grep};
+    use crate::grep::{TASK_STATES, tasks_grep};
     use regex::Regex;
 
     fn default_states() -> Vec<String> {
@@ -1815,7 +1817,7 @@ mod strategy_reads {
         tasks_grep(config, &strategy.lines(&config.states))
             .unwrap()
             .iter()
-            .map(TaskAddress::id)
+            .map(|address| address.to_string())
             .collect()
     }
 

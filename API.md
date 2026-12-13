@@ -114,7 +114,12 @@ Ask `agenda-core config` for what a run is **actually** using.
 
 ## Task IDs
 
-Format: `<filename>:<line>` (e.g., `agenda.md:5`, `notes.md:10`). This is an
+Format: `<filename>:<line>` (e.g., `agenda.md:5`, `notes.md:10`), the line a
+number from 1. It splits on the **last** `:`, so a file may hold one in its name
+(`2026-10-17 10:00.md:3`). An id that is not this shape — no line, a line that is
+not a number, line 0 — is a 400 for every command that takes one (`task`,
+`children`, `parent`, `set`, `change`); an address past the end of its file is a
+well-formed one that holds no task. This is an
 **address**: insert a line above a task and its id changes, so it answers "reach
 this task now" and cannot answer "is this the same task as that one".
 

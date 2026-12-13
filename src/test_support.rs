@@ -82,3 +82,8 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
         }
     }
 }
+
+/// A `path:line` written in a test, read as the CLI edge reads it.
+pub fn at(id: impl AsRef<str>) -> crate::grep::TaskAddress {
+    crate::grep::TaskAddress::parse(id.as_ref()).unwrap()
+}

@@ -10,6 +10,7 @@ use rayon::prelude::*;
 use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::fs_utils::{BOM, lines_content};
+use crate::grep::TaskAddress;
 use crate::line;
 use crate::outlined_file::OutlinedFile;
 use crate::scan::scan_every;
@@ -212,9 +213,11 @@ pub fn bullet_wearing(config: &AgendaConfig, uid: &str) -> Option<(String, usize
 }
 
 /// The `path:line` address of the task wearing `uid`.
-pub fn task_wearing(config: &AgendaConfig, uid: &str) -> Option<String> {
-    first_wearer(config, uid, |wearer| wearer.task)
-        .map(|wearer| format!("{}:{}", wearer.file, wearer.index + 1))
+pub fn task_wearing(config: &AgendaConfig, uid: &str) -> Option<TaskAddress> {
+    first_wearer(config, uid, |wearer| wearer.task).map(|wearer| TaskAddress {
+        file: wearer.file,
+        line: wearer.index + 1,
+    })
 }
 
 /// Plain bullets too (a portal source): an id the pass did not count is one it
@@ -350,13 +353,9 @@ pub fn index_task(config: &AgendaConfig, target: &IndexTarget) -> Result<TaskInd
 }
 
 fn split_address(address: &str) -> Result<(String, usize), String> {
-    let (path, line) = address
-        .rsplit_once(':')
-        .ok_or_else(|| format!("{} is not a task address", address))?;
-    let number: usize = line
-        .parse()
-        .map_err(|_| format!("{} is not a task address", address))?;
-    Ok((path.to_string(), number))
+    let parsed =
+        TaskAddress::parse(address).map_err(|_| format!("{} is not a task address", address))?;
+    Ok((parsed.file, parsed.line))
 }
 
 /// Of two bullets sharing an id, the first in sorted file order keeps it.

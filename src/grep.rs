@@ -31,10 +31,35 @@ pub struct TaskAddress {
 }
 
 impl TaskAddress {
-    #[cfg(test)]
-    /// The `path:line` id this address is handed out as.
-    pub fn id(&self) -> String {
-        format!("{}:{}", self.file, self.line)
+    /// Reads a `path:line` id, split on the **last** `:` — a path may hold one
+    /// (`2026-10-17 10:00.md:3`). The line is a number from 1.
+    pub fn parse(id: &str) -> Result<TaskAddress, String> {
+        let invalid = || format!("Invalid task ID: {} (expected path:line)", id);
+        let (file, line) = id.rsplit_once(':').ok_or_else(invalid)?;
+        let line: usize = line.parse().map_err(|_| invalid())?;
+        if file.is_empty() || line == 0 {
+            return Err(invalid());
+        }
+        Ok(TaskAddress {
+            file: file.to_string(),
+            line,
+        })
+    }
+
+    /// The path part of an id core handed out, without allocating.
+    pub fn file_of(id: &str) -> &str {
+        id.rsplit_once(':').map_or(id, |(file, _)| file)
+    }
+
+    /// The 0-based line.
+    pub fn index(&self) -> usize {
+        self.line - 1
+    }
+}
+
+impl std::fmt::Display for TaskAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.file, self.line)
     }
 }
 
@@ -137,6 +162,29 @@ pub fn tasks_grep(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_address_splits_on_its_last_colon() {
+        let address = super::TaskAddress::parse("2026-10-17 10:00.md:3").unwrap();
+        assert_eq!(address.file, "2026-10-17 10:00.md");
+        assert_eq!(address.line, 3);
+        assert_eq!(address.to_string(), "2026-10-17 10:00.md:3");
+    }
+
+    #[test]
+    fn an_address_without_a_line_is_refused() {
+        for id in [
+            "notes.md",
+            "notes.md:",
+            "notes.md:x",
+            "notes.md:0",
+            ":3",
+            "10:00.md",
+        ] {
+            assert!(super::TaskAddress::parse(id).is_err(), "{id}");
+        }
+    }
+
     use super::*;
     use std::path::PathBuf;
 

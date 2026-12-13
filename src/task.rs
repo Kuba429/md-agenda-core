@@ -1,4 +1,5 @@
 use crate::config::AgendaConfig;
+use crate::grep::TaskAddress;
 use crate::line;
 use crate::outline::Outline;
 use crate::outlined_file::OutlinedFile;
@@ -121,7 +122,7 @@ pub fn has_state(config: &AgendaConfig, line: &str) -> bool {
     written_state(config, line).is_some()
 }
 
-pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
+pub fn task_at(config: &AgendaConfig, address: &TaskAddress) -> Option<Task> {
     let (file, index) = load_at(config, address).ok()?;
     let line = file.line(index);
     let is_bullet = file.outline().is_bullet(index);
@@ -132,11 +133,9 @@ pub fn task_at(config: &AgendaConfig, address: &str) -> Option<Task> {
 }
 
 impl OutlinedFile {
-    /// The 0-based line a `path:line` address names, when the file has it.
-    fn index_of(&self, task_id: &str) -> Option<usize> {
-        task_line_get(task_id)
-            .checked_sub(1)
-            .filter(|&index| index < self.lines().len())
+    /// The 0-based line an address names, when the file has it.
+    fn index_of(&self, address: &TaskAddress) -> Option<usize> {
+        Some(address.index()).filter(|&index| index < self.lines().len())
     }
 
     fn address(&self, index: usize) -> String {
@@ -183,11 +182,10 @@ impl<'a> OutlinedFiles<'a> {
         }
     }
 
-    fn of(&mut self, task_id: &str) -> Option<&OutlinedFile> {
-        let filename = task_filename_get(task_id);
+    fn of(&mut self, address: &TaskAddress) -> Option<&OutlinedFile> {
         let config = self.config;
         self.read
-            .entry(filename)
+            .entry(address.file.clone())
             .or_insert_with_key(|filename| OutlinedFile::read(&config.source, filename))
             .as_ref()
     }
@@ -195,15 +193,15 @@ impl<'a> OutlinedFiles<'a> {
 
 pub(crate) fn compute_parent(
     config: &AgendaConfig,
-    task_id: &str,
+    address: &TaskAddress,
     file: &OutlinedFile,
-) -> Option<String> {
-    let line_nr = task_line_get(task_id);
-    if line_nr == 0 || line_nr > file.lines().len() {
-        return None;
-    }
-    let parent = parent_task_line(config, file.outline(), file.lines(), line_nr - 1)?;
-    Some(format!("{}:{}", task_filename_get(task_id), parent + 1))
+) -> Option<TaskAddress> {
+    let index = file.index_of(address)?;
+    let parent = parent_task_line(config, file.outline(), file.lines(), index)?;
+    Some(TaskAddress {
+        file: address.file.clone(),
+        line: parent + 1,
+    })
 }
 
 /// The nearest task above the bullet at `index` — the bullets between are
@@ -222,15 +220,15 @@ pub(crate) fn parent_task_line(
         .find(|&at| has_state(config, &lines[at]))
 }
 
-pub fn task_parent_get(config: &AgendaConfig, child_id: &str) -> Option<Task> {
-    let (file, _) = load_at(config, child_id).ok()?;
-    let parent_id = compute_parent(config, child_id, &file)?;
-    Some(resolve_task_tree(config, &parent_id))
+pub fn task_parent_get(config: &AgendaConfig, child: &TaskAddress) -> Option<Task> {
+    let (file, _) = load_at(config, child).ok()?;
+    let parent = compute_parent(config, child, &file)?;
+    Some(resolve_task_tree(config, &parent))
 }
 
 #[cfg(test)]
 fn parse_task_body(task_id: &str, file_lines: &[String]) -> String {
-    let line_nr = task_line_get(task_id);
+    let line_nr = TaskAddress::parse(task_id).map_or(0, |address| address.line);
     if line_nr == 0 || line_nr > file_lines.len() {
         return String::new();
     }
@@ -275,18 +273,18 @@ pub(crate) fn dedent_lines(raw_lines: &[String], code: &[bool]) -> String {
         .join("\n")
 }
 
-pub fn resolve_task_tree(config: &AgendaConfig, task_id: &str) -> Task {
-    let file = OutlinedFile::read(&config.source, &task_filename_get(task_id));
+pub fn resolve_task_tree(config: &AgendaConfig, address: &TaskAddress) -> Task {
+    let file = OutlinedFile::read(&config.source, &address.file);
     match file
         .as_ref()
-        .and_then(|file| Some((file, file.index_of(task_id)?)))
+        .and_then(|file| Some((file, file.index_of(address)?)))
     {
         Some((file, index)) => file.tree(config, index),
-        None => Task::from_string(config, "", task_id),
+        None => Task::from_string(config, "", &address.to_string()),
     }
 }
 
-pub fn task_get_direct_children(config: &AgendaConfig, parent_id: &str) -> Vec<Task> {
+pub fn task_get_direct_children(config: &AgendaConfig, parent_id: &TaskAddress) -> Vec<Task> {
     let Ok((file, parent)) = load_at(config, parent_id) else {
         return vec![];
     };
@@ -310,9 +308,11 @@ pub fn tasks_resolve_trees(config: &AgendaConfig, tasks: Vec<Task>) -> Vec<Task>
     let mut files = OutlinedFiles::new(config);
     let mut roots = Vec::new();
     for task in &tasks {
-        let found = files
-            .of(&task.id)
-            .and_then(|file| Some((file, file.index_of(&task.id)?)));
+        let address = TaskAddress::parse(&task.id).ok();
+        let found = address.as_ref().and_then(|address| {
+            let file = files.of(address)?;
+            Some((file, file.index_of(address)?))
+        });
         match found {
             Some((file, index)) if file.has_matched_ancestor(index, &matched) => {}
             Some((file, index)) => roots.push(file.tree(config, index)),
@@ -343,9 +343,9 @@ pub fn tasks_attach_ancestors(config: &AgendaConfig, tasks: Vec<Task>) -> Vec<Ta
                 break;
             };
             if !by_id.contains_key(&parent_id) {
-                let loaded = files.of(&parent_id).and_then(|file| {
-                    let index = file.index_of(&parent_id)?;
-                    Some(file.task(config, index))
+                let loaded = TaskAddress::parse(&parent_id).ok().and_then(|address| {
+                    let file = files.of(&address)?;
+                    Some(file.task(config, file.index_of(&address)?))
                 });
                 let Some(mut parent) = loaded else {
                     break;
@@ -389,30 +389,21 @@ fn attach_children(task: &mut Task, children_of: &mut HashMap<String, Vec<Task>>
     task.children.extend(children);
 }
 
-pub fn task_filename_get(task_id: &str) -> String {
-    task_id.split(':').next().unwrap_or("").to_string()
-}
-
-pub fn task_line_get(task_id: &str) -> usize {
-    task_id
-        .split(':')
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0)
-}
-
 /// The file an address names and the 0-based line it points at.
-fn load_at(config: &AgendaConfig, task_id: &str) -> Result<(OutlinedFile, usize), String> {
-    let file = OutlinedFile::load(&config.source, &task_filename_get(task_id));
-    match task_line_get(task_id).checked_sub(1) {
-        Some(index) if index < file.lines().len() => Ok((file, index)),
-        _ => Err(format!("Invalid task ID: {}", task_id)),
+fn load_at(config: &AgendaConfig, address: &TaskAddress) -> Result<(OutlinedFile, usize), String> {
+    let file = OutlinedFile::load(&config.source, &address.file);
+    match file.index_of(address) {
+        Some(index) => Ok((file, index)),
+        None => Err(format!("Invalid task ID: {}", address)),
     }
 }
 
 /// Refuses an address that no longer holds a task: a stale address once
 /// gave a plain bullet a whole task body as its subtree.
-fn load_task_at(config: &AgendaConfig, task_id: &str) -> Result<(OutlinedFile, usize), String> {
+fn load_task_at(
+    config: &AgendaConfig,
+    task_id: &TaskAddress,
+) -> Result<(OutlinedFile, usize), String> {
     let (file, index) = load_at(config, task_id)?;
     if !has_state(config, file.line(index)) {
         return Err(format!(
@@ -481,14 +472,11 @@ fn child_task_lines(
 
 pub fn task_get_from_lines(
     config: &AgendaConfig,
-    task_id: &str,
+    address: &TaskAddress,
     file_lines: &[String],
 ) -> Option<Task> {
-    let line_nr = task_line_get(task_id);
-    if line_nr == 0 || line_nr > file_lines.len() {
-        return None;
-    }
-    Some(Task::from_string(config, &file_lines[line_nr - 1], task_id))
+    let line = file_lines.get(address.index())?;
+    Some(Task::from_string(config, line, &address.to_string()))
 }
 
 /// `state`, `tag:<name>` (carriers first), or a property name compared as text.
@@ -540,7 +528,11 @@ pub fn tasks_sort(config: &AgendaConfig, tasks: &mut [Task], criteria: &[String]
     });
 }
 
-pub fn task_line_set(config: &AgendaConfig, id: &str, line: &str) -> Result<String, String> {
+pub fn task_line_set(
+    config: &AgendaConfig,
+    id: &TaskAddress,
+    line: &str,
+) -> Result<String, String> {
     let (mut file, index) = load_task_at(config, id)?;
     file.replace_line(index, line.to_string());
     file.commit(&config.source)?;
@@ -573,7 +565,7 @@ impl TaskFields<'_> {
 
 pub fn task_set_fields(
     config: &AgendaConfig,
-    task_id: &str,
+    task_id: &TaskAddress,
     fields: &TaskFields,
 ) -> Result<Task, String> {
     let TaskFields {
@@ -599,7 +591,7 @@ pub fn task_set_fields(
     let (indent, trimmed) = line::split_indent(original_line);
     let bullet = line::bullet_marker(trimmed).unwrap_or("*");
 
-    let mut task = Task::from_string(config, original_line, task_id);
+    let mut task = Task::from_string(config, original_line, &task_id.to_string());
 
     if let Some(c) = title {
         task.title = c.to_string();
@@ -729,7 +721,7 @@ impl LineChange<'_> {
 /// once — a refusal leaves the file as it was, never half-changed.
 pub fn task_change(
     config: &AgendaConfig,
-    task_id: &str,
+    task_id: &TaskAddress,
     change: &LineChange,
 ) -> Result<(), String> {
     change.tags.check(config)?;
@@ -748,7 +740,7 @@ pub fn task_capture(
     state: Option<&str>,
     properties: &std::collections::HashMap<String, String>,
     tags: &[String],
-) -> Result<String, String> {
+) -> Result<TaskAddress, String> {
     let resolved_state = match state {
         Some(s) => {
             if !config.is_valid_state(s) {
@@ -769,9 +761,11 @@ pub fn task_capture(
         tags,
     );
 
-    // A target containing ':' is a bullet's address; otherwise it's a filename.
-    if target.contains(':') {
-        capture_as_subtask(config, target, &task_line)
+    // A target ending in `:<line>` is a bullet's address; otherwise it's a filename,
+    // which may hold a `:` of its own (`2026-10-17 10:00.md`).
+    let line = target.rsplit_once(':').map(|(_, line)| line);
+    if line.is_some_and(|line| !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit())) {
+        capture_as_subtask(config, &TaskAddress::parse(target)?, &task_line)
     } else {
         capture_into_file(config, target, task_line)
     }
@@ -779,16 +773,11 @@ pub fn task_capture(
 
 fn capture_as_subtask(
     config: &AgendaConfig,
-    parent_id: &str,
+    parent_id: &TaskAddress,
     task_line: &str,
-) -> Result<String, String> {
-    let (mut file, parent_idx) = load_at(config, parent_id).map_err(|_| {
-        if task_line_get(parent_id) == 0 {
-            format!("Invalid task ID: {}", parent_id)
-        } else {
-            format!("Parent bullet not found: {}", parent_id)
-        }
-    })?;
+) -> Result<TaskAddress, String> {
+    let (mut file, parent_idx) = load_at(config, parent_id)
+        .map_err(|_| format!("Parent bullet not found: {}", parent_id))?;
 
     // Any bullet, not only a task: a destination is a path of plain bullets.
     if !line::is_bullet(file.line(parent_idx)) {
@@ -800,23 +789,25 @@ fn capture_as_subtask(
     let insert_idx = file.insert_after_subtree(parent_idx, indented_line);
     file.commit(&config.source)?;
 
-    Ok(format!(
-        "{}:{}",
-        task_filename_get(parent_id),
-        insert_idx + 1
-    ))
+    Ok(TaskAddress {
+        file: parent_id.file.clone(),
+        line: insert_idx + 1,
+    })
 }
 
 fn capture_into_file(
     config: &AgendaConfig,
     filename: &str,
     task_line: String,
-) -> Result<String, String> {
+) -> Result<TaskAddress, String> {
     let mut file = OutlinedFile::load(&config.source, filename);
     let line_idx = file.append_line(task_line);
     file.commit(&config.source)?;
 
-    Ok(format!("{}:{}", filename, line_idx + 1))
+    Ok(TaskAddress {
+        file: filename.to_string(),
+        line: line_idx + 1,
+    })
 }
 
 #[cfg(test)]
@@ -1091,18 +1082,6 @@ mod tests {
         assert!(!has_state(&config, "- todo"));
         assert!(!has_state(&config, "- #TODO"));
         assert!(!has_state(&config, "- \\TODO escaped"));
-    }
-
-    #[test]
-    fn test_task_filename_get() {
-        assert_eq!(task_filename_get("path/to/file.md:42"), "path/to/file.md");
-        assert_eq!(task_filename_get("simple.md:1"), "simple.md");
-    }
-
-    #[test]
-    fn test_task_line_get() {
-        assert_eq!(task_line_get("file.md:42"), 42);
-        assert_eq!(task_line_get("file.md:1"), 1);
     }
 
     #[test]
@@ -1402,10 +1381,10 @@ mod tests {
         assert_eq!(
             compute_parent(
                 &test_config(),
-                "f.md:6",
+                &crate::test_support::at("f.md:6"),
                 &OutlinedFile::from_lines("f.md", lines.clone())
             ),
-            Some("f.md:1".to_string())
+            Some(crate::test_support::at("f.md:1"))
         );
     }
 
@@ -1415,7 +1394,7 @@ mod tests {
         assert_eq!(
             compute_parent(
                 &test_config(),
-                "f.md:3",
+                &crate::test_support::at("f.md:3"),
                 &OutlinedFile::from_lines("f.md", lines.clone())
             ),
             None

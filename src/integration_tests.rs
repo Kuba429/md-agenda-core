@@ -593,7 +593,7 @@ mod parent_children {
     #[test]
     fn returns_direct_children() {
         let config = AgendaConfig::new(vault_path("parent-basic"));
-        let children = task_get_direct_children(&config, "file.md:1");
+        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
         assert_eq!(children.len(), 2, "should return 2 direct children");
         assert!(children.iter().any(|c| c.title == "child1"));
         assert!(children.iter().any(|c| c.title == "child2"));
@@ -607,7 +607,7 @@ mod parent_children {
     #[test]
     fn does_not_include_parent_or_siblings() {
         let config = AgendaConfig::new(vault_path("parent-basic"));
-        let children = task_get_direct_children(&config, "file.md:1");
+        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
         assert!(children.iter().all(|c| c.title != "parent_task"));
         assert!(children.iter().all(|c| c.title != "other_task"));
     }
@@ -615,7 +615,7 @@ mod parent_children {
     #[test]
     fn parent_filter_state_done() {
         let config = AgendaConfig::new(vault_path("parent-basic"));
-        let children = task_get_direct_children(&config, "file.md:1");
+        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
         let done: Vec<_> = children.into_iter().filter(|c| c.state == "DONE").collect();
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].title, "child2");
@@ -624,14 +624,14 @@ mod parent_children {
     #[test]
     fn returns_all_children_with_tags() {
         let config = AgendaConfig::new(vault_path("parent-filtered"));
-        let children = task_get_direct_children(&config, "file.md:1");
+        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
         assert_eq!(children.len(), 4, "should return 4 children");
     }
 
     #[test]
     fn parent_filter_tag() {
         let config = AgendaConfig::new(vault_path("parent-filtered"));
-        let children = task_get_direct_children(&config, "file.md:1");
+        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
         let bug: Vec<_> = children
             .into_iter()
             .filter(|c| c.tags.contains(&"bug".to_string()))
@@ -643,7 +643,7 @@ mod parent_children {
     #[test]
     fn parent_nested_returns_only_direct_children() {
         let config = AgendaConfig::new(vault_path("parent-nested"));
-        let children = task_get_direct_children(&config, "file.md:2");
+        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:2"));
         assert_eq!(children.len(), 2, "should return 2 direct children");
         assert!(
             children
@@ -655,7 +655,7 @@ mod parent_children {
     #[test]
     fn parent_nested_does_not_include_siblings() {
         let config = AgendaConfig::new(vault_path("parent-nested"));
-        let children = task_get_direct_children(&config, "file.md:2");
+        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:2"));
         assert!(children.iter().all(|c| c.title != "parent_sibling"));
         assert!(children.iter().all(|c| c.title != "grandparent"));
     }
@@ -663,14 +663,14 @@ mod parent_children {
     #[test]
     fn parent_no_children_returns_empty() {
         let config = AgendaConfig::new(vault_path("parent-no-children"));
-        let children = task_get_direct_children(&config, "file.md:1");
+        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
         assert!(children.is_empty());
     }
 
     #[test]
     fn parent_mixed_ignores_non_task_lines() {
         let config = AgendaConfig::new(vault_path("parent-mixed"));
-        let children = task_get_direct_children(&config, "file.md:1");
+        let children = task_get_direct_children(&config, &crate::test_support::at("file.md:1"));
         assert_eq!(
             children.len(),
             2,
@@ -706,7 +706,7 @@ mod include_children {
         for task in &mut matched {
             *task = resolve_task_tree(
                 &AgendaConfig::new(vault_path("include-children-basic")),
-                &task.id,
+                &crate::test_support::at(&task.id),
             );
         }
         assert_eq!(matched.len(), 1);
@@ -722,7 +722,7 @@ mod include_children {
         for task in &mut matched {
             *task = resolve_task_tree(
                 &AgendaConfig::new(vault_path("include-children-basic")),
-                &task.id,
+                &crate::test_support::at(&task.id),
             );
         }
         assert!(matched[0].children.iter().any(|c| c.state == "DONE"));
@@ -734,7 +734,7 @@ mod include_children {
         for task in &mut matched {
             *task = resolve_task_tree(
                 &AgendaConfig::new(vault_path("include-children-nested")),
-                &task.id,
+                &crate::test_support::at(&task.id),
             );
         }
         let gp = matched.iter().find(|t| t.title == "grandparent").unwrap();
@@ -752,7 +752,7 @@ mod include_children {
         for task in &mut matched {
             *task = resolve_task_tree(
                 &AgendaConfig::new(vault_path("include-children-nested")),
-                &task.id,
+                &crate::test_support::at(&task.id),
             );
         }
 
@@ -784,7 +784,7 @@ mod include_children {
             .filter(|t| t.tags.iter().any(|tag| tag == "bug"))
             .collect();
         for task in &mut matched {
-            *task = resolve_task_tree(&config, &task.id);
+            *task = resolve_task_tree(&config, &crate::test_support::at(&task.id));
         }
         // only tasks with #bug get children
         assert!(
@@ -809,7 +809,7 @@ mod include_children {
             .filter(|t| t.tags.iter().any(|tag| tag == "bug"))
             .collect();
         for task in &mut matched {
-            *task = resolve_task_tree(&config, &task.id);
+            *task = resolve_task_tree(&config, &crate::test_support::at(&task.id));
         }
         let parent = matched.iter().find(|t| t.title == "parent").unwrap();
         // children include DONE tasks even though filter affected parent matching
@@ -834,7 +834,7 @@ mod task_set_body {
 
         let result = task_set_fields(
             &config,
-            task_id,
+            &crate::test_support::at(task_id),
             &TaskFields {
                 body: Some("replaced body"),
                 ..Default::default()
@@ -858,7 +858,7 @@ mod task_set_body {
 
         let result = task_set_fields(
             &config,
-            task_id,
+            &crate::test_support::at(task_id),
             &TaskFields {
                 body: Some("added body"),
                 ..Default::default()
@@ -883,7 +883,7 @@ mod task_set_body {
 
         let result = task_set_fields(
             &config,
-            task_id,
+            &crate::test_support::at(task_id),
             &TaskFields {
                 body: Some("line one\nline two"),
                 ..Default::default()
@@ -970,7 +970,7 @@ mod body_blank_lines {
         // The paragraphed task, whose body spans a blank line.
         let result = task_set_fields(
             &config,
-            "tasks.md:1",
+            &crate::test_support::at("tasks.md:1"),
             &TaskFields {
                 body: Some("replaced"),
                 ..Default::default()
@@ -1000,7 +1000,7 @@ mod body_blank_lines {
         let config = AgendaConfig::new(vault);
         task_set_fields(
             &config,
-            "tasks.md:1",
+            &crate::test_support::at("tasks.md:1"),
             &TaskFields {
                 body: Some("para one\n\npara two"),
                 ..Default::default()
@@ -1430,7 +1430,8 @@ mod parent_of {
     fn child_resolves_to_its_parent_task() {
         let config = AgendaConfig::new(vault_path("parent-of-basic"));
 
-        let parent = task_parent_get(&config, "file.md:2").expect("child should have a parent");
+        let parent = task_parent_get(&config, &crate::test_support::at("file.md:2"))
+            .expect("child should have a parent");
         assert_eq!(parent.id, "file.md:1");
         assert_eq!(parent.title, "parent");
     }
@@ -1439,14 +1440,14 @@ mod parent_of {
     fn top_level_task_has_no_parent() {
         let config = AgendaConfig::new(vault_path("parent-of-basic"));
 
-        assert!(task_parent_get(&config, "file.md:3").is_none());
+        assert!(task_parent_get(&config, &crate::test_support::at("file.md:3")).is_none());
     }
 
     #[test]
     fn non_task_bullet_does_not_count_as_parent() {
         let config = AgendaConfig::new(vault_path("parent-of-basic"));
 
-        assert!(task_parent_get(&config, "file.md:5").is_none());
+        assert!(task_parent_get(&config, &crate::test_support::at("file.md:5")).is_none());
     }
 }
 
@@ -1955,7 +1956,7 @@ mod input_source {
 
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].id, "a.md:1");
-        assert!(crate::task::task_at(&config, "b.md:1").is_none());
+        assert!(crate::task::task_at(&config, &crate::test_support::at("b.md:1")).is_none());
     }
 }
 
@@ -2282,7 +2283,7 @@ mod index_vault {
 
         task_set_fields(
             &config,
-            "notes.md:1",
+            &crate::test_support::at("notes.md:1"),
             &TaskFields {
                 clear_properties: true,
                 ..Default::default()
@@ -2507,6 +2508,7 @@ mod capture_ids {
     fn capture(config: &AgendaConfig, title: &str) -> String {
         task_capture(config, title, "a.md", None, &HashMap::new(), &[])
             .expect("capture should succeed")
+            .to_string()
     }
 
     fn uid_of(config: &AgendaConfig, title: &str) -> Option<String> {
@@ -2577,7 +2579,7 @@ mod capture_ids {
         let id = task_capture(&config, "beta", "a.md:2", None, &HashMap::new(), &[])
             .expect("a bullet is somewhere a task can go");
 
-        assert_eq!(id, "a.md:3");
+        assert_eq!(id.to_string(), "a.md:3");
         let written = std::fs::read_to_string(_dir.path().join("a.md")).unwrap();
         assert_eq!(written, "- 2026\n  - 03-07\n    * TODO beta\n- other\n");
     }
@@ -2656,7 +2658,10 @@ mod outline {
     /// One task with its subtree and body — what `get --task-id` answers, and
     /// what the kanban's hover preview counts subtasks from.
     pub fn tree(scenario: &str, title: &str) -> Task {
-        resolve_task_tree(&config(scenario), &id_of(scenario, title))
+        resolve_task_tree(
+            &config(scenario),
+            &crate::test_support::at(id_of(scenario, title)),
+        )
     }
 
     pub fn child_titles(scenario: &str, title: &str) -> Vec<String> {
@@ -2738,7 +2743,8 @@ mod children_code_block_peer {
             ]
         );
 
-        let direct = task_get_direct_children(&config(SCENARIO), "file.md:1");
+        let direct =
+            task_get_direct_children(&config(SCENARIO), &crate::test_support::at("file.md:1"));
         assert_eq!(
             titles(&direct),
             vec![
@@ -3067,7 +3073,7 @@ mod code_block_mutations {
         assert_eq!(after[7], "  * TODO new child");
         assert_eq!(after[8..], before[7..]);
 
-        let parent = resolve_task_tree(&config, "file.md:1");
+        let parent = resolve_task_tree(&config, &crate::test_support::at("file.md:1"));
         let children: Vec<&str> = parent.children.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(children, vec!["existing child", "new child"]);
     }
@@ -3086,10 +3092,10 @@ mod code_block_mutations {
         )
         .unwrap();
 
-        assert_eq!(id, "file.md:13");
+        assert_eq!(id.to_string(), "file.md:13");
         assert_eq!(lines(&dir)[12], "    * TODO captured child");
 
-        let parent = resolve_task_tree(&config, "file.md:8");
+        let parent = resolve_task_tree(&config, &crate::test_support::at("file.md:8"));
         let children: Vec<&str> = parent.children.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(children, vec!["real child", "captured child"]);
     }
@@ -3110,7 +3116,7 @@ mod code_block_mutations {
 
         task_set_fields(
             &config,
-            "file.md:13",
+            &crate::test_support::at("file.md:13"),
             &TaskFields {
                 body: Some("replaced"),
                 ..Default::default()
@@ -3523,7 +3529,11 @@ mod stale_address {
         let original = read();
         let config = AgendaConfig::new(vault_path("stale-address"));
 
-        let result = task_line_set(&config, "tasks.md:2", "* TODO replaced");
+        let result = task_line_set(
+            &config,
+            &crate::test_support::at("tasks.md:2"),
+            "* TODO replaced",
+        );
         let after = read();
         restore(&original);
 
@@ -3538,7 +3548,7 @@ mod stale_address {
 
         let state = task_change(
             &config,
-            "tasks.md:2",
+            &crate::test_support::at("tasks.md:2"),
             &LineChange {
                 state: Some("DONE"),
                 ..Default::default()
@@ -3546,7 +3556,7 @@ mod stale_address {
         );
         let property = task_change(
             &config,
-            "tasks.md:4",
+            &crate::test_support::at("tasks.md:4"),
             &LineChange {
                 property: Some(("priority", Some("1"))),
                 ..Default::default()
@@ -5327,7 +5337,7 @@ mod one_outline_rule {
     }
 
     fn child_ids(address: &str) -> Vec<String> {
-        resolve_task_tree(&config(), address)
+        resolve_task_tree(&config(), &crate::test_support::at(address))
             .children
             .into_iter()
             .map(|child| child.id)
@@ -5349,6 +5359,7 @@ mod one_outline_rule {
             &[],
         )
         .unwrap()
+        .to_string()
     }
 
     fn set_body(file: &str, line: usize, body: &str) -> String {
@@ -5357,7 +5368,12 @@ mod one_outline_rule {
             body: Some(body),
             ..TaskFields::default()
         };
-        task_set_fields(&config, &format!("{}:{}", file, line), &fields).unwrap();
+        task_set_fields(
+            &config,
+            &crate::test_support::at(format!("{}:{}", file, line)),
+            &fields,
+        )
+        .unwrap();
         std::fs::read_to_string(dir.path().join(file)).unwrap()
     }
 
@@ -5368,7 +5384,10 @@ mod one_outline_rule {
         let b = format!("{}:8", file);
 
         assert_eq!(child_ids(&a), vec![b.clone()]);
-        assert_eq!(resolve_task_tree(&config(), &a).body, "## B\n  - TODO B");
+        assert_eq!(
+            resolve_task_tree(&config(), &crate::test_support::at(&a)).body,
+            "## B\n  - TODO B"
+        );
         assert_eq!(listed_parent(&b), Some(a));
         assert_eq!(bullet_by_address(&config(), &b).unwrap().path, "0.0");
         assert_eq!(captured_under(file, 6), format!("{}:9", file));
@@ -5382,7 +5401,7 @@ mod one_outline_rule {
 
         assert_eq!(child_ids(&a), vec![step.clone()]);
         assert_eq!(
-            resolve_task_tree(&config(), &a).body,
+            resolve_task_tree(&config(), &crate::test_support::at(&a)).body,
             "## Plan\n- TODO step"
         );
         assert_eq!(bullet_by_address(&config(), &step).unwrap().path, "0.0");
@@ -5401,7 +5420,7 @@ mod one_outline_rule {
         assert_eq!(child_ids(&a), vec![b.clone()]);
         assert_eq!(bullet_by_address(&config(), &b).unwrap().path, "0.0");
         assert_eq!(
-            resolve_task_tree(&config(), &a).body,
+            resolve_task_tree(&config(), &crate::test_support::at(&a)).body,
             "```\n- TODO not a task\n```\n  - TODO B"
         );
         let addresses: Vec<String> = MarkdownTaskRepository::new(&config())
@@ -5420,7 +5439,7 @@ mod one_outline_rule {
         let a = format!("{}:6", file);
 
         assert_eq!(
-            resolve_task_tree(&config(), &a).body,
+            resolve_task_tree(&config(), &crate::test_support::at(&a)).body,
             "#later follow up\n- TODO A1"
         );
         assert_eq!(child_ids(&a), vec![format!("{}:8", file)]);
@@ -5450,7 +5469,7 @@ mod one_outline_rule {
         let file = "blank-line-kept.md";
 
         assert_eq!(
-            resolve_task_tree(&config(), &format!("{}:6", file)).body,
+            resolve_task_tree(&config(), &crate::test_support::at(format!("{}:6", file))).body,
             "first line\n\nlater prose"
         );
         let written = set_body(file, 6, "one\n\ntwo");
@@ -5473,7 +5492,7 @@ mod one_outline_rule {
         assert_eq!(child_ids(&at(9)), vec![at(10)]);
         assert_eq!(bullet_by_address(&config(), &at(12)).unwrap().path, "1.0.0");
         assert_eq!(
-            resolve_task_tree(&config(), &at(10)).body,
+            resolve_task_tree(&config(), &crate::test_support::at(at(10))).body,
             "between the children\n  - TODO C2"
         );
     }
@@ -5483,7 +5502,7 @@ mod one_outline_rule {
         let file = "indented-heading-in-body.md";
 
         assert_eq!(
-            resolve_task_tree(&config(), &format!("{}:6", file)).body,
+            resolve_task_tree(&config(), &crate::test_support::at(format!("{}:6", file))).body,
             "body\n## sub\nmore"
         );
         let written = set_body(file, 6, "new");
@@ -5502,10 +5521,25 @@ mod uid_lookup {
         let config = AgendaConfig::new(vault_path("uid-lookup"));
 
         assert_eq!(bullet_wearing(&config, "5"), Some(("a.md".to_string(), 6)));
-        assert_eq!(task_wearing(&config, "5").as_deref(), Some("b.md:1"));
-        assert_eq!(task_wearing(&config, "6").as_deref(), Some("b.md:2"));
+        assert_eq!(
+            task_wearing(&config, "5")
+                .map(|address| address.to_string())
+                .as_deref(),
+            Some("b.md:1")
+        );
+        assert_eq!(
+            task_wearing(&config, "6")
+                .map(|address| address.to_string())
+                .as_deref(),
+            Some("b.md:2")
+        );
         assert_eq!(bullet_wearing(&config, "6"), Some(("b.md".to_string(), 1)));
-        assert_eq!(task_wearing(&config, "7").as_deref(), Some("b.md:3"));
+        assert_eq!(
+            task_wearing(&config, "7")
+                .map(|address| address.to_string())
+                .as_deref(),
+            Some("b.md:3")
+        );
         assert_eq!(bullet_wearing(&config, "9"), None);
         assert_eq!(task_wearing(&config, "9"), None);
     }
@@ -5928,11 +5962,13 @@ mod writers_contract {
     use std::collections::HashMap;
 
     fn set(vault: &TempVault, id: &str, fields: &TaskFields) {
-        task_set_fields(&vault.config, id, fields).unwrap();
+        task_set_fields(&vault.config, &crate::test_support::at(id), fields).unwrap();
     }
 
     fn capture(vault: &TempVault, title: &str, target: &str) -> String {
-        task_capture(&vault.config, title, target, None, &HashMap::new(), &[]).unwrap()
+        task_capture(&vault.config, title, target, None, &HashMap::new(), &[])
+            .unwrap()
+            .to_string()
     }
 
     #[test]
@@ -6147,7 +6183,12 @@ mod writers_contract {
     #[test]
     fn a_raw_line_write_replaces_exactly_that_line() {
         let v = TempVault::with_file("a.md", "- TODO a\n  - TODO b\n- TODO c");
-        task_line_set(&v.config, "a.md:2", "  - DONE   odd   spacing").unwrap();
+        task_line_set(
+            &v.config,
+            &crate::test_support::at("a.md:2"),
+            "  - DONE   odd   spacing",
+        )
+        .unwrap();
         assert_eq!(
             v.read("a.md"),
             "- TODO a\n  - DONE   odd   spacing\n- TODO c\n"
@@ -6159,7 +6200,7 @@ mod writers_contract {
         let v = TempVault::with_file("a.md", "  - TODO  keep   spacing @p(1) #x #y\n  note\n");
         task_change(
             &v.config,
-            "a.md:1",
+            &crate::test_support::at("a.md:1"),
             &LineChange {
                 state: Some("DONE"),
                 property: Some(("p", Some("2"))),
@@ -6181,7 +6222,7 @@ mod writers_contract {
         let v = TempVault::with_file("a.md", "- TODO a @p(1)\n");
         task_change(
             &v.config,
-            "a.md:1",
+            &crate::test_support::at("a.md:1"),
             &LineChange {
                 property: Some(("p", None)),
                 ..Default::default()
@@ -6191,7 +6232,7 @@ mod writers_contract {
         assert_eq!(v.read("a.md"), "- TODO a\n");
         task_change(
             &v.config,
-            "a.md:1",
+            &crate::test_support::at("a.md:1"),
             &LineChange {
                 property: Some(("q", Some("5"))),
                 ..Default::default()
@@ -6206,7 +6247,7 @@ mod writers_contract {
         let v = TempVault::with_file("a.md", "- TODO ```js\n  let x;\n  ```\n");
         task_change(
             &v.config,
-            "a.md:1",
+            &crate::test_support::at("a.md:1"),
             &LineChange {
                 state: Some("DONE"),
                 ..Default::default()
@@ -6228,7 +6269,7 @@ mod writers_contract {
             },
             ..Default::default()
         };
-        assert!(task_change(&v.config, "a.md:1", &change).is_err());
+        assert!(task_change(&v.config, &crate::test_support::at("a.md:1"), &change).is_err());
         assert_eq!(v.read("a.md"), "- TODO a\n");
     }
 
@@ -6488,7 +6529,7 @@ mod scan_contract {
         tasks_grep(config, &GrepStrategy::All.lines(&config.states))
             .unwrap()
             .iter()
-            .map(|address| address.id())
+            .map(|address| address.to_string())
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -6918,7 +6959,10 @@ mod query_type {
     fn a_task_set_is_filtered_by_the_same_query() {
         let v = vault();
         let query = Query::prepare(&v.config, "parent:1 AND state:DONE").unwrap();
-        let children = crate::task::task_get_direct_children(&v.config, "tasks.md:1");
+        let children = crate::task::task_get_direct_children(
+            &v.config,
+            &crate::test_support::at("tasks.md:1"),
+        );
         assert_eq!(titles(&json!(query.filter(children))), vec!["plant"]);
     }
 
@@ -7517,5 +7561,56 @@ mod tree_body {
         let down = get("state:TODO", true, false, true);
         assert!(down["body"].as_str().unwrap().starts_with("parent prose"));
         assert_eq!(down["children"][0]["body"], "child prose");
+    }
+}
+
+/// A `:` in a filename: an address splits on its last `:`.
+#[cfg(test)]
+mod colon_filename {
+    use crate::cli::{Args, CliOutput, output_for};
+    use crate::test_support::TempVault;
+    use clap::Parser;
+    use serde_json::Value;
+
+    const FILE: &str = "2026-10-17 10:00.md";
+
+    fn run(vault: &TempVault, args: &[&str]) -> Value {
+        let dir = vault.path().to_string_lossy().to_string();
+        let mut argv = vec!["agenda-core", "--vault-dir", &dir];
+        argv.extend(args);
+        match output_for(&Args::parse_from(argv)) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        }
+    }
+
+    #[test]
+    fn a_file_with_a_colon_in_its_name_is_read_and_written() {
+        let vault = TempVault::from_whole_scenario("colon-filename");
+        let first = format!("{FILE}:1");
+        let second = format!("{FILE}:2");
+
+        let listed = run(&vault, &["get"]);
+        let ids: Vec<&str> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec![first.as_str(), second.as_str()], "{listed}");
+
+        let one = run(&vault, &["task", "--task-id", &first]);
+        assert_eq!(one["task"]["title"], "meeting at ten", "{one}");
+        assert_eq!(one["task"]["children"][0]["id"], second.as_str());
+
+        let changed = run(&vault, &["change", "--task-id", &second, "--state", "DONE"]);
+        assert_eq!(changed["code"], 200, "{changed}");
+        assert!(vault.read(FILE).contains("    - DONE write the notes\n"));
+
+        let linked = run(&vault, &["backlinks", "--path", FILE]);
+        assert_eq!(linked["backlinks"].as_array().unwrap().len(), 1, "{linked}");
+
+        let no_line = run(&vault, &["task", "--task-id", FILE]);
+        assert_eq!(no_line["code"], 400, "{no_line}");
     }
 }

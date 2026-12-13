@@ -11,6 +11,7 @@ use crate::files::{
     file_content_ensure, file_content_get, file_content_put_bytes, file_content_read_bytes,
     file_content_set, file_content_swap, files_list,
 };
+use crate::grep::TaskAddress;
 use crate::index::task_wearing;
 use crate::index::{IndexRoot, IndexTarget, index_task, index_vault};
 use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, vault_links};
@@ -472,8 +473,17 @@ fn filter_by_query(
     Ok(query.filter(tasks))
 }
 
+/// The one place a `path:line` the caller wrote is read; everything below takes
+/// the `TaskAddress`.
+fn address(id: &str) -> Result<TaskAddress, Value> {
+    TaskAddress::parse(id).map_err(|error| json!({"code": 400, "error": error}))
+}
+
 pub(crate) fn handle_get_by_id(config: &AgendaConfig, id: &str) -> Value {
-    json!({ "task": task_at(config, id) })
+    match address(id) {
+        Ok(id) => json!({ "task": task_at(config, &id) }),
+        Err(refusal) => refusal,
+    }
 }
 
 fn handle_states(config: &AgendaConfig) -> Value {
@@ -583,7 +593,10 @@ fn required<'a>(flag: &str, value: &'a Option<String>) -> Result<&'a str, Value>
 }
 
 fn handle_get_parent(config: &AgendaConfig, child_id: &str) -> Value {
-    json!({ "task": task_parent_get(config, child_id) })
+    match address(child_id) {
+        Ok(child) => json!({ "task": task_parent_get(config, &child) }),
+        Err(refusal) => refusal,
+    }
 }
 
 fn handle_get_parent_children(
@@ -591,7 +604,10 @@ fn handle_get_parent_children(
     parent_id: &str,
     query: &Option<String>,
 ) -> Value {
-    let tasks = task_get_direct_children(config, parent_id);
+    let tasks = match address(parent_id) {
+        Ok(parent) => task_get_direct_children(config, &parent),
+        Err(refusal) => return refusal,
+    };
     match filter_by_query(config, tasks, query) {
         Ok(tasks) => json!(tasks),
         Err(e) => json!({"code": 400, "error": e}),
@@ -636,12 +652,12 @@ fn target_address(
     config: &AgendaConfig,
     id: Option<&str>,
     uid: Option<&str>,
-) -> Result<String, Value> {
+) -> Result<TaskAddress, Value> {
     match (id, uid) {
         (Some(_), Some(_)) => {
             Err(json!({"code": 400, "error": "An address and --uid both name a task; give one"}))
         }
-        (Some(id), None) => Ok(id.to_string()),
+        (Some(id), None) => address(id),
         (None, Some(uid)) => match task_wearing(config, uid) {
             Some(address) => Ok(address),
             None => Err(
@@ -671,7 +687,7 @@ pub(crate) fn handle_set(
         Ok(address) => address,
         Err(refusal) => return refusal,
     };
-    let id = resolved.as_str();
+    let id = &resolved;
 
     if let Some(line) = line {
         return match task_line_set(config, id, line) {
@@ -756,7 +772,7 @@ fn handle_capture(
         Ok(task_id) => json!({
             "code": 200,
             "message": "task captured",
-            "taskId": task_id,
+            "taskId": task_id.to_string(),
             "task": resolve_task_tree(config, &task_id),
         }),
         Err(e) => json!({"code": 400, "error": e}),

@@ -21,6 +21,7 @@ impl<'a> MarkdownTaskRepository<'a> {
         MarkdownTaskRepository { config }
     }
 
+    #[cfg(test)]
     pub fn load_all_tasks(&self, include_body: bool) -> Result<Vec<Task>, String> {
         self.load_tasks_for_query(&GrepStrategy::All, include_body)
     }
@@ -65,10 +66,13 @@ impl<'a> MarkdownTaskRepository<'a> {
 
                 line_numbers
                     .iter()
-                    .filter_map(|line_nr| {
-                        let id = format!("{}:{}", filename, line_nr);
-                        let mut task = task_get_from_lines(self.config, &id, &lines)?;
-                        let index = line_nr - 1;
+                    .filter_map(|&line| {
+                        let address = TaskAddress {
+                            file: filename.clone(),
+                            line,
+                        };
+                        let mut task = task_get_from_lines(self.config, &address, &lines)?;
+                        let index = address.index();
                         task.parent = parent_task_line(self.config, &outline, &lines, index)
                             .map(|parent| format!("{}:{}", filename, parent + 1));
                         if include_body {
@@ -86,6 +90,6 @@ impl<'a> MarkdownTaskRepository<'a> {
 
 impl TaskRepository for MarkdownTaskRepository<'_> {
     fn load_tasks(&self) -> Result<Vec<Task>, String> {
-        self.load_all_tasks(false)
+        self.load_tasks_for_query(&GrepStrategy::All, false)
     }
 }

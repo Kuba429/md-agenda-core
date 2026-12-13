@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use crate::config::AgendaConfig;
 use crate::files::{content_sha256, resolve_vault_path};
+use crate::grep::TaskAddress;
 use crate::index::bullet_wearing;
 use crate::line;
 use crate::outline::Outline;
@@ -79,7 +80,10 @@ pub(crate) fn resolve(
     outline: &Outline,
     index: usize,
 ) -> BulletRef {
-    let address = format!("{}:{}", filename, index + 1);
+    let address = TaskAddress {
+        file: filename.to_string(),
+        line: index + 1,
+    };
     let line = &lines[index];
     let text = own_text(outline, lines, index);
     let body = subtree_text(outline, lines, index);
@@ -92,7 +96,7 @@ pub(crate) fn resolve(
     BulletRef {
         uid: line::uid(line).map(String::from),
         path: outline.path(index),
-        address,
+        address: address.to_string(),
         text,
         body,
         task,
@@ -101,17 +105,13 @@ pub(crate) fn resolve(
 
 /// The bullet at a `path:line` address, or why there is none there.
 pub fn bullet_by_address(config: &AgendaConfig, address: &str) -> Result<BulletRef, String> {
-    let (filename, line) = address
-        .rsplit_once(':')
-        .ok_or_else(|| format!("{} is not a bullet address", address))?;
-    let line_number: usize = line
-        .parse()
-        .map_err(|_| format!("{} is not a bullet address", address))?;
+    let parsed =
+        TaskAddress::parse(address).map_err(|_| format!("{} is not a bullet address", address))?;
+    let filename = parsed.file.as_str();
     let Some(file) = OutlinedFile::read(&config.source, filename) else {
         return Err(format!("No such file: {}", filename));
     };
-    let index = line_number
-        .checked_sub(1)
+    let index = Some(parsed.index())
         .filter(|&i| i < file.lines().len())
         .ok_or_else(|| format!("No bullet at {}", address))?;
     if !file.outline().is_bullet(index) {
