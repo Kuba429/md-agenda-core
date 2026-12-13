@@ -109,6 +109,11 @@ impl Overlay {
         read_lock(&self.files).get(&overlay_key(relative)).cloned()
     }
 
+    /// `held(..).is_some()`, without copying the file.
+    fn holds(&self, relative: &str) -> bool {
+        read_lock(&self.files).contains_key(&overlay_key(relative))
+    }
+
     fn write(&self, relative: &str, content: &str) -> Result<(), String> {
         let key = overlay_key(relative);
         if !read_lock(&self.before).contains_key(&key) {
@@ -176,7 +181,7 @@ impl VaultSource {
             VaultSource::Dir(dir) => dir.join(relative).is_file(),
             VaultSource::Memory(files) => files.contains_key(&overlay_key(relative)),
             VaultSource::Overlay(overlay) => {
-                overlay.held(relative).is_some() || overlay.dir.join(relative).is_file()
+                overlay.holds(relative) || overlay.dir.join(relative).is_file()
             }
         }
     }
@@ -185,7 +190,7 @@ impl VaultSource {
     /// Whether this path's content was handed in rather than read from disk.
     pub fn is_overlaid(&self, relative: &str) -> bool {
         match self {
-            VaultSource::Overlay(overlay) => overlay.held(relative).is_some(),
+            VaultSource::Overlay(overlay) => overlay.holds(relative),
             _ => false,
         }
     }
