@@ -47,7 +47,7 @@ pub fn file_lines_get_result(filename: &str) -> Result<Vec<String>> {
 /// visible and recoverable, where a missing line is neither. It is still a
 /// change to the bytes on a rewrite — reading and writing byte-exactly would
 /// mean giving up `Vec<String>` as the file representation, which is a larger
-/// question than this bug (see `.agent/TODO.md`).
+/// question than this bug (decision C1 in `.agent/TODO.md`).
 ///
 /// Line splitting matches `BufRead::lines()` exactly: `\r\n` and `\n` both end a
 /// line, a trailing newline ends the last line rather than starting an empty
