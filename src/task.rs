@@ -6,6 +6,7 @@ use indexmap::{IndexMap, IndexSet};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
@@ -500,11 +501,11 @@ fn compare_by(criterion: &str, a: &Task, b: &Task) -> std::cmp::Ordering {
 }
 
 /// A bare date sorts as the end of its day, after "09:00 on the 1st".
-fn sortable_value(value: &str) -> String {
+fn sortable_value(value: &str) -> Cow<'_, str> {
     if value.contains('-') && !value.contains('T') {
-        return format!("{}TZZ:ZZ", value);
+        return Cow::Owned(format!("{}TZZ:ZZ", value));
     }
-    value.to_string()
+    Cow::Borrowed(value)
 }
 
 /// Stable: tasks no criterion separates keep the order they arrived in.
