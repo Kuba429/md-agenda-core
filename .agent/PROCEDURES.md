@@ -41,3 +41,13 @@ A sweep for defects on request, not a schedule. Output is **filed tasks**, not a
    Carry `@effort` / `@priority`.
 5. **Then fix only the obvious** — no decision needed, low risk, verifiable here. One commit
    per fix; never batch an obvious fix with a speculative one.
+
+## Measuring
+
+Before and after a change meant to be faster, never one without the other.
+`scripts/gen-bench-vault.py <out>` (outside the repo) makes the standard vault;
+build release into a scratch `CARGO_TARGET_DIR`, copy the binary aside as `before`, change,
+build `after`, then `scripts/bench.sh <vault> <binary>` for each. Also `cmp` both binaries'
+answers on the commands touched — a speed-up that changes a byte is a behaviour change. Never
+`cargo install` to measure: clients and other agents' suites run the installed binary. Numbers
+go to LOG *What has been measured*.

@@ -315,6 +315,16 @@ tests broke.
   match's trail and task are built only for the `limit` answered, and why ASCII text is searched
   with `str` rather than folded a char at a time.
 
+- **Links, read once per vault** (2026-12-13, maintenance review). `Lookup` scanned the whole
+  file list per link (up to four times for a wikilink), and `backlinks` resolved every bullet —
+  a task's whole tree, re-reading its file — before asking whether it linked. Now `Lookup` is
+  hash sets and a name → paths map, `backlinks` tests the bullet's own text (`bullet::own_text`)
+  and resolves only hits, `file-references` is one pass, `file-move` describes its edits while
+  planning. `scripts/bench.sh` on `gen-bench-vault.py`, ms before → after: backlinks --path
+  455 → 57, backlinks --uid 326 → 50, file-references 468 → 70, file-move --dry-run 104 → 55,
+  links 142 → 115. On a link-dense vault (3,000 files, ~12 links each): links 4.7 s → 0.6 s,
+  file-references 10 s → 0.4 s, file-move 9 s → 0.6 s.
+
 ## Trees and edits as one answer
 
 - **`--include-ancestors` answers in the sorted list's order** (2026-10-30): a root where its first
