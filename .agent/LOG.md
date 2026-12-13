@@ -395,3 +395,10 @@ share*). They can still disagree on odd indents: the web floors to levels of two
 - Benchmark (3,000-file vault, release, best of 5, ms; before = S0 baseline): get 179 -> 145,
   get tag:x 53 -> 40, get parent:5 139 -> 25, get file: --include-children 130 -> 14, search 41 ->
   34, search-bullets 65 -> 40, backlinks 346 -> 346, links 114 -> 104, index 147 -> 137.
+
+- **`Query::tasks` has no `load_all_tasks` fallback, on purpose** (2026-12-13, maintenance review).
+  `load_all_tasks` is `load_tasks_for_query(All)`, the same function: the only failure is
+  `Regex::new` on the strategy's pattern, and every narrowed pattern (`tags_pattern`,
+  `states_pattern`, `PropertyValue::pattern`) is built from `regex::escape`d parts, so it cannot
+  fail where the `All` pattern compiles (bar a size-limit blowup on thousands of terms). A fallback
+  would only repeat the same call. `load_all_tasks` is now test-only.
