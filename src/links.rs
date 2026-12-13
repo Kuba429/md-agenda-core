@@ -65,7 +65,6 @@ pub struct Backlink {
 /// the file list per link made `links` quadratic in the vault's size.
 pub(crate) struct Lookup<'a> {
     config: &'a AgendaConfig,
-    files: Vec<String>,
     listed: HashSet<String>,
     /// File name → every path ending in it, shortest first, then by name: the
     /// order `[[name]]` picks its match in.
@@ -93,7 +92,6 @@ impl<'a> Lookup<'a> {
                 .filter(|(_, to)| to.ends_with(".md"))
                 .map(|(_, to)| to.clone()),
         );
-        files.sort();
         Lookup::over(config, files, moved)
     }
 
@@ -111,16 +109,11 @@ impl<'a> Lookup<'a> {
         }
         Lookup {
             config,
-            listed: files.iter().cloned().collect(),
-            files,
+            listed: files.into_iter().collect(),
             by_name,
             moved_from: moved.iter().map(|(from, _)| from.as_str()).collect(),
             moved_to: moved.iter().map(|(_, to)| to.as_str()).collect(),
         }
-    }
-
-    pub(crate) fn files(&self) -> &[String] {
-        &self.files
     }
 
     fn exists(&self, path: &str) -> bool {

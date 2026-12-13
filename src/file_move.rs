@@ -7,15 +7,16 @@ use crate::code_block::code_lines;
 use crate::config::AgendaConfig;
 use crate::line;
 use crate::links::{Lookup, rewritten};
+use crate::scan::scan_every;
 use crate::source::inside_vault;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 /// One link rewritten: `file` is where the line is once the move is done, and
 /// `line` is 1-based. `from` and `to` are the whole link, as written before and
 /// after.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LinkEdit {
     pub file: String,
     pub line: usize,
@@ -28,10 +29,12 @@ struct Replacement {
     text: String,
 }
 
-/// The rewrites planned for one file, by 0-based line.
+/// The rewrites planned for one file, by 0-based line, and each described as
+/// the answer names it.
 struct FileEdits {
     file: String,
     lines: BTreeMap<usize, Vec<Replacement>>,
+    described: Vec<LinkEdit>,
 }
 
 /// Moves `from` to `to` and rewrites every link that should still land where it
@@ -65,10 +68,7 @@ pub fn file_move(
 
     let moves = [(from.clone(), to.clone())];
     let planned = plan(config, &moves);
-    let edits = planned
-        .iter()
-        .flat_map(|file| described(config, &moves, file))
-        .collect();
+    let edits = described(&planned);
     if dry_run {
         return Ok(edits);
     }
@@ -123,10 +123,7 @@ pub fn dir_move(
         })
         .collect();
     let planned = plan(config, &moves);
-    let edits = planned
-        .iter()
-        .flat_map(|file| described(config, &moves, file))
-        .collect();
+    let edits = described(&planned);
     if dry_run {
         return Ok(edits);
     }
@@ -144,16 +141,22 @@ pub fn dir_move(
 fn plan(config: &AgendaConfig, moves: &[(String, String)]) -> Vec<FileEdits> {
     let before = Lookup::of(config);
     let after = Lookup::after_moves(config, moves);
+    let moved_to: HashMap<&str, &str> = moves
+        .iter()
+        .map(|(from, to)| (from.as_str(), to.as_str()))
+        .collect();
     let mut planned = Vec::new();
 
-    for file in before.files() {
-        let lives_at = where_it_lives(file, moves);
-        let lines = config.source.read_lines(file).unwrap_or_default();
-        let code = code_lines(&lines);
+    for scanned in scan_every(&config.source) {
+        let file = &scanned.file;
+        let lives_at = moved_to.get(file.as_str()).copied().unwrap_or(file);
+        let lines = &scanned.lines;
+        let code = code_lines(lines);
         let mut edits = BTreeMap::new();
+        let mut described = Vec::new();
 
         for (index, line) in lines.iter().enumerate() {
-            if code[index] {
+            if code[index] || !(line.contains("[[") || line.contains("](")) {
                 continue;
             }
             let mut replacements = Vec::new();
@@ -161,20 +164,30 @@ fn plan(config: &AgendaConfig, moves: &[(String, String)]) -> Vec<FileEdits> {
                 let Some(landed) = link.resolve(&before, file) else {
                     continue;
                 };
-                let wanted = match moves.iter().find(|(from, _)| *from == landed.to) {
-                    Some((_, to)) => to.clone(),
+                let wanted = match moved_to.get(landed.to.as_str()) {
+                    Some(to) => to.to_string(),
                     None => landed.to,
                 };
                 let lands = link.resolve(&after, lives_at).map(|now| now.to);
                 if lands.as_deref() == Some(wanted.as_str()) {
                     continue;
                 }
-                if let Some(text) = rewritten(&after, lives_at, line, &link, &wanted) {
-                    replacements.push(Replacement {
-                        range: link.name.clone(),
-                        text,
-                    });
-                }
+                let Some(text) = rewritten(&after, lives_at, line, &link, &wanted) else {
+                    continue;
+                };
+                let whole = &line[link.whole.clone()];
+                let start = link.name.start - link.whole.start;
+                let end = link.name.end - link.whole.start;
+                described.push(LinkEdit {
+                    file: lives_at.to_string(),
+                    line: index + 1,
+                    from: whole.to_string(),
+                    to: format!("{}{}{}", &whole[..start], text, &whole[end..]),
+                });
+                replacements.push(Replacement {
+                    range: link.name.clone(),
+                    text,
+                });
             }
             if !replacements.is_empty() {
                 edits.insert(index, replacements);
@@ -185,6 +198,7 @@ fn plan(config: &AgendaConfig, moves: &[(String, String)]) -> Vec<FileEdits> {
             planned.push(FileEdits {
                 file: file.clone(),
                 lines: edits,
+                described,
             });
         }
     }
@@ -199,27 +213,11 @@ fn where_it_lives<'a>(file: &'a str, moves: &'a [(String, String)]) -> &'a str {
     }
 }
 
-fn described(config: &AgendaConfig, moves: &[(String, String)], file: &FileEdits) -> Vec<LinkEdit> {
-    let lines = config.source.read_lines(&file.file).unwrap_or_default();
-    let mut described = Vec::new();
-    for (&index, replacements) in &file.lines {
-        let line = &lines[index];
-        for link in line::links(line) {
-            let Some(replacement) = replacements.iter().find(|r| r.range == link.name) else {
-                continue;
-            };
-            let whole = &line[link.whole.clone()];
-            let start = link.name.start - link.whole.start;
-            let end = link.name.end - link.whole.start;
-            described.push(LinkEdit {
-                file: where_it_lives(&file.file, moves).to_string(),
-                line: index + 1,
-                from: whole.to_string(),
-                to: format!("{}{}{}", &whole[..start], replacement.text, &whole[end..]),
-            });
-        }
-    }
-    described
+fn described(planned: &[FileEdits]) -> Vec<LinkEdit> {
+    planned
+        .iter()
+        .flat_map(|file| file.described.iter().cloned())
+        .collect()
 }
 
 /// `content` with the replacements made on their lines, and every other byte —
