@@ -96,7 +96,7 @@ default for everything it does not mention.
 | `defaultState` | `TODO` | The state a new task is given. |
 | `defaultFile` | `agenda.md` | Unused since `add` was removed; still accepted. |
 | `captureFile` | `capture.md` | Vault-relative file `capture` targets with no `--target`. |
-| `tabWidth` | `4` | Indent a task body is rendered at. |
+| `tabWidth` | `4` | The step a body written by `set --body` is indented by under its task — **not** the width of a tab, which core always reads as 2 columns. |
 | `sort` | `["scheduled", "priority"]` | What `get` sorts by with no `--sort` — see [Sort criteria](#sort-criteria). |
 | `subtaskIndent` | `2` | Fallback indent step for a new subtask whose parent has no child to copy. |
 | `search.minLength` | `3` | The fewest letters, over every word, a `search-bullets` query needs before anything is read. |
