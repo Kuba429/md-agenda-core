@@ -7,7 +7,7 @@
 //! ending in that name. A portal (`![[id:7]]`) names a bullet, not a file, so
 //! anything with a scheme — `https:`, `mailto:`, `id:` — is not a link here.
 
-use crate::bullet::{BulletRef, resolve as bullet_at};
+use crate::bullet::{BulletRef, own_text, resolve as bullet_at};
 use crate::bullet_search::{TrailStep, trail_of, without_id};
 use crate::config::AgendaConfig;
 use crate::index::bullet_wearing;
@@ -253,8 +253,7 @@ fn referring_bullets(
                 index += 1;
                 continue;
             }
-            let bullet = bullet_at(config, file, &lines, &outline, index);
-            let prose = prose(&bullet.text);
+            let prose = prose(&own_text(&outline, &lines, index));
             if !refers(file, index, &prose) {
                 index += 1;
                 continue;
@@ -262,7 +261,7 @@ fn referring_bullets(
             found.push(Backlink {
                 file: file.to_string(),
                 trail: trail_of(&outline, &lines, index),
-                bullet,
+                bullet: bullet_at(config, file, &lines, &outline, index),
                 portal: false,
             });
             index = outline.end(index);

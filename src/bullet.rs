@@ -45,26 +45,31 @@ pub struct BulletRef {
     pub task: Option<Task>,
 }
 
-/// The bullet's own text and its subtree, split where the first child bullet
-/// begins. Both are dedented with the rule a task body uses.
-fn split_text_and_body(outline: &Outline, lines: &[String], index: usize) -> (String, String) {
+/// The bullet's own text, as `BulletRef::text` reports it: its line without
+/// indent and marker, then its continuation lines dedented. Cheaper than
+/// `resolve`, so a scan asks this first and resolves only the bullets it keeps.
+pub(crate) fn own_text(outline: &Outline, lines: &[String], index: usize) -> String {
     let code = outline.code();
-    let end = outline.end(index);
     let first_child = outline.text_end(index);
-
     let continuation = dedent_lines(
         &lines[index + 1..first_child],
         &code[index + 1..first_child],
     );
-    let body = dedent_lines(&lines[first_child..end], &code[first_child..end]);
-
     let own = line::bullet_text(&lines[index]);
-    let text = if continuation.trim().is_empty() {
+    if continuation.trim().is_empty() {
         own
     } else {
         format!("{}\n{}", own, continuation.trim_end())
-    };
-    (text, body)
+    }
+}
+
+/// The subtree: from the first child bullet to the end of the block, dedented
+/// with the rule a task body uses.
+fn subtree_text(outline: &Outline, lines: &[String], index: usize) -> String {
+    let code = outline.code();
+    let end = outline.end(index);
+    let first_child = outline.text_end(index);
+    dedent_lines(&lines[first_child..end], &code[first_child..end])
 }
 
 pub(crate) fn resolve(
@@ -76,7 +81,8 @@ pub(crate) fn resolve(
 ) -> BulletRef {
     let address = format!("{}:{}", filename, index + 1);
     let line = &lines[index];
-    let (text, body) = split_text_and_body(outline, lines, index);
+    let text = own_text(outline, lines, index);
+    let body = subtree_text(outline, lines, index);
     let task = if has_state(config, line) {
         Some(resolve_task_tree(config, &address))
     } else {
