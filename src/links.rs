@@ -18,7 +18,7 @@ use crate::search::{TextMatch, search_bullet_links};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 static SCHEME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").unwrap());
 
@@ -59,27 +59,32 @@ pub struct Backlink {
 /// What a link is resolved against: the vault's notes, and whether a path
 /// holds a file. A move is asked about before it happens, so a lookup can also
 /// answer for the vault as it will be once each `from` is at its `to`.
+///
+/// Built once and asked per link, so every question is a hash lookup: a scan of
+/// the file list per link made `links` quadratic in the vault's size.
 pub(crate) struct Lookup<'a> {
     config: &'a AgendaConfig,
     files: Vec<String>,
-    moved: &'a [(String, String)],
+    listed: HashSet<String>,
+    /// File name → every path ending in it, shortest first, then by name: the
+    /// order `[[name]]` picks its match in.
+    by_name: HashMap<String, Vec<String>>,
+    moved_from: HashSet<&'a str>,
+    moved_to: HashSet<&'a str>,
 }
 
 impl<'a> Lookup<'a> {
     pub(crate) fn of(config: &'a AgendaConfig) -> Self {
-        Lookup {
-            config,
-            files: config.source.list_files(),
-            moved: &[],
-        }
+        Lookup::over(config, config.source.list_files(), &[])
     }
 
     pub(crate) fn after_moves(config: &'a AgendaConfig, moved: &'a [(String, String)]) -> Self {
+        let moved_from: HashSet<&str> = moved.iter().map(|(from, _)| from.as_str()).collect();
         let mut files: Vec<String> = config
             .source
             .list_files()
             .into_iter()
-            .filter(|file| !moved.iter().any(|(from, _)| from == file))
+            .filter(|file| !moved_from.contains(file.as_str()))
             .collect();
         files.extend(
             moved
@@ -88,10 +93,28 @@ impl<'a> Lookup<'a> {
                 .map(|(_, to)| to.clone()),
         );
         files.sort();
+        Lookup::over(config, files, moved)
+    }
+
+    fn over(config: &'a AgendaConfig, files: Vec<String>, moved: &'a [(String, String)]) -> Self {
+        let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
+        for file in &files {
+            let name = file.rsplit('/').next().unwrap_or(file);
+            by_name
+                .entry(name.to_string())
+                .or_default()
+                .push(file.clone());
+        }
+        for paths in by_name.values_mut() {
+            paths.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
+        }
         Lookup {
             config,
+            listed: files.iter().cloned().collect(),
             files,
-            moved,
+            by_name,
+            moved_from: moved.iter().map(|(from, _)| from.as_str()).collect(),
+            moved_to: moved.iter().map(|(_, to)| to.as_str()).collect(),
         }
     }
 
@@ -100,13 +123,23 @@ impl<'a> Lookup<'a> {
     }
 
     fn exists(&self, path: &str) -> bool {
-        if self.moved.iter().any(|(_, to)| to == path) {
+        if self.moved_to.contains(path) {
             return true;
         }
-        if self.moved.iter().any(|(from, _)| from == path) {
+        if self.moved_from.contains(path) {
             return false;
         }
-        self.files.iter().any(|file| file == path) || self.config.source.contains(path)
+        self.listed.contains(path) || self.config.source.contains(path)
+    }
+
+    /// The shortest listed path ending in `/name`, ties broken by the path.
+    fn shortest_ending_in(&self, name: &str) -> Option<&String> {
+        let file_name = name.rsplit('/').next().unwrap_or(name);
+        let suffix = format!("/{name}");
+        self.by_name
+            .get(file_name)?
+            .iter()
+            .find(|file| file.ends_with(&suffix))
     }
 }
 
@@ -459,13 +492,7 @@ fn resolve_wikilink(lookup: &Lookup, from: &str, inner: &str) -> Option<String> 
     {
         return Some(beside);
     }
-    let suffix = format!("/{name}");
-    let shortest = lookup
-        .files
-        .iter()
-        .filter(|file| file.ends_with(&suffix))
-        .min_by_key(|file| (file.len(), file.as_str()));
-    match shortest {
+    match lookup.shortest_ending_in(&name) {
         Some(file) => Some(file.clone()),
         None => Some(from_root),
     }
