@@ -235,12 +235,9 @@ impl<'a> ParserState<'a> {
 
     fn parse_expr(&mut self) -> Result<FilterExpr, QueryError> {
         let expr = self.parse_or()?;
-        if self.pos < self.tokens.len() {
+        if let Some(token) = self.peek() {
             return Err(QueryError {
-                message: format!(
-                    "unexpected token {:?} after expression",
-                    token_name(self.peek().unwrap())
-                ),
+                message: format!("unexpected token {:?} after expression", token_name(token)),
                 pos: self.at(),
             });
         }
