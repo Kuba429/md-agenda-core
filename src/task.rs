@@ -10,6 +10,19 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 static TAG_NAME_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\w|-)+$").unwrap());
+static PROPERTY_ARG_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^(?:(\w+)=(.*)|(\w+)\(([^)]*)\))$").unwrap());
+
+/// One `--property` argument, `key=value` or `key(value)`: what `set` and
+/// `capture` write as `@key(value)`. Anything else is refused, never skipped.
+pub(crate) fn parse_property_arg(arg: &str) -> Result<(String, String), String> {
+    let found = PROPERTY_ARG_RE
+        .captures(arg)
+        .ok_or_else(|| format!("--property {} is neither key=value nor key(value)", arg))?;
+    let key = found.get(1).or(found.get(3)).unwrap().as_str();
+    let value = found.get(2).or(found.get(4)).unwrap().as_str();
+    Ok((key.to_string(), value.to_string()))
+}
 
 /// The word right after the bullet marker, when `config.states` knows it: `* TODO title`.
 /// Only a bullet carries one; a `#TODO` anywhere on the line is an ordinary tag.

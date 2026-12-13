@@ -17,17 +17,15 @@ use crate::links::{backlinks, bullet_backlinks, file_references, resolve_link, v
 use crate::query::{Include, Query};
 use crate::search::search_text;
 use crate::source::VaultSource;
-use crate::task::task_capture;
 use crate::task::task_parent_get;
 use crate::task::{LineChange, TagChange, task_change};
 use crate::task::{
     Task, TaskFields, resolve_task_tree, task_at, task_get_direct_children, task_line_set,
     task_set_fields,
 };
+use crate::task::{parse_property_arg, task_capture};
 use clap::Parser;
 use clap::Subcommand;
-use once_cell::sync::Lazy;
-use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
@@ -453,24 +451,13 @@ fn get_vault_dir(args: &Args) -> PathBuf {
     }
 }
 
-static PROP_ARG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\w+)\(([^)]+)\)").unwrap());
-
-/// An argument in neither `key=value` nor `key(value)` form is skipped silently.
-fn parse_property_args(property: &Option<Vec<String>>) -> HashMap<String, String> {
-    let Some(props) = property else {
-        return HashMap::new();
-    };
-    props
+fn parse_property_args(property: &Option<Vec<String>>) -> Result<HashMap<String, String>, Value> {
+    property
         .iter()
-        .filter_map(|p| {
-            if let Some((key, value)) = p.split_once('=') {
-                return Some((key.to_string(), value.to_string()));
-            }
-            PROP_ARG_RE
-                .captures(p)
-                .map(|caps| (caps[1].to_string(), caps[2].to_string()))
-        })
-        .collect()
+        .flatten()
+        .map(|arg| parse_property_arg(arg))
+        .collect::<Result<_, _>>()
+        .map_err(|error| json!({"code": 400, "error": error}))
 }
 
 fn filter_by_query(
@@ -761,7 +748,10 @@ fn handle_capture(
         .as_deref()
         .unwrap_or_else(|| target.unwrap_or(&config.capture_file));
     let tags: Vec<String> = tag.as_ref().map(|t| t.to_vec()).unwrap_or_default();
-    let properties = parse_property_args(property);
+    let properties = match parse_property_args(property) {
+        Ok(properties) => properties,
+        Err(refusal) => return refusal,
+    };
 
     match task_capture(config, title, target, state, &properties, &tags) {
         Ok(task_id) => json!({
@@ -1092,10 +1082,12 @@ pub fn output_for(args: &Args) -> CliOutput {
             remove_properties,
             body,
         } => {
-            let properties = parse_property_args(property);
+            let properties = match parse_property_args(property) {
+                Ok(properties) => properties,
+                Err(refusal) => return CliOutput::Json(refusal),
+            };
             // `Some` exactly when the flag was given, empty map or not: whether a
-            // field was *asked for* is what decides the `--line` conflict, and a
-            // `--property` clap could not parse is still an asked-for field.
+            // field was *asked for* is what decides the `--line` conflict.
             let fields = TaskFields {
                 title: title.as_deref(),
                 state: state.as_deref(),

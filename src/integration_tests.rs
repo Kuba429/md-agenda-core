@@ -7428,3 +7428,49 @@ mod missing_vault {
         assert!(folder.is_array(), "{folder}");
     }
 }
+
+/// `set --property` refuses an argument in neither property form.
+#[cfg(test)]
+mod set_property_bogus {
+    use crate::cli::{Args, CliOutput, output_for};
+    use crate::test_support::TempVault;
+    use clap::Parser;
+
+    fn set(vault: &TempVault, properties: &[&str]) -> serde_json::Value {
+        let dir = vault.path().to_string_lossy().to_string();
+        let mut argv = vec![
+            "agenda-core",
+            "--vault-dir",
+            &dir,
+            "set",
+            "--id",
+            "tasks.md:1",
+        ];
+        argv.push("--property");
+        argv.extend(properties);
+        match output_for(&Args::parse_from(argv)) {
+            CliOutput::Json(answer) => answer,
+            _ => panic!("expected a JSON answer"),
+        }
+    }
+
+    #[test]
+    fn an_argument_that_is_no_property_is_refused_and_nothing_is_written() {
+        let vault = TempVault::from_scenario("set-property-bogus", &["tasks.md"]);
+        let before = vault.read("tasks.md");
+
+        let alone = set(&vault, &["bogus"]);
+        assert_eq!(alone["code"], 400, "{alone}");
+        assert!(alone["error"].as_str().unwrap().contains("bogus"));
+
+        let beside = set(&vault, &["ok=1", "bogus"]);
+        assert_eq!(beside["code"], 400, "{beside}");
+        assert_eq!(vault.read("tasks.md"), before);
+
+        let both = set(&vault, &["due=2026-12-13", "size(L)"]);
+        assert_eq!(both["code"], 200, "{both}");
+        let first = vault.read("tasks.md").lines().next().unwrap().to_string();
+        assert!(first.contains("@due(2026-12-13)"), "{first}");
+        assert!(first.contains("@size(L)"), "{first}");
+    }
+}

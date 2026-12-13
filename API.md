@@ -436,6 +436,10 @@ agenda-core set --id "agenda.md:5" --title "Done!" --state "DONE" --tag win --pr
 
 If both `--line` and any field args are provided, returns `{"code": 400, "error": "Cannot use --line with field arguments..."}`.
 
+A `--property` is `key=value` or `key(value)`, the key a word (letters, digits,
+`_`) — the same for `capture`. Any other argument is a 400 and nothing is
+written; it is never skipped.
+
 ### Naming the task by its `@id`
 
 ```bash
