@@ -1,13 +1,6 @@
 use crate::config::AgendaConfig;
-use crate::source::inside_vault;
+use crate::vault_path::VaultPath;
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
-
-/// Resolves a vault-relative file path, refusing anything that could reach
-/// outside the vault: absolute paths and `..` components.
-pub(crate) fn resolve_vault_path(config: &AgendaConfig, path: &str) -> Result<PathBuf, String> {
-    Ok(config.vault_dir.join(inside_vault(path)?))
-}
 
 /// Every markdown file in the vault, as sorted vault-relative paths.
 pub fn files_list(config: &AgendaConfig) -> Vec<String> {
@@ -20,7 +13,7 @@ pub fn file_content_get(config: &AgendaConfig, path: &str) -> Result<String, Str
     // absolute paths, no `..`") is about what a client is allowed to *ask for*,
     // and dropping it for one source would make the same request legal in one
     // mode and refused in the other.
-    resolve_vault_path(config, path)?;
+    VaultPath::parse(path)?;
     let bytes = config.source.read_bytes(path)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
@@ -30,7 +23,7 @@ pub fn file_content_get(config: &AgendaConfig, path: &str) -> Result<String, Str
 /// exactly as it is — this never clobbers. Used to open a note that should
 /// exist to type into (a daily note) without a missing-file error first.
 pub fn file_content_ensure(config: &AgendaConfig, path: &str) -> Result<String, String> {
-    inside_vault(path)?;
+    VaultPath::parse(path)?;
     config.source.accepts_whole_file(path)?;
     if config.source.contains(path) {
         return config
@@ -90,7 +83,7 @@ pub fn file_content_swap(
     content: &str,
     expected: &str,
 ) -> Result<Swap, String> {
-    resolve_vault_path(config, path)?;
+    VaultPath::parse(path)?;
     let unchanged = config
         .source
         .read_string(path)
@@ -109,7 +102,7 @@ pub fn file_content_create(
     path: &str,
     content: &str,
 ) -> Result<Swap, String> {
-    resolve_vault_path(config, path)?;
+    VaultPath::parse(path)?;
     if config.source.contains(path) {
         return Ok(Swap::MovedOn);
     }

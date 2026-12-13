@@ -26,12 +26,13 @@
 //! report about the same content.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use serde::Serialize;
 
 use crate::fs_utils::{file_lines_get_result, split_lines_lossy, write_atomic};
+use crate::vault_path::{VaultPath, name_of};
 
 const MEMORY_REFUSES: &str = "the vault cannot be written to";
 const OVERLAY_REFUSES: &str = "this command cannot run into an overlay; nothing was written";
@@ -70,8 +71,7 @@ impl Overlay {
     /// would hold one file under two names.
     pub fn new(dir: PathBuf, files: BTreeMap<String, String>) -> Result<Overlay, String> {
         for path in files.keys() {
-            inside_vault(path)?;
-            if overlay_key(path) != *path {
+            if VaultPath::parse(path)?.name() != path {
                 return Err(format!(
                     "--overlay paths are written as the vault names them, not {}",
                     path
@@ -106,16 +106,16 @@ impl Overlay {
     }
 
     fn held(&self, relative: &str) -> Option<String> {
-        read_lock(&self.files).get(&overlay_key(relative)).cloned()
+        read_lock(&self.files).get(&name_of(relative)).cloned()
     }
 
     /// `held(..).is_some()`, without copying the file.
     fn holds(&self, relative: &str) -> bool {
-        read_lock(&self.files).contains_key(&overlay_key(relative))
+        read_lock(&self.files).contains_key(&name_of(relative))
     }
 
     fn write(&self, relative: &str, content: &str) -> Result<(), String> {
-        let key = overlay_key(relative);
+        let key = name_of(relative);
         if !read_lock(&self.before).contains_key(&key) {
             let before = self.current(&key)?;
             write_lock(&self.before).insert(key.clone(), before);
@@ -179,7 +179,7 @@ impl VaultSource {
     pub fn contains(&self, relative: &str) -> bool {
         match self {
             VaultSource::Dir(dir) => dir.join(relative).is_file(),
-            VaultSource::Memory(files) => files.contains_key(&overlay_key(relative)),
+            VaultSource::Memory(files) => files.contains_key(&name_of(relative)),
             VaultSource::Overlay(overlay) => {
                 overlay.holds(relative) || overlay.dir.join(relative).is_file()
             }
@@ -199,9 +199,9 @@ impl VaultSource {
     /// write of a vault file's text goes through here; under an overlay it lands
     /// in the overlay instead of on disk.
     pub fn write_file(&self, relative: &str, content: &str) -> Result<(), String> {
-        let path = inside_vault(relative)?;
+        VaultPath::parse(relative)?;
         match self {
-            VaultSource::Dir(dir) => write_to_disk(&dir.join(path), relative, content),
+            VaultSource::Dir(dir) => write_to_disk(&dir.join(relative), relative, content),
             VaultSource::Memory(_) => Err(MEMORY_REFUSES.to_string()),
             VaultSource::Overlay(overlay) => overlay.write(relative, content),
         }
@@ -210,7 +210,7 @@ impl VaultSource {
     /// A file's bytes, verbatim. `Memory` answers the handed-in content's bytes,
     /// `Overlay` the held content, else the disk's.
     pub fn read_bytes(&self, relative: &str) -> Result<Vec<u8>, String> {
-        inside_vault(relative)?;
+        VaultPath::parse(relative)?;
         let missing = || format!("Cannot read {}", relative);
         match self {
             VaultSource::Dir(dir) => read_disk_bytes(&dir.join(relative), relative),
@@ -278,7 +278,7 @@ impl VaultSource {
 
     /// Whether a folder is there.
     pub fn is_dir(&self, relative: &str) -> bool {
-        let under = format!("{}/", overlay_key(relative));
+        let under = format!("{}/", name_of(relative));
         let held = |files: &BTreeMap<String, String>| files.keys().any(|k| k.starts_with(&under));
         match self {
             VaultSource::Dir(dir) => dir.join(relative).is_dir(),
@@ -292,7 +292,7 @@ impl VaultSource {
     /// Every file under a folder, of every kind, as vault paths starting with
     /// `folder`, sorted. Links are not followed.
     pub fn files_under(&self, folder: &str) -> Vec<String> {
-        let folder = overlay_key(folder);
+        let folder = name_of(folder);
         let under = format!("{folder}/");
         let held = |files: &BTreeMap<String, String>| -> Vec<String> {
             files
@@ -329,9 +329,9 @@ impl VaultSource {
 
     /// Where a whole-file effect lands on disk: only a directory takes one.
     fn disk_path(&self, relative: &str) -> Result<PathBuf, String> {
-        let path = inside_vault(relative)?;
+        VaultPath::parse(relative)?;
         match self {
-            VaultSource::Dir(dir) => Ok(dir.join(path)),
+            VaultSource::Dir(dir) => Ok(dir.join(relative)),
             VaultSource::Memory(_) => Err(MEMORY_REFUSES.to_string()),
             VaultSource::Overlay(_) => Err(OVERLAY_REFUSES.to_string()),
         }
@@ -357,34 +357,6 @@ impl VaultSource {
             }
         }
     }
-}
-
-/// Refuses a path that could reach outside the vault: an absolute one, or one
-/// with a `..` in it.
-pub(crate) fn inside_vault(path: &str) -> Result<&Path, String> {
-    let relative = Path::new(path);
-    if relative.is_absolute() {
-        return Err(format!("Path must be relative to the vault: {}", path));
-    }
-    for component in relative.components() {
-        match component {
-            Component::Normal(_) | Component::CurDir => {}
-            _ => return Err(format!("Path may not leave the vault: {}", path)),
-        }
-    }
-    Ok(relative)
-}
-
-/// The path as the vault names it: `./a.md` and `a.md` are one file.
-fn overlay_key(relative: &str) -> String {
-    Path::new(relative)
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 /// A poisoned lock means a reader panicked mid-command; the map itself is

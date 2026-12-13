@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::source::{Overlay, VaultSource};
+use crate::vault_path::{Outside, VaultPath};
 
 pub const CONFIG_PATH: &str = ".agenda/config.json";
 
@@ -191,19 +192,11 @@ fn read_config_file(path: &Path) -> Result<Option<ConfigFile>, String> {
 }
 
 fn relative_path(path: &str) -> Result<&str, String> {
-    let candidate = Path::new(path);
-    if candidate.is_absolute() {
-        return Err(format!("{}: {} must be vault-relative", CONFIG_PATH, path));
+    match VaultPath::check(path) {
+        Ok(_) => Ok(path),
+        Err(Outside::Absolute) => Err(format!("{}: {} must be vault-relative", CONFIG_PATH, path)),
+        Err(Outside::Leaves) => Err(format!("{}: {} may not leave the vault", CONFIG_PATH, path)),
     }
-    for component in candidate.components() {
-        match component {
-            std::path::Component::Normal(_) | std::path::Component::CurDir => {}
-            _ => {
-                return Err(format!("{}: {} may not leave the vault", CONFIG_PATH, path));
-            }
-        }
-    }
-    Ok(path)
 }
 
 #[cfg(test)]

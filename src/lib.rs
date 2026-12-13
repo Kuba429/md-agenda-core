@@ -22,3 +22,4 @@ pub(crate) mod source;
 pub(crate) mod task;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub(crate) mod vault_path;

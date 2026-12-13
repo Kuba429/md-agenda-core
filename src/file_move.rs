@@ -8,7 +8,7 @@ use crate::config::AgendaConfig;
 use crate::line;
 use crate::links::{Lookup, rewritten};
 use crate::scan::scan_every;
-use crate::source::inside_vault;
+use crate::vault_path::VaultPath;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -51,10 +51,8 @@ pub fn file_move(
     to: &str,
     dry_run: bool,
 ) -> Result<Vec<LinkEdit>, String> {
-    inside_vault(from)?;
-    inside_vault(to)?;
-    let from = clean(from);
-    let to = clean(to);
+    let from = VaultPath::parse(from)?.into_name();
+    let to = VaultPath::parse(to)?.into_name();
     let source = &config.source;
     if source.is_dir(&from) {
         return Err(format!("{from} is a folder; only a file can be moved"));
@@ -99,10 +97,8 @@ pub fn dir_move(
     to: &str,
     dry_run: bool,
 ) -> Result<Vec<LinkEdit>, String> {
-    inside_vault(from)?;
-    inside_vault(to)?;
-    let from = clean(from);
-    let to = clean(to);
+    let from = VaultPath::parse(from)?.into_name();
+    let to = VaultPath::parse(to)?.into_name();
     let source = &config.source;
     if from.is_empty() || !source.is_dir(&from) {
         return Err(format!("No folder at {from}"));
@@ -244,12 +240,4 @@ fn applied(content: &[u8], edits: &BTreeMap<usize, Vec<Replacement>>) -> Vec<u8>
         out.extend_from_slice(ending.as_bytes());
     }
     out
-}
-
-/// A vault-relative path as the vault lists it: no `./`, no doubled `/`.
-fn clean(path: &str) -> String {
-    path.split('/')
-        .filter(|part| !part.is_empty() && *part != ".")
-        .collect::<Vec<_>>()
-        .join("/")
 }

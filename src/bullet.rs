@@ -15,7 +15,7 @@
 use serde::Serialize;
 
 use crate::config::AgendaConfig;
-use crate::files::{content_sha256, resolve_vault_path};
+use crate::files::content_sha256;
 use crate::grep::TaskAddress;
 use crate::index::bullet_wearing;
 use crate::line;
@@ -23,6 +23,7 @@ use crate::outline::Outline;
 pub use crate::outlined_file::ChildPosition;
 use crate::outlined_file::OutlinedFile;
 use crate::task::{Task, dedent_lines, has_state, resolve_task_tree};
+use crate::vault_path::VaultPath;
 
 /// One bullet, resolved: where it is, what it says, and what hangs under it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -271,7 +272,7 @@ pub fn bullet_append_to_file(
     text: &str,
 ) -> Result<BulletRef, String> {
     let text = addable_text(text)?;
-    resolve_vault_path(config, file)?;
+    VaultPath::parse(file)?;
     let Some(mut outlined) = OutlinedFile::read(&config.source, file) else {
         return Err(format!("No such file: {}", file));
     };
