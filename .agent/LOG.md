@@ -25,8 +25,8 @@ holds the mechanical workflow and outranks this file for that.
 - **Any flag whose value is user-written markdown needs `allow_hyphen_values = true`.** Without it
   clap reads the leading `- ` of a bullet as an unknown flag and exits 2 with empty stdout,
   *before* the subcommand runs — so the "errors are JSON on stdout" contract never holds. This is
-  why nvim's outline saves failed only for `-`-bulleted tasks. Set on `Set::{line,title,body}`,
-  `Add::title`, `Capture::title`, `Get::title`, `Date::expr`.
+  why nvim's outline saves failed only for `-`-bulleted tasks. Set on every such flag in
+  `cli.rs` (`set`, `capture`, `bullet-set`, `file-set`, `search`, `date`, …) — grep it there.
 - **Deliberately *not* set on the `num_args = 1..` Vec flags** (`--property`, `--tag`): together
   they make clap swallow the *following flags* as values. `cli_hyphen_values` pins both halves.
 - **A flag with a closed set of values is a `String` checked in the handler, not a clap
@@ -100,7 +100,7 @@ holds the mechanical workflow and outranks this file for that.
   `grep::TASK_STATES` survives only as `new()`'s seed. Never read the state list out of a README —
   read the config, or ask `agenda-core states`.
 - **One door for writes, as for reads** (`VaultSource::write_file`). Every write of a file's
-  text — `OutlinedFile::commit`, capture, add, bullet-set/-add, index, file-set — goes through it, and it
+  text — `OutlinedFile::commit`, capture, bullet-set/-add, index, file-set — goes through it, and it
   is where containment is checked: `capture --target ../x.md` used to be joined to the vault
   unchecked. `file-move`, `file-delete` and `file-put` still write directly; all three are
   refused under `--no-write`.
